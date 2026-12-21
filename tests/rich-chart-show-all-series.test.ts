@@ -40,7 +40,10 @@ const click = (node: MiniElement) => act(async () => {
 });
 const named = (figure: MiniElement, label: string) =>
   figure.querySelectorAll("button").find(button => button.textContent === label);
-const toggles = (figure: MiniElement) => figure.querySelector(".rich-chart-legend")!.querySelectorAll("button");
+const legendButtons = (figure: MiniElement) => figure.querySelector(".rich-chart-legend")!.querySelectorAll("button");
+const toggles = (figure: MiniElement) => legendButtons(figure).filter(button => button.getAttribute("aria-pressed") !== null);
+const headerButtons = (figure: MiniElement) =>
+  figure.querySelector(".rich-chart-actions")!.querySelectorAll("button").map(button => button.textContent.replace("Copied", "Copy CSV"));
 const pressed = (figure: MiniElement) => toggles(figure).map(button => button.getAttribute("aria-pressed"));
 const table = (figure: MiniElement) => figure.querySelector("table")!.textContent;
 const copyCsv = async (figure: MiniElement) => {
@@ -69,9 +72,10 @@ it("restores several hidden series at once and clears the hover details", async 
   expect(figure!.querySelector(".rich-chart-crosshair")).not.toBeNull();
 
   const showAll = named(figure!, "Show all series")!;
-  // It comes after Data and Copy CSV, which keep their places.
-  expect(figure!.querySelector(".rich-chart-actions")!.querySelectorAll("button").map(button => button.textContent.replace("Copied", "Copy CSV")))
-    .toEqual(["Data", "Copy CSV", "Show all series"]);
+  // It ends the legend, after the series toggles. The right-aligned header gains nothing, so
+  // Data and Copy CSV stay where they are and a second press cannot land on Copy CSV.
+  expect(legendButtons(figure!).map(button => button.textContent)).toEqual(["North", "South", "West", "Show all series"]);
+  expect(headerButtons(figure!)).toEqual(["Data", "Copy CSV"]);
   // A native button: Tab reaches it and Enter or Space presses it.
   expect([showAll.localName, showAll.getAttribute("type"), showAll.getAttribute("tabindex")]).toEqual(["button", "button", null]);
   await click(showAll);
