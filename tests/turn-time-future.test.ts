@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { WireChatTurn } from "../src/shared/chatTurn.js";
 import { Transcript } from "../src/renderer/src/components/Transcript.js";
@@ -53,20 +53,6 @@ describe("the time over a message dated after today", () => {
     expect(turnTimeLabel(lastYear, on(2027, 1, 1, 9, 0))).toBe(`Yesterday ${time(lastYear)}`);
   });
 
-  // 8 March and 1 November 2026 are 23 and 25 hours long where US daylight saving applies.
-  it.each([["spring", 3, 7, 8, 9], ["autumn", 10, 31, 32, 33]])(
-    "counts calendar days over the %s daylight-saving boundary", (_name, month, before, change, after) => {
-      for (const [today, tomorrow] of [[before, change], [change, after]] as const) {
-        const next = on(2026, month, tomorrow, 0, 0);
-        expect(turnTimeLabel(next, on(2026, month, today, 0, 0))).toBe(dated(next));
-        expect(turnTimeLabel(next, on(2026, month, today, 23, 59))).toBe(dated(next));
-        const previous = on(2026, month, today, 0, 0);
-        expect(turnTimeLabel(previous, on(2026, month, tomorrow, 23, 59))).toBe(`Yesterday ${time(previous)}`);
-      }
-      const late = on(2026, month, change, 23, 59);
-      expect(turnTimeLabel(late, on(2026, month, change, 0, 0))).toBe(`Today ${time(late)}`);
-    });
-
   it("draws the date in the time element and keeps the ISO dateTime", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 10, 18, 12, 0));
@@ -103,4 +89,31 @@ describe("the time over a message dated after today", () => {
     expect(label).toContain(`>${dated(at)}</time>`);
     expect(html).toContain(label);
   });
+});
+
+// The zone is fixed here so the boundary exists on a UTC machine too. The module is
+// loaded again under it, because its formatters keep the zone they were made in.
+describe("calendar days across a daylight-saving boundary", () => {
+  let label: typeof turnTimeLabel;
+  beforeAll(async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    vi.resetModules();
+    ({ turnTimeLabel: label } = await import("../src/renderer/src/components/timeline/TurnTime.js"));
+  });
+  afterAll(() => { vi.unstubAllEnvs(); });
+
+  // 8 March and 1 November 2026 are 23 and 25 hours long there.
+  it.each([["spring", 3, 7, 8, 9, 23], ["autumn", 10, 31, 32, 33, 25]])(
+    "counts calendar days over the %s change", (_name, month, before, change, after, hours) => {
+      expect(on(2026, month, after, 0, 0) - on(2026, month, change, 0, 0)).toBe(hours * 3_600_000);
+      for (const [today, tomorrow] of [[before, change], [change, after]] as const) {
+        const next = on(2026, month, tomorrow, 0, 0);
+        expect(label(next, on(2026, month, today, 0, 0))).toBe(dated(next));
+        expect(label(next, on(2026, month, today, 23, 59))).toBe(dated(next));
+        const previous = on(2026, month, today, 0, 0);
+        expect(label(previous, on(2026, month, tomorrow, 23, 59))).toBe(`Yesterday ${time(previous)}`);
+      }
+      const late = on(2026, month, change, 23, 59);
+      expect(label(late, on(2026, month, change, 0, 0))).toBe(`Today ${time(late)}`);
+    });
 });
