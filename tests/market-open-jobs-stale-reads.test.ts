@@ -18,6 +18,7 @@ const STALE = "The jobs shown may be out of date.";
 let dom: MiniDom;
 let reads: { query: unknown; answer: (value: unknown) => void }[];
 let unmount: () => Promise<void>;
+let open: () => Promise<void>;
 
 beforeEach(async () => {
   vi.useFakeTimers();
@@ -25,10 +26,14 @@ beforeEach(async () => {
   dom = installMiniDom();
   dom.window.agenc = { marketPublicTasks: (query: unknown) => new Promise((answer) => { reads.push({ query, answer }); }) };
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(dom.document.body.appendChild(dom.document.createElement("div")) as unknown as Element);
-  await act(async () => root.render(createElement(PublicOpenJobs, { buying: [] })));
-  let mounted = true;
-  unmount = async () => { if (mounted) { mounted = false; await act(async () => root.unmount()); } };
+  const host = dom.document.body.appendChild(dom.document.createElement("div")) as unknown as Element;
+  let root: ReturnType<typeof createRoot> | null = null;
+  open = async () => {
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(PublicOpenJobs, { buying: [] })));
+  };
+  unmount = async () => { const closing = root; root = null; if (closing) await act(async () => closing.unmount()); };
+  await open();
 });
 afterEach(async () => {
   await unmount();
@@ -57,6 +62,16 @@ describe("overlapping first-page reads", () => {
     expect(reads).toHaveLength(2);
     await answer(1, ok([newer]));
     expect(text()).toContain(newer.title);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("keeps the newer rows when the first screen's slow read answers after Open jobs is opened again", async () => {
+    await unmount();
+    await open();
+    await answer(1, ok([newer]));
+    await answer(0, ok([older]));
+    expect(text()).toContain(newer.title);
+    expect(text()).not.toContain(older.title);
     expect(vi.getTimerCount()).toBe(1);
   });
 
