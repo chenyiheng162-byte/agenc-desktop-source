@@ -27,7 +27,11 @@ export function JobConversation({ entries, me, deadline, waiting, onSend, onEarl
   if (reply && !target) { setReply(null); setDropped(true); }
   async function send(kind: ConversationKind, content: string, parent: string | null) {
     setBusy(true);
-    try { await onSend(kind, content, parent); setBody(""); setReply(null); setDropped(false); setError(""); }
+    try {
+      await onSend(kind, content, parent);
+      // A question chosen while this was being sent stays chosen.
+      setBody(""); setReply(current => current === reply ? null : current); setDropped(false); setError("");
+    }
     catch { setError("The message could not be sent. Retry while the job is open."); }
     finally { setBusy(false); }
   }

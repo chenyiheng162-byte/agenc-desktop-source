@@ -241,6 +241,19 @@ describe("replying to a job question", () => {
     expect(status()).toBe("");
   });
 
+  it("keeps a question chosen while another reply is being sent", async () => {
+    let release!: () => void;
+    holdSend = new Promise<void>(resolve => { release = resolve; });
+    await replyTo("in CSV");
+    await type("Yes");
+    await press("Send reply");
+    await replyTo("in PDF");
+    await act(async () => release());
+    expect(sentAs()).toEqual([["reply", "Yes", "q-csv"]]);
+    expect(targetText()).toBe("Replying to: “Should the report be in PDF?”");
+    expect(box().value).toBe("");
+  });
+
   it("still acknowledges the message itself after a reply was cancelled", async () => {
     await replyTo("in CSV");
     await press("Cancel reply");
