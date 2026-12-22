@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppUpdateState } from "../src/shared/appUpdates.js";
+import { revealSetting } from "../src/renderer/src/components/SettingsSearch.js";
+import { useTypeToBox } from "../src/renderer/src/typeToComposer.js";
 import { UpdateSettings } from "../src/renderer/src/components/UpdateSettings.js";
 import { installMiniDom, MiniEvent, type MiniElement } from "./helpers/mini-dom.js";
 
@@ -137,5 +139,51 @@ describe("copying the installed version from Updates", () => {
     expect(onCheck).toHaveBeenCalledTimes(1);
     await click(view.buttons()[1]!);
     expect(onDownload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the version button among the other Settings controls", () => {
+  it("is not where a settings search for Updates puts focus", async () => {
+    const view = await render(available);
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
+    const row = view.box.querySelector("section")!;
+    // mini-dom has no layout and no :not(); this is the row's controls in page order.
+    const controls = row.querySelectorAll("button, input");
+    row.querySelectorAll = () => controls;
+    for (const node of [row, ...controls]) Object.assign(node, { getClientRects: () => [{}] });
+
+    const cancel = revealSetting(view.box as unknown as HTMLElement,
+      { key: "general.updates", isSection: false } as Parameters<typeof revealSetting>[1]);
+
+    expect(dom.document.activeElement.textContent).toBe("Check for updates");
+    cancel();
+  });
+
+  it("lets type-to-search work from it, and keeps Space for pressing it", async () => {
+    const view = await render(available);
+    const { createRoot } = await import("react-dom/client");
+    const search = dom.document.body.appendChild(dom.document.createElement("input"));
+    Object.assign(search, { isConnected: true, getClientRects: () => [{}] });
+    const ref = { current: search as unknown as HTMLInputElement };
+    function Search() { useTypeToBox(ref, true); return null; }
+    const root = createRoot(dom.document.body.appendChild(dom.document.createElement("div")) as unknown as Element);
+    await act(async () => root.render(createElement(Search)));
+    dom.document.querySelectorAll = () => [];
+
+    // As a browser answers for any input: inside "input", and in no list of controls.
+    const copy = view.copy();
+    Object.assign(copy, { closest: () => copy, matches: () => false });
+    const press = (key: string) => {
+      copy.focus();
+      dom.window.dispatchEvent(Object.assign(new MiniEvent("keydown"),
+        { key, metaKey: false, ctrlKey: false, altKey: false, isComposing: false }));
+      return dom.document.activeElement === search ? "the search box" : "where it was";
+    };
+
+    // Booleans and words: a failed comparison of two nodes would print the whole page.
+    expect(press(" ")).toBe("where it was");
+    expect(press("u")).toBe("the search box");
+    await act(async () => root.unmount());
   });
 });
