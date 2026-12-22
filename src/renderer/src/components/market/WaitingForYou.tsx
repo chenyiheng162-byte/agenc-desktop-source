@@ -400,7 +400,7 @@ export function WaitingList({ rows }: { readonly rows: readonly WaitingRow[] }) 
               onFocus={() => setSearched(true)}
               onChange={(event) => { setSearched(true); setQuery(event.target.value); }}
               onKeyDown={(event) => {
-                if (event.key !== "Escape" || query === "") return;
+                if (event.key !== "Escape" || query === "" || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 event.stopPropagation();
                 clear();

@@ -135,6 +135,15 @@ describe("searching what waits for the person", () => {
     expect((await keyDown("Escape")).defaultPrevented).toBe(false);
   });
 
+  it("leaves Escape to an input method that is still composing", async () => {
+    await render(LIST);
+    await type("garden");
+    const event = Object.assign(new MiniEvent("keydown", { key: "Escape" }), { isComposing: true });
+    await act(async () => { input()!.dispatchEvent(event); });
+    expect(event.defaultPrevented).toBe(false);
+    expect(input()!.value).toBe("garden");
+  });
+
   it("keeps each row's own action and element, and filtering runs none", async () => {
     await render(LIST);
     const third = items()[2];
