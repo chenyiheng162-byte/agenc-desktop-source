@@ -295,18 +295,21 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
 function CopyListingId({ listing, name }: { readonly listing: string; readonly name: string }) {
   const [result, setResult] = useState<"Copied" | "Copy failed">();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const latest = useRef(0);
+  useEffect(() => () => { latest.current += 1; clearTimeout(timer.current); }, []);
   const copy = async () => {
+    // Only the latest press answers: an earlier write that settles late says nothing.
+    const press = ++latest.current;
     clearTimeout(timer.current);
     setResult(undefined);
     try {
       await window.agenc.clipboardWrite(listing);
+      if (press !== latest.current) return;
       setResult("Copied");
       // Success is said for a moment, so two rows never both claim to be on the clipboard for long.
-      clearTimeout(timer.current);
       timer.current = setTimeout(() => setResult(undefined), 1_600);
     } catch {
-      setResult("Copy failed");
+      if (press === latest.current) setResult("Copy failed");
     }
   };
   return <>

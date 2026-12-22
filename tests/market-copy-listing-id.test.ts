@@ -124,6 +124,20 @@ it("says which row's copy failed, and keeps saying it", async () => {
   f.untouched();
 });
 
+it("lets only the latest press answer when an earlier write settles late", async () => {
+  vi.useFakeTimers();
+  const writes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  const f = await mount(() => new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); }));
+  await f.show([service(FIRST, "Haiku")]);
+  await f.click(f.copy(FIRST, "Haiku"));
+  await f.click(f.copy(FIRST, "Haiku"));
+  await act(async () => writes[0]!.resolve());
+  expect(f.statuses()).toEqual([""]);
+  await act(async () => writes[1]!.reject(new Error("refused")));
+  await act(async () => { vi.advanceTimersByTime(10_000); });
+  expect(f.statuses()).toEqual([`Copy failed: listing ID ${SHORT} for Haiku`]);
+});
+
 it("keeps each answer and each copied value with its row through a refresh and a reorder", async () => {
   const write = vi.fn(async (_text: string) => {});
   const f = await mount(write);
