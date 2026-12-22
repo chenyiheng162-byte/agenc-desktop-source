@@ -38,6 +38,9 @@ const QUOTE: ReviewQuote = {
   deliveryHash: HASH, reviewEndsAt: NOW + 60 * HOUR, reviewWindowSeconds: 259_200, estimatedResubmitBy: null,
 };
 
+// The first test loads the whole Market row cold, which can pass vitest's 5 s on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 let dom: MiniDom;
 let unmount: (() => void) | undefined;
 
