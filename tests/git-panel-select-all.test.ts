@@ -63,7 +63,8 @@ async function mount(initial: readonly GitChangedFile[]) {
   return {
     commit, click, button, off,
     header: () => ({
-      checked: state(header()).checked, mixed: state(header()).indeterminate,
+      // The mini DOM has no default for `indeterminate`; a browser's is false.
+      checked: state(header()).checked, mixed: state(header()).indeterminate === true,
       disabled: off(header()), label: header().getAttribute("aria-label"),
     }),
     toggleAll: () => click(header()),
@@ -135,6 +136,10 @@ describe("Select all with conflicted files", () => {
     expect(panel.row("b.ts")).toMatchObject({ checked: false, disabled: true });
     await panel.commitWith("Fix the demo");
     expect(panel.commit.mock.calls.map(([request]) => request.paths)).toEqual([["a.ts"]]);
+
+    // Resolved without the header having been used: the earlier pick is back.
+    await panel.refresh([file("a.ts"), file("b.ts")]);
+    expect(panel.row("b.ts")).toMatchObject({ checked: true, disabled: false });
   });
 
   it("is disabled and unchecked when every file is conflicted", async () => {
