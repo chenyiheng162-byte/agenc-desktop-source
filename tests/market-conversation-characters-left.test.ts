@@ -62,6 +62,13 @@ it("lets the card grow so the added line cannot push the send buttons out of sig
   expect(card.style.overflow).toBe("visible");
 });
 
+it("wraps a long link or address inside the card instead of spilling out of it", async () => {
+  const f = await conversation();
+  const card = f.dom.document.querySelector('[aria-label="Private job conversation"]')!;
+  // The unclipped card would otherwise draw an unbroken word past its own edge.
+  expect(card.style.overflowWrap).toBe("anywhere");
+});
+
 it("reaches zero at the exact limit, with one character before it", async () => {
   const f = await conversation();
   await enter(f.field, "a".repeat(7999));

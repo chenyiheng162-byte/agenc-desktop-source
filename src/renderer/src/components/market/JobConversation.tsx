@@ -23,8 +23,9 @@ export function JobConversation({ entries, me, deadline, waiting, onSend, onEarl
     catch { setError("The message could not be sent. Retry while the job is open."); }
     finally { setBusy(false); }
   }
-  // A clipping card keeps its fixed proportions and hides what outgrows them; unclipped, it grows instead.
-  return <section aria-label="Private job conversation" className="market-card" style={{ overflow: "visible" }}>
+  // A clipping card keeps its fixed proportions and hides what outgrows them; unclipped, it grows instead,
+  // and long links or addresses then have to wrap or they would be drawn past its edge.
+  return <section aria-label="Private job conversation" className="market-card" style={{ overflow: "visible", overflowWrap: "anywhere" }}>
     <h4>Job conversation</h4>
     <p>{waiting === "waitingForBuyer" ? "Waiting for buyer. " : waiting === "waitingForRoom" ? "Waiting for room. " : ""}Work is due {new Date(deadline).toLocaleString()}.</p>
     {onEarlier && <button type="button" className="market-link" disabled={busy} onClick={async () => {
