@@ -7061,7 +7061,7 @@ body.row-dragging {
 .queue-paused {
   display: flex;
   align-items: center;
-  /* In a narrow chat the count goes under the reason rather than cutting it short. */
+  /* In a narrow chat the header wraps rather than cutting the reason short. */
   flex-wrap: wrap;
   column-gap: 10px;
 }
@@ -7098,9 +7098,18 @@ body.row-dragging {
   font-variant-numeric: tabular-nums;
 }
 
-/* The compact queue keeps its one line header; there the reason ellipsizes. */
+/* The compact queue keeps its one 30px header. A reason too long for the space
+   beside the count takes two short lines inside it. */
 .queue.compact .queue-paused {
   flex-wrap: nowrap;
+}
+
+.queue.compact .queue-paused-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 15px;
+  white-space: normal;
 }
 
 /* Resume has no row to light, so it lights itself. */

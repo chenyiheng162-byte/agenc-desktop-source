@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, createElement, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buttonNamed, installMiniDom, MiniEvent, type MiniDom, type MiniElement } from "./helpers/mini-dom.js";
@@ -112,4 +113,13 @@ it("keeps Resume, the warning and the compact queue, and drops the count once re
   expect(textOf(view.host, ".queue-unsaved")).toBe("These messages will not survive a reload.");
   expect(rows(view.host)).toBe(2);
   expect(view.host.querySelector(".queue.compact")).not.toBeNull();
+});
+
+it("gives a long reason two short lines in the compact queue instead of losing it to the count", () => {
+  const styles = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
+  const rule = /\.queue\.compact \.queue-paused-text \{([^}]*)\}/.exec(styles)?.[1] ?? "";
+  expect(rule).toContain("white-space: normal;");
+  expect(rule).toContain("-webkit-line-clamp: 2;");
+  // Two 15px lines fit the 30px header, so the compact queue keeps its height.
+  expect(rule).toContain("line-height: 15px;");
 });
