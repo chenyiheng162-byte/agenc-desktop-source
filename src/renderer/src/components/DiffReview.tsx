@@ -59,7 +59,19 @@ export function DiffReviewProvider({ sessionId, onSend, onReview, children }: {
 export function ReviewDraft() {
   const review = useDiffReview();
   const [refused, setRefused] = useState(false);
+  // Tied to the comments that were copied, so adding, removing or switching chats drops the result.
+  const [copy, setCopy] = useState<{ comments: readonly ReviewComment[]; ok: boolean } | null>(null);
   if (!review?.comments.length) return null;
+  const copyReview = async () => {
+    const { comments } = review;
+    setCopy(null);
+    try {
+      await window.agenc.clipboardWrite(reviewMessage(comments));
+      setCopy({ comments, ok: true });
+    } catch {
+      setCopy({ comments, ok: false });
+    }
+  };
   return <section className="gitp-section review-draft" aria-label="Draft comments">
     <div className="gitp-section-head"><span>Draft comments</span><span className="gitp-count">{review.comments.length}</span></div>
     {review.comments.map((comment, index) => <div key={index} className="review-note">
@@ -67,6 +79,10 @@ export function ReviewDraft() {
       <button type="button" className="gitp-icon-btn" aria-label={`Remove comment ${index + 1}`} onClick={() => review.remove(index)}>×</button>
     </div>)}
     <button type="button" className="gitp-btn" onClick={() => setRefused(!review.send())}>Send comments</button>
+    <div className="gitp-actions">
+      <button type="button" className="gitp-btn" onClick={() => void copyReview()}>Copy review</button>
+      <span className="gitp-note" style={{ alignSelf: "center" }} role="status">{copy?.comments === review.comments && (copy.ok ? "Review copied." : "Could not copy the review.")}</span>
+    </div>
     {refused && <p className="gitp-note" role="status">This chat could not accept the review.</p>}
   </section>;
 }
