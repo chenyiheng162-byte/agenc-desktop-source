@@ -10,6 +10,11 @@
 .market-waiting > h3 .market-count { background: var(--brand-soft, var(--section)); color: var(--text); }
 .market-wait-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
 .market-waiting .market-wait-row { display: block; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; min-width: 0; }
+.market-waiting .market-wait-row[hidden] { display: none; }
+.market-wait-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; }
+.market-wait-search > label { flex: 0 1 320px; min-width: 0; white-space: nowrap; }
+.market-wait-search input::-webkit-search-cancel-button { display: none; }
+.market-wait-search > button:disabled { visibility: hidden; }
 .market-wait-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 11px 2px; }
 .market-wait-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .market-wait-text strong { font-weight: 600; line-height: 1.35; }
