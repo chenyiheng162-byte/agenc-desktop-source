@@ -230,6 +230,9 @@ function relativeToBundle(file) {
   return null;
 }
 
+// The bundled Core's Node, which an agent's Market bridge runs on (outsideAgents/bridgeRuntime.ts).
+const BRIDGE_NODE = 'Contents/Resources/agenc-core/node_modules/.agenc-node/bin/node';
+
 function describeHolder(pid, until) {
   const file = pathOf(pid, until);
   const relative = file === null ? null : relativeToBundle(file);
@@ -237,8 +240,9 @@ function describeHolder(pid, until) {
   // The parent's own name, asked for the parent's pid (the holder's name is not the parent's).
   const parentName = ppid > 0 ? nameOf(ppid, until) ?? 'unknown' : 'unknown';
   const parentFile = ppid > 1 ? pathOf(ppid, until) : null;
-  // An agent: the bundle's own executable (the Market bridge) whose parent is neither launchd nor a program of the bundle.
-  const agent = relative === params.executable && ppid > 1 && parentFile !== null && relativeToBundle(parentFile) === null;
+  // An agent: its Market bridge, which runs on the bundled Core's Node (on the bundle's own executable until 0.1.38), and
+  // whose parent is neither launchd nor a program of the bundle.
+  const agent = (relative === BRIDGE_NODE || relative === params.executable) && ppid > 1 && parentFile !== null && relativeToBundle(parentFile) === null;
   return { pid, ppid, executable: safeText(relative ?? (file === null ? 'unknown' : path.basename(file))) || 'unknown',
     parent: parentName, kind: agent ? 'agent' : 'other' };
 }

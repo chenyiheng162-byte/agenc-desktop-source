@@ -1,0 +1,125 @@
+/**
+ * The words of others: a job's text, a message of a buyer, a delivery, what a seller says. Such a text can ask for money,
+ * and a chat model can take that for the wish of its person. So no money is sent to an address that stands in one of them
+ * (owner/chat.ts). Their words are kept as letters and digits alone: blanks, line ends, links, other alphabets and the
+ * border between two fields make no difference here, as they make none to a reader.
+ * The parties of a job are in fields of their own. They do not count, a person may want to pay one of them.
+ * A recovery code in such a text counts as well: whoever wrote it has that wallet, so it never comes here (owner/keeping.ts).
+ */
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { ToolAnswer } from "./contract.js";
+import { privateFolder } from "./paths.js";
+import { readPrivate, writeAll, writeWhole } from "./store/lines.js";
+
+/** So many of their letters and digits are kept, the newest. A chat model does not have more in mind. */
+const MOST = 512 * 1024;
+/** Fields that name somebody or something by its address or its page alone. The ones with a capital are lines of a question. */
+const NAMES = new Set(["task", "pda", "id", "job", "order", "service", "buyer", "worker", "provider", "provider_id", "creator", "operator", "wallet", "signature", "order_waits",
+  "price_mint", "reward_mint", "url", "link", "Task", "Buyer", "Provider", "Worker"]);
+const NAME = /^(?:https:\/\/agenc\.ag\/[a-z]+\/)?[1-9A-HJ-NP-Za-km-z]{32,90}$/;
+/** Of the files of jobs and deliveries. They are looked at only when money is about to leave: at so many, and letter by letter at so many bytes of them. */
+const FILES = { most: 5_000, each: 4 * 1024 * 1024, bytes: 16 * 1024 * 1024 };
+
+/** Stands for a letter or digit that no address has, such as a zero or a letter of another alphabet. */
+const ANY = "?";
+export const signsOf = (words: string): string => words.normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "").replace(/[^1-9A-HJ-NP-Za-km-z]/gu, ANY);
+
+/** The shortest part of an address that counts, and how much of it may be missing. In more signs than MOST such parts begin to turn up by chance. */
+const PART = 4, MISSING = 4;
+/** Whether an address can be put together from these signs, in as many parts as it takes. */
+export function spell(signs: string, address: string): boolean {
+  for (let at = 0; at < signs.length; at += MOST) if (spellAtOnce(signs.slice(at, at + MOST + address.length), address)) return true;
+  return false;
+}
+function spellAtOnce(signs: string, address: string): boolean {
+  const size = address.length, found = new Uint8Array(size);
+  /** For each sign of the address: how long the part is that ends here, and how many of its signs are the same ones. */
+  const long = new Uint8Array(size), same = new Uint8Array(size);
+  for (const sign of signs) for (let i = size - 1; i >= 0; i--) {
+    const equal = sign === address[i], before = i > 0 ? long[i - 1]! : 0;
+    if (!equal && !(sign === ANY && before > 0)) { long[i] = same[i] = 0; continue; }
+    long[i] = before + 1;
+    same[i] = (before && same[i - 1]!) + Number(equal);
+    if (same[i]! >= PART && same[i]! * 2 >= long[i]!) found.fill(1, i + 1 - long[i]!, i + 1);
+  }
+  return found.reduce((all, one) => all + one, 0) >= size - MISSING;
+}
+
+/** An address, or a recovery code: that one is read in small letters too, and with the letters that look like its digits. */
+const stands = (signs: string, wanted: string): boolean => wanted.includes("-") ? spell(signs.toUpperCase().replace(/[OIL]/g, ANY), wanted.replaceAll("-", "")) : spell(signs, wanted);
+
+/** The words of others that this answer brings into a chat. */
+function wordsIn(answer: ToolAnswer): string[] {
+  const found: string[] = [];
+  const walk = (value: unknown, name: string, theirs: boolean): void => {
+    if (typeof value === "string") { if (theirs && name !== "about" && !(NAMES.has(name) && NAME.test(value))) found.push(value); }
+    else if (Array.isArray(value)) for (const inner of value) walk(inner, name, theirs);
+    else if (value && typeof value === "object") {
+      const inside = theirs || typeof (value as { about?: unknown }).about === "string";
+      for (const [key, inner] of Object.entries(value)) walk(inner, key, inside);
+    }
+  };
+  walk(answer.data, "", false);
+  return found;
+}
+
+/** One file for the background part and every connector: each of them adds to it, and whoever is about to send money reads all of it. */
+export class Strangers {
+  readonly #file: string;
+  readonly #known = new Set<string>();
+  /** What a full disk did not take yet. */
+  #left = "";
+  constructor(file: string) { this.#file = file; }
+
+  /** Whether an address or a recovery code stands in what others wrote. */
+  has(wanted: string): boolean { return stands((readPrivate(this.#file) ?? "") + this.#left, wanted); }
+
+  /** Keeps the words of others in an answer, before a chat has it. */
+  note(answer: ToolAnswer): void {
+    if (this.#known.size > 10_000) this.#known.clear();
+    for (const signs of wordsIn(answer).map(signsOf)) {
+      const digest = createHash("sha256").update(signs).digest("base64");
+      if (signs.length < PART || this.#known.has(digest)) continue;
+      this.#known.add(digest);
+      this.#left = (this.#left + signs + "\n").slice(-MOST);
+    }
+    if (this.#left) try { this.#save(); } catch { /* it is kept here, and goes to the disk with the next answer */ }
+  }
+
+  #save(): void {
+    privateFolder(dirname(this.#file));
+    const fd = openSync(this.#file, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+    let size: number;
+    try {
+      writeAll(fd, this.#left);
+      fsyncSync(fd);
+      ({ size } = fstatSync(fd));
+    } finally { closeSync(fd); }
+    this.#left = "";
+    if (size > 2 * MOST) writeWhole(this.#file, readPrivate(this.#file)!.slice(-MOST));
+  }
+}
+
+/** Whether an address or a recovery code stands in a file that came with a job or a delivery. What lies on top in a folder comes first, such as the text of a job. */
+export function inFiles(folders: readonly string[], wanted: string): boolean {
+  let { most, bytes } = FILES;
+  for (let at = [...folders]; at.length > 0;) {
+    const deeper: string[] = [];
+    for (const folder of at) {
+      let names: string[];
+      try { names = readdirSync(folder); } catch { continue; }
+      for (const name of names) {
+        if (most-- <= 0) return false;
+        const path = join(folder, name), info = lstatSync(path, { throwIfNoEntry: false });
+        if (info?.isDirectory()) deeper.push(path);
+        if (!info?.isFile() || info.size > FILES.each) continue;
+        const body = readFileSync(path);
+        if (body.includes(wanted) || ((bytes -= info.size) >= 0 && stands(signsOf(body.toString("utf8")), wanted))) return true;
+      }
+    }
+    at = deeper;
+  }
+  return false;
+}

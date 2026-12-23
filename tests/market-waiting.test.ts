@@ -14,6 +14,7 @@ import type { AgentView, JobView, Money, WalletOverview, WorkerQuote } from "../
 import { readEarnsNotBack, type MarketData } from "../src/renderer/src/market.js";
 import { NeedsYou } from "../src/renderer/src/components/market/MarketPane.js";
 import { WAITING_SHOWN, WaitingList, waitingCount, waitingRows } from "../src/renderer/src/components/market/WaitingForYou.js";
+import { workingJobText } from "../src/renderer/src/components/market/roomResultWords.js";
 
 const usd = (cents: number): Money => ({ lamports: String(cents * 100_000), usdCents: cents });
 const FORBIDDEN = /\b(escrow|lamports?|blockchain|on-chain|signature|transaction|rpc|pda|mainnet|devnet|keypair|private key|smart contract|token account)\b/i;
@@ -69,13 +70,15 @@ describe("what waits for the person in Market", () => {
     expect(html).not.toContain("Show all");
   });
 
-  it("shows a few rows of eight and keeps the rest behind Show all", () => {
-    const eight = rows(data({ offerAsks: Array.from({ length: 8 }, (_, index) => ask(index)) }));
-    expect(eight).toHaveLength(8);
-    const html = renderToStaticMarkup(createElement(WaitingList, { rows: eight }));
+  it("shows a dozen notifications immediately and offers the rest in longer lists", () => {
+    const list = rows(data({ offerAsks: Array.from({ length: 15 }, (_, index) => ask(index)) }));
+    const first = renderToStaticMarkup(createElement(WaitingList, { rows: list.slice(0, 12) }));
+    expect(first.match(/<li /g)).toHaveLength(12);
+    expect(visible(first)).not.toContain("Show all");
+    const html = renderToStaticMarkup(createElement(WaitingList, { rows: list }));
     expect(html.match(/<li /g)).toHaveLength(WAITING_SHOWN);
-    expect(visible(html)).toContain("Waiting for you 8");
-    expect(visible(html)).toContain("Show all 8");
+    expect(visible(html)).toContain("Waiting for you 15");
+    expect(visible(html)).toContain("Show all 15");
   });
 
   it("opens a delivery's job and keeps a reminder's dismiss behind Details", () => {
@@ -121,6 +124,14 @@ describe("what waits for the person in Market", () => {
     expect(list.find(row => row.key === "work:proposal")?.note).toMatch(/agent proposal/i);
     expect(list.find((row) => row.key === "work:work_submit")?.note).toBe("The room's result is ready.");
     expect(list.find((row) => row.key === "work:work_claim")?.note).toBeNull();
+  });
+
+  it("names the tab on a job's line, since the list's own heading is only on that tab", () => {
+    const held = { role: "working", status: "working", agentId: "agent_1", task: "task_1" } as unknown as JobView;
+    const submit = (job: object) => [{ id: "work", agentId: "agent_1", action: "submit", expiresAt: 60_000,
+      job: { task: "task_1", ...job } } as unknown as WorkerQuote];
+    expect(workingJobText(held, submit({ proposal: true }), "", 0)).toBe("Agent proposal in Notifications. For your saved delivery, choose Review submission in Jobs.");
+    expect(workingJobText(held, submit({ ownDeliveryText: "Mine" }), "", 0)).toBe("Your delivery is ready. Review it in Notifications.");
   });
 
   it("never puts an address or the machinery's words in a row", () => {

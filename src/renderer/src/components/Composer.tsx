@@ -7,6 +7,7 @@
 
 import { isWindowVisible, onWindowVisibility } from "../windowVisibility.js";
 import { ModifiedSend, sendsMessage } from "../sendShortcut.js";
+import { setChatDraft, useChatDraft } from "../chatDrafts.js";
 import { recalledMessage, type Recall } from "../sentHistory.js";
 import { useTypeToComposer } from "../typeToComposer.js";
 import type { LocalModelDetail } from "../../../shared/types.js";
@@ -73,6 +74,7 @@ import {
 } from "./composerModes.js";
 import { textAsksForPlan } from "./planIntent.js";
 import { rootZoom, useSharedPickerWidth } from "./pickerSideList.js";
+import { mediaSrc } from "./MediaImage.js";
 import { ModelEffortPill } from "./ModelEffortPill.js";
 import { ResponseDetailSelector } from "./ResponseDetailSelector.js";
 import type { SessionVerbosity } from "../../../shared/responseDetail.js";
@@ -668,14 +670,17 @@ export function Composer({
   const shownDisabledMessage = disabledMessage
     ?? (outsideControls !== undefined ? outsideControls.paused ?? "This chat waits." : "daemon offline, reconnect to continue");
   const [localValue, setLocalValue] = useState("");
-  const draftKey = textDraft?.key;
-  const value = textDraft?.value ?? localValue;
+  // One composer serves every chat: a chat's text is its own (chatDrafts.ts).
+  const chatText = useChatDraft(projectSessionId);
+  const draftKey = textDraft?.key ?? projectSessionId;
+  const value = textDraft?.value ?? (projectSessionId === undefined ? localValue : chatText);
   const recall = useRef<Recall | null>(null);
   useEffect(() => { recall.current = null; }, [projectSessionId, draftKey]);
   const setValue = (update: SetStateAction<string>): void => {
     recall.current = null;
-    if (textDraft === undefined) setLocalValue(update);
-    else textDraft.setValue(update);
+    if (textDraft !== undefined) textDraft.setValue(update);
+    else if (projectSessionId !== undefined) setChatDraft(projectSessionId, update);
+    else setLocalValue(update);
   };
   const parity = timelineEnabled();
   const fileMenu = parity || projectOnly !== undefined;
@@ -1891,7 +1896,7 @@ export function Composer({
                           : "audio · ready"}
                   </span>
                 ) : isNativeImagePath(path) ? (
-                  <img src={`agenc-media://${encodeURIComponent(path)}`} alt="" />
+                  <img src={mediaSrc(path)} alt="" />
                 ) : (
                   <span
                     className="composer-attachment-letter"

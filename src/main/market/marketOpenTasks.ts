@@ -47,14 +47,14 @@ function minimumLamports(sol: number): bigint {
 // programs/agenc-coordination/src/state.rs defines bits 0 through 9. Keep the raw mask for future flags.
 const capabilityNames = ["compute", "inference", "storage", "network", "sensor", "actuator", "coordinator", "arbiter (retired)", "validator", "aggregator"];
 
-function describeTask(task: Task, solUsd: number | null) {
+function describeTask(task: Task, solUsd: number | null, workEnabled = true) {
   const native = task.rewardMint == null;
   const digits = task.rewardLamports.padStart(10, "0");
   const fraction = digits.slice(-9).replace(/0+$/, "");
   const mask = BigInt(task.requiredCapabilities);
   return {
     pda: task.pda,
-    work_tool: "market_work", work_args: { action: "list", task: task.pda },
+    ...(workEnabled && { work_tool: "market_work", work_args: { action: "list", task: task.pda } }),
     title: jobTitle(task.title),
     ...(task.rewardMint === USDC_MINT && {reward_usdc:exactAmount({mint:USDC_MINT,decimals:6,lamports:task.rewardLamports,usdCents:null})}),
     reward_sol: native ? digits.slice(0, -9) + (fraction ? "." + fraction : "") : null,
@@ -95,7 +95,7 @@ function matches(task: Task, query: string, minimum: bigint | undefined, minimum
 const MAX_CURSORS = 32;
 const CURSOR_TTL_MS = 5 * 60_000;
 const MAX_RECENT_PDAS = 10_000;
-type ReadOptions = { scope?: string; signal?: AbortSignal; fetch?: typeof fetch; timeoutMs?: number };
+type ReadOptions = { workEnabled?: boolean; scope?: string; signal?: AbortSignal; fetch?: typeof fetch; timeoutMs?: number };
 
 function isConnectTimeout(error: unknown): boolean {
   return error instanceof Error && typeof error.cause === "object" && error.cause !== null &&
@@ -215,7 +215,7 @@ export async function listOpenTasks(network: MarketNetwork, displayPrice: Displa
   let solUsd: number | null = null;
   if (needsPrice) solUsd = typeof displayPrice === "function" ? await displayPrice(signal) : displayPrice;
   if (options.signal?.aborted) return { ok: false, message: "The open task search was cancelled." };
-  const tasks = rows.map(task => describeTask(task, solUsd));
+  const tasks = rows.map(task => describeTask(task, solUsd, options.workEnabled));
   let next: string | null = null;
   if (pending.length) {
     next = randomUUID();

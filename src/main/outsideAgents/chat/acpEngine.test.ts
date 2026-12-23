@@ -399,7 +399,22 @@ describe("the ACP client on scripted streams", () => {
     expect(toolDisplayName(ask.toolName)).toBe("Run a command");
   });
 
-  it("an agent that offers no allow-once choice: Allow answers no, and the card says why", async () => {
+  it.each([["a long command in the title alone", undefined], ["an input that names no command", { timeout: 5 }]])("the card gets the whole command: %s", async (_name, rawInput) => {
+    const command = `/usr/bin/printf '%s' '${"x".repeat(300)}'\ntouch build/marker`;
+    const process = scripted((_id, proc) => {
+      proc.emit({ jsonrpc: "2.0", id: 9, method: "session/request_permission", params: { sessionId: "s1",
+        toolCall: { toolCallId: "c9", title: command, kind: "execute", ...(rawInput ? { rawInput } : {}) },
+        options: [{ optionId: "once", kind: "allow_once" }, { optionId: "no", kind: "reject_once" }] } });
+    });
+    const engine = engineOn("opencode", "OpenCode", process);
+    const events: OutsideAgentEvent[] = [];
+    engine.onEvent(event => events.push(event));
+    await engine.send("run it");
+    await flush();
+    expect(events.find(event => event.type === "permission")).toMatchObject({ toolName: "bash", input: { ...rawInput, command } });
+  });
+
+  it("an agent that offers no allow-once choice: the card offers no yes and says why, and none reaches the agent", async () => {
     const process = scripted((_id, proc) => {
       proc.emit({ jsonrpc: "2.0", id: 5, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "c1", title: "Edit a.ts" },
         options: [{ optionId: "always", name: "Always", kind: "allow_always" }, { optionId: "never", name: "Never", kind: "reject_always" }] } });
@@ -410,7 +425,7 @@ describe("the ACP client on scripted streams", () => {
     await engine.send("edit");
     await flush();
     const ask = events.find(event => event.type === "permission") as Extract<OutsideAgentEvent, { type: "permission" }>;
-    expect(ask.reason).toMatch(/no way to allow this only once/);
+    expect(ask).toMatchObject({ cannotAllow: true, reason: "Grok Build offers no way to allow this only once, so it cannot be allowed here." });
     engine.answer(ask.askId, "allow");
     expect(written(process).at(-1)).toEqual({ jsonrpc: "2.0", id: 5, result: { outcome: { outcome: "cancelled" } } });
   });

@@ -52,6 +52,9 @@ async function prepareHarness() {
         let installed = false, settle = null, progress = null;
         const status = () => ({ available: true, engine: 'whisper.cpp', optionsVersion: 1,
           models: [{ id: 'base', installed, bytes: ${BASE_BYTES} }, { id: 'small', installed: false, bytes: 487601967 }] });
+        // Mirror Desktop's one-use microphone permission in the isolated audio fixture.
+        let captureArmed = false;
+        window.agenc.armVoiceCapture = async () => { captureArmed = true; };
         window.agenc.whisper = {
           status: async () => status(),
           install: model => { calls.installs.push(model); return new Promise((resolve, reject) => {
@@ -61,6 +64,8 @@ async function prepareHarness() {
           cancel: async () => ({ cancelled: false }),
         };
         Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+          if (!captureArmed) throw new Error("Unarmed microphone request");
+          captureArmed = false;
           calls.microphone++;
           const track = { readyState: 'live', stop() { this.readyState = 'ended'; }, addEventListener() {}, removeEventListener() {} };
           return { getTracks: () => [track] };

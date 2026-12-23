@@ -128,6 +128,17 @@ describe("Pi: Desktop's extension", () => {
     }
   });
 
+  it("asks for a tool of any other MCP server, in any choice", async () => {
+    for (const mode of ["default", "acceptEdits"] as const) {
+      const onCall = await hook(mode);
+      for (const toolName of ["mcp__notes__delete", "mcp__agenc_market__delete", "mcp__agenc_market_2__market_find"]) {
+        const probe = context(false);
+        expect(await onCall({ toolName, toolCallId: "c", input: { id: 1 } }, probe.ctx)).toMatchObject({ block: true });
+        expect(JSON.parse(probe.asked[0]!.message)).toEqual({ tool: toolName, callId: "c", input: { id: 1 } });
+      }
+    }
+  });
+
   it("Edits: writes and edits run without asking, a command still asks", async () => {
     const onCall = await hook("acceptEdits");
     for (const toolName of ["write", "edit"]) {

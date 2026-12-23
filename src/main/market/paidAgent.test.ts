@@ -350,6 +350,65 @@ it("drops a private login home and a pasted setup token from an earlier test bui
   expect(existsSync(join(folder, PAID_AGENT_FILE))).toBe(false);
   expect(store.choice()).toBe("core");
 });
+it.each(["claude-code", "codex-plan"] as const)("keeps a choice of %s whose marker does not open at a start", async agent => {
+  const {folder} = setup();
+  const first = {subject:claudeAccountId, access:"fake-claude-access-token", expires:Date.now()+3600_000};
+  const {login, claude} = standInLogin(first);
+  await paidAgentStore(folder, plainSealer, {claude, codex:login}).saveHost(agent, first);
+  const file = join(folder, PAID_AGENT_FILE), kept = readFileSync(file, "utf8");
+  // A run with another key: most values do not open at all, a few open to noise.
+  for (const decryptString of [() => { throw new Error("Error while decrypting the ciphertext"); }, () => "\ufffd\u0004x\ufffd"]) {
+    const other = paidAgentStore(folder, {...plainSealer, decryptString}, {claude, codex:login});
+    expect(other.choice()).toBe(agent);
+    expect(other.hostSession(agent)).toBeNull();
+    expect(readFileSync(file, "utf8")).toBe(kept);
+  }
+  expect(paidAgentStore(folder, plainSealer, {claude, codex:login}).hostSession(agent)?.subject).toBe(claudeAccountId);
+});
+it("knows whether what the choice holds opens, and drops an earlier reason once it is sealed again", async () => {
+  const {folder} = setup();
+  const first = {subject:claudeAccountId, access:"fake-claude-access-token", expires:Date.now()+3600_000};
+  const {claude} = standInLogin(first);
+  const file = join(folder, PAID_AGENT_FILE);
+  const opened = vi.fn();
+  /** The next start, with the key the value was sealed with or with another one. */
+  const start = (key: "same" | "other" | "none") => paidAgentStore(folder, {...plainSealer, isEncryptionAvailable:() => key !== "none",
+    decryptString:(b:Buffer) => { opened(); if (key === "other") throw new Error("another key"); return plainSealer.decryptString(b); }}, {claude}, {grok:() => "fake-own-grok-key-0001"});
+  expect(start("same").locked()).toBe(false);
+  await start("same").saveHost("claude-code", first);
+  const locked = start("other");
+  opened.mockClear();
+  expect([locked.locked(), locked.locked()]).toEqual([true, true]);
+  // The earning view polls it: one opening for one saved text.
+  expect(opened).toHaveBeenCalledOnce();
+  expect(start("same").locked()).toBe(false);
+  // Storage that cannot be used at all says nothing about this value.
+  expect(start("none").locked()).toBe(false);
+  expect(await locked.doorLogin()).toMatchObject({token:null});
+  expect(locked.loginProblem()).not.toBeNull();
+  // The person's press seals the same choice again, under the key of this start.
+  writeFileSync(file, JSON.stringify({...JSON.parse(readFileSync(file, "utf8")), sealed:Buffer.from("sealed again").toString("base64")}));
+  expect(locked.loginProblem()).toBeNull();
+  // A key of the agent's own is read again from the agent when a job asks.
+  await start("same").saveOwn("grok", "fake-own-grok-key-0001");
+  expect(start("other").locked()).toBe(false);
+  // A choice from before there were tags opens by its shape alone.
+  writeFileSync(file, JSON.stringify({agent:"codex-api", version:"c".repeat(64), sealed:plainSealer.encryptString("fake-room-login-0001").toString("base64")}));
+  expect(start("same").locked()).toBe(false);
+});
+it("looks for a pasted setup token only once the sealer may be used", async () => {
+  const {folder} = setup();
+  writeFileSync(join(folder, PAID_AGENT_FILE), JSON.stringify({agent:"claude-code",version:"c".repeat(64),sealed:"b2xk",tag:"d".repeat(64)}));
+  const sealer = {...plainSealer, isEncryptionAvailable:vi.fn(() => true)};
+  let ready!: () => void;
+  const store = paidAgentStore(folder, sealer, {}, {}, {ready:new Promise<void>(resolve => { ready = resolve; })});
+  await new Promise(resolve => setImmediate(resolve));
+  expect(sealer.isEncryptionAvailable).not.toHaveBeenCalled();
+  expect(store.choice()).toBe("claude-code");
+  ready();
+  await new Promise(resolve => setImmediate(resolve));
+  expect(store.choice()).toBe("core");
+});
 it.each(["claude-code", undefined])("requires a fresh selection for a Claude slot with subject %s", async subject => {
   const {folder} = setup();
   const first = {subject:claudeAccountId, access:"fake-claude-access-token", expires:Date.now()+3600_000};

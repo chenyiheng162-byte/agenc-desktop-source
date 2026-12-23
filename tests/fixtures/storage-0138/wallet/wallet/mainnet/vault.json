@@ -1,0 +1,1 @@
+{"version":1,"kdf":{"name":"scrypt","N":32768,"r":8,"p":1,"salt":"Ua/BSSYrK27+jE6YpmhCoFzyjBOlM3C5oPbHUWF5clQ="},"check":{"nonce":"EqwrnKoLIBB/MjF+","sealed":"Jm9jYyxtDISTBiygswwzqU2n6e8UyM91QrXtphlQ8Q3ZhMdMWw=="},"keys":{}}

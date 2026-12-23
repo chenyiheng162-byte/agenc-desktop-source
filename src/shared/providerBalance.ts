@@ -1,7 +1,10 @@
 /** Provider-reported funds only. Never substitute AgenC's estimated session spend. */
 export type ProviderBalanceKind = "account_balance" | "key_allowance" | "unavailable" | "not_applicable";
 export type ProviderBalanceCurrency = "USD" | "CNY" | "DIEM";
-export type ProviderBalanceError = "authentication" | "rate_limited" | "timeout" | "network" | "invalid_response" | "secure_storage" | "custom_endpoint";
+export type ProviderBalanceError = "authentication" | "rate_limited" | "timeout" | "network" | "invalid_response" | "secure_storage" | "custom_endpoint" | "config_unreadable";
+
+/** What a person reads about a saved provider key that does not open, wherever it was wanted (`secure_storage`). */
+export const SAVED_KEY_CLOSED = "The saved provider key does not open. Nothing was deleted. Save the key again in Settings > Providers.";
 
 export interface ProviderBalanceCapability {
   readonly providerId: string;

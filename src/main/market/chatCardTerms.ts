@@ -37,6 +37,10 @@ function askedJobWords<T>(value: T): T {
   return { ...value, job: { ...job, status_text: ASKED_JOB_WORDS } } as T;
 }
 
+/** Fields that hold other people's words, or the agent's own: they pass as they were written. */
+const WRITTEN: ReadonlySet<string> = new Set(["untrusted_content", "untrusted_request", "request", "acceptance", "service", "posted_request", "name",
+  "what_you_get", "asks_for", "hands_back", "terms", "other_services", "text", "body", "reason", "review_record"]);
+
 /** A wallet tool's answer, its words said the same way (message and every note inside it). Nothing else changes. */
 export function inChatCardAnswer<T>(value: T): T {
   return askedJobWords(inChatCardValue(value));
@@ -53,7 +57,7 @@ function inChatCardValue<T>(value: T): T {
     let changed = false;
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const said = inChatCardValue(item);
+      const said = WRITTEN.has(key) ? item : inChatCardValue(item);
       if (said !== item) changed = true;
       out[key] = said;
     }

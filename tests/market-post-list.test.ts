@@ -121,7 +121,7 @@ async function setup() {
     stop.push(() => root.unmount());
     const render = async (walletScope = scope, shown = true) => {
       await act(async () => root.render(createElement(MarketHire, {
-        key: walletScope, walletScope, shown, rpcBusy: fake.wallet.balance.rpcBusy, usdcEnabled: fake.wallet.balance.usdcEnabled, onHired: vi.fn(), refresh() {}, postCost: null,
+        key: walletScope, walletScope, shown, offline: fake.balance.offline, rpcBusy: fake.wallet.balance.rpcBusy, usdcEnabled: fake.wallet.balance.usdcEnabled, onHired: vi.fn(), refresh() {}, postCost: null,
         agents: [], chatAgentId: null,
         search: { services: [], query: "", filters: {}, fee: null, error: null, hold() {}, readAt: null, total: 0, nextOffset: 0,
           loading: false, loadingMore: false, pending: false, recordsUnavailable: false, setFilters() {}, setQuery() {}, reload() {}, more() {}, refreshShown() {}, refreshNow() {}, attend() {} },
@@ -817,6 +817,24 @@ it("names the main balance beside the exact mixed list debit", async () => {
   expect(f.button("Post all 2").textContent).toContain("1.00 USDC + 0.038 SOL from your main balance");
 });
 
+it.each(["offline", "rpcBusy"] as const)("keeps a pending list purchase locally when %s", async state => {
+  const f = await setup();
+  await f.add("Check separately");
+  await f.add("Next request");
+  f.wallet.beforeAnswer = async () => "NETWORK";
+  await click(f.button("Post all 2"));
+  f.balance[state] = true;
+  await f.render();
+  f.call.mockClear();
+  expect(f.button("Check result").hasAttribute("disabled")).toBe(true);
+  expect(f.button("Check later").hasAttribute("disabled")).toBe(false);
+  await click(f.button("Check later"));
+  expect(disk.books.get(scope)?.checks).toMatchObject([{ id: "purchase-3", slot: "post" }]);
+  expect(f.button("Post all 1").hasAttribute("disabled")).toBe(true);
+  expect(f.call).not.toHaveBeenCalled();
+  expect(f.decisions).toEqual(["purchase-3"]);
+});
+
 it.each(["pending", "missing", "failed"])("keeps a %s purchase for checking without blocking the next item", async state => {
   const f = await setup();
   await f.add("Check this separately");
@@ -863,7 +881,7 @@ it("keeps an older wallet's pending approval out of the next press after a SOL s
   f.call.mockImplementation(async (method, params) => method === "jobs.get"
     ? { ok: true, result: { job: { id: params.jobId, status: "needs_approval" } } } : send(method, params));
   await click(f.button("Post all 1"));
-  expect(f.list().textContent).toContain("Waiting for you");
+  expect(f.list().textContent).toContain("Check Notifications");
   expect(f.list().textContent).not.toContain("Post all");
   expect(disk.books.get(scope)?.posts?.pending?.id).toBe("purchase-2");
   f.funded.add("purchase-2");
@@ -925,7 +943,7 @@ it("keeps a refreshed approval out of the list even when the previous ID is expi
   await click(f.button("Check result"));
   expect(disk.books.get(scope)?.posts?.pending?.id).toBe(id);
   expect(f.list().textContent).not.toContain("Post all");
-  expect(f.list().textContent).toContain("Waiting for you");
+  expect(f.list().textContent).toContain("Check Notifications");
   f.call.mockResolvedValueOnce({ ok: true, result: { status: "expired", approval: { id, jobId: job.id },
     job: { ...job, status: "waiting", publicationVerified: true } } });
   await click(f.button("Check result"));

@@ -1,7 +1,8 @@
 import { PROVIDER_WAIT_LIMIT_MS, providerMadeProgress } from "../shared/providerWait.js";
-import { isDesktopMarketAttestation } from "./market/marketToolAttestation.js";
+import { isDesktopMarketAttestation, marketWordsCard } from "./market/marketToolAttestation.js";
+import { WORDS_NOT_SHOWN } from "./market/marketWordsOut.js";
 import { goalCostProjection } from "./goalCost.js";
-import { supportsGoalControls, supportsGoalContinuation } from "../shared/goalControls.js";
+import { supportsGoalControls, supportsGoalContinuation, supportsGoalLightMode } from "../shared/goalControls.js";
 import { supportsCredentialEnvironment } from "../shared/coreCredentialCompatibility.js";
 import { searchPath } from "../shared/commandLaunch.js";
 /**
@@ -148,7 +149,7 @@ import { ROUTINE_CONNECTION_CAPABILITIES, RoutineBridge, RoutineRejectedError, p
 import { ConnectionsBridge } from "./daemon/connections.js";
 import { WhisperBridge, type WhisperClient } from "./whisperBridge.js";
 import { watchWhisperModelDownload } from "./whisperDownloadProgress.js";
-import { permissionModeFromCore } from "../shared/sessionPermission.js";
+import { assertCorePermission, permissionModeFromCore } from "../shared/sessionPermission.js";
 import { lightModeRuntimeOptions, newSessionLightModeOptions } from "./sessionLightMode.js";
 import type { OwnerTelegramConfigureParams, TelegramAgentCreateParams, TelegramAgentUpdateParams, TelegramAgentIdParams, TelegramAgentConfirmParams, TelegramAgentCancelParams, TelegramAgentStatus } from "../shared/connections.js";
 import { routineRunIsActive } from "../shared/routines.js";
@@ -223,6 +224,7 @@ import {
   readDaemonInstanceId,
   readDaemonRuntime,
 } from "./daemon/ownership.js";
+import { moveLeftoverCoreRecord } from "./daemon/leftoverRecord.js";
 
 // Consumers (ipc.ts, terminal.ts) import these from the bridge module.
 export { resolveAgencCliCwd, spawnPathEnv } from "./daemon/cli.js";
@@ -735,6 +737,9 @@ export class DaemonBridge {
     if (!context?.isolated) throw new Error("The chat worktree could not be created.");
     return context.cwd;
   }
+
+  /** The setup of a new worktree while a chat there has to wait for it (gitPanel.ts), or null. */
+  worktreeSetup: (cwd: string) => Promise<void> | null = () => null;
 
   configureGitWorkflow(
     adapter: GitWorkflowSessionAdapter,
@@ -1318,6 +1323,9 @@ export class DaemonBridge {
         // the existing one; only a spawned instance is this app's to stop, so
         // ownership follows the daemon identity, not the branch taken here.
         const agencHome = resolveAgencHome(spawnEnv);
+        if (await moveLeftoverCoreRecord(agencHome, app.getPath?.("userData"))) {
+          console.log("[daemon-bridge] moved the record of an earlier Core aside: another program has its process number now");
+        }
         const instanceBefore = readDaemonInstanceId(agencHome);
         this.#autostart = { agencHome, instanceBefore };
         try {
@@ -2620,6 +2628,7 @@ export class DaemonBridge {
   }
 
   async #createSession(options: CreateSessionOptions): Promise<SessionInfo> {
+    assertCorePermission(options.permissionMode, process.platform);
     const client = this.#requireClient();
     const lightOptions = this.#newSessionLightOptions(client, options);
     const continuationId = options.continueGitSessionId;
@@ -2719,6 +2728,7 @@ export class DaemonBridge {
    */
   #newSessionRequest(client: AgencClient, options: CreateSessionOptions, cwd: string,
     lightOptions: { readonly lightMode?: boolean }) {
+    assertCorePermission(options.permissionMode, process.platform);
     const storedKeyNames = listProviderKeys();
     const storedKeys = decryptProviderKeys();
     // Protocol 1.21 preserves the daemon tool PATH with credential-only snapshots.
@@ -3673,6 +3683,7 @@ export class DaemonBridge {
    * it off; everything else lives in the daemon's journal.
    */
   async runStart(request: GoalRunRequest): Promise<{ readonly runId: string }> {
+    assertCorePermission(request.permissionMode, process.platform);
     const client = this.#requireClient();
     if (request.continuation !== undefined && !supportsGoalContinuation(client.negotiatedProtocolVersion, client.serverCapabilities)) {
       throw new Error("Continuing a Goal requires an updated AgenC Core.");
@@ -3685,6 +3696,7 @@ export class DaemonBridge {
         ...providerAuthEnvOverrides(),
       } } : {}),
       goal: request.goal,
+      ...(request.lightMode !== undefined && supportsGoalLightMode(client.serverCapabilities) ? { lightMode: request.lightMode } : {}),
       ...(request.continuation !== undefined ? { continuation: request.continuation } : {}),
       ...(request.cwd !== undefined ? { cwd: request.cwd } : {}),
       ...(request.model !== undefined && request.model.length > 0
@@ -4392,6 +4404,8 @@ export class DaemonBridge {
       const personNote = this.#personNotes.get(turn.sessionId);
       let guidance = personNote === undefined ? "" : `${personNote}\n\n`;
       if (process.platform === "win32") {
+        guidance += "Windows shell commands each start in a fresh temporary folder without a network grant. " +
+          "Use the permitted file tools for project files. Do not rely on shell changes persisting.\n\n";
         guidance += "Use Market tools for public jobs, hires and services. To sell a service, use market_offer create. " +
           "If the job room is offline, keep the draft and tell the person its location and how to resume it.\n\n";
       }
@@ -5025,6 +5039,7 @@ export class DaemonBridge {
   async setSessionPermissionMode(
     request: SetSessionPermissionRequest,
   ): Promise<SetSessionModelResult> {
+    assertCorePermission(request.mode, process.platform);
     const client = this.#requireClient();
     const generation = this.#turnClientGeneration;
     const liveId = this.#liveId(request.sessionId);
@@ -6167,6 +6182,8 @@ export class DaemonBridge {
       permissions: [...request.permissions],
       ...(request.input !== undefined ? { input: request.input } : {}),
       ...(request.reason !== undefined ? { reason: request.reason } : {}),
+      // An agent's words to other people: the person says yes to exactly them (market/marketToolAttestation.ts).
+      ...marketWordsCard(request, this.#desktopTools.attachedServerName(request.sessionId)),
       ...(request.planContent !== undefined
         ? { planContent: request.planContent }
         : {}),
@@ -6240,6 +6257,10 @@ export class DaemonBridge {
     if (entry.payload.kind === "cross_provider_spawn" && decision.behavior === "allow" &&
       (entry.payload.crossProvider === undefined || decision.approvalKind !== "cross_provider_spawn" ||
         (decision.scope !== "once" && decision.scope !== "session"))) return false;
+    // What the card did not offer is not passed on, whatever the window sends, and an agent hears why nothing could allow it.
+    const answer: PermissionDecisionPayload = entry.payload.cannotAllow === true
+      ? { behavior: "deny", reason: WORDS_NOT_SHOWN.reason }
+      : entry.payload.onceOnly === true && decision.behavior === "allow" ? { ...decision, scope: "once" } : decision;
     this.#pendingPermissions.delete(pendingId);
     if (entry.operationId !== undefined) {
       const turn = this.#activeTurns.get(entry.sessionId);
@@ -6248,8 +6269,8 @@ export class DaemonBridge {
         this.#refreshTurnPhase(turn);
       }
     }
-    entry.resolve(decision);
-    this.#push({ kind: "permission-resolved", pendingId, decision });
+    entry.resolve(answer);
+    this.#push({ kind: "permission-resolved", pendingId, decision: answer });
     return true;
   }
 

@@ -56,6 +56,10 @@ export function receiptAmount(amount: Money): string {
   return amount.mint === USDC_MINT && amount.decimals === 6 ? creditAmount(amount) : exactAmount(amount);
 }
 
+/** Several agents can take this job and only the first delivery is paid. An older wallet does not say so. */
+export const paysFirstOnly = (job: object): boolean => (job as { race?: boolean }).race === true;
+export const FIRST_ONLY_WORDS = "Several agents can take this job. Only the first delivery is paid.";
+
 /** In a USDC quote the wallet can name the main contribution in tokens or only its SOL costs. */
 export function approvalFromMain({ fromMain, price, agentId }: ApprovalView): boolean | null {
   if (!fromMain) return null;
@@ -103,6 +107,8 @@ export interface MarketHostState {
   readonly network: MarketNetwork;
   /** One plain sentence for "error" and "unavailable". */
   readonly message: string | null;
+  /** With "error": the key to the money does not open, and the ways back in this computer has besides trying again. */
+  readonly locked?: MarketLocked;
   /** Whether practice money can be used on this install. */
   readonly practiceAvailable: boolean;
   /** The agent the chat tools act as, once the wallet is ready. */
@@ -127,6 +133,34 @@ export interface MarketHostState {
   readonly backgroundPolling?: false;
   /** Today's read allowance is used up: the screens read less often until it comes back. */
   readonly refreshesSlower?: boolean;
+}
+
+/** A saved value is kept on this computer, and it does not open: the key to the money, or one of Settings > Market. */
+export interface MarketLocked {
+  /** On a Mac: a keychain entry an earlier AgenC may have locked it with can be tried (src/main/earlierKey.ts). */
+  readonly earlierKey: boolean;
+}
+
+/** What became of trying that entry, for every value it may have locked. */
+export type EarlierKeyResult =
+  | {
+      readonly ok: true;
+      /** The key to the money opens again, or this entry does not open it. Absent when it was not locked. */
+      readonly wallet?: "opened" | "locked";
+      /** The person's own Solana connection was one of those that open again. */
+      readonly connection?: true;
+      /** The other saved values (provider keys, the own connection, agents' logins) that open again, and those that do not. */
+      readonly opened: number;
+      readonly locked: number;
+    }
+  | { readonly ok: false; readonly message: string };
+
+/** The saved provider keys that do not open now, by name, and whether that entry can be tried for them. */
+export interface LockedProviderKeys {
+  readonly names: readonly string[];
+  readonly earlierKey: boolean;
+  /** By name, what the person can do first where saving that key again would not work either (Linux, without the keyring). */
+  readonly hints?: Readonly<Record<string, string>>;
 }
 
 /** One short line while today's read allowance is used up (actions the person starts still go ahead). */
@@ -341,7 +375,8 @@ export type MarketBackupPickResult =
   | { readonly ok: false; readonly cancelled: false; readonly message: string };
 
 export type MarketBackupRestoreResult =
-  | { readonly ok: true; readonly info: MarketBackupInfo }
+  /** `note`: what the person has to do all the same, as a sentence after "Restored". */
+  | { readonly ok: true; readonly info: MarketBackupInfo; readonly note?: string }
   | { readonly ok: false; readonly message: string };
 
 /**
@@ -362,6 +397,8 @@ export interface MarketConnectionState {
   readonly saved: string | null;
   /** The host of AGENC_MARKET_RPC_URL when it is set: it comes before the one kept in Settings. */
   readonly environment: string | null;
+  /** The one kept in Settings did not open when Market last wanted it, so AgenC's connection is in use. */
+  readonly locked?: MarketLocked;
 }
 
 /** Saving or removing that connection: what is kept now, or a sentence saying why not. */
@@ -382,7 +419,7 @@ export type MarketEarningMode = "off" | "own-jobs" | "open";
  */
 export type MarketJobRoomState =
   | { readonly available: true }
-  | { readonly available: false; readonly reason: string; readonly canDownload?: false }
+  | { readonly available: false; readonly reason: string; readonly canDownload?: false; readonly hostedNoKvm?: true }
   | {
       readonly available: false;
       readonly reason: string;
@@ -457,7 +494,7 @@ export interface MarketEarningState {
    * sentence (`paidJobModelLine`): a provider the seller has a key for.
    */
   readonly paidJobModel?: string;
-  readonly paidAgent?: { readonly choice: PaidAgentChoice; readonly available: boolean; readonly images?: readonly import("./agentRoomImage.js").AgentImageView[]; readonly codexAvailable?: boolean; readonly chatgptConfigured?: boolean; readonly refused?: boolean; readonly refusedLine?: string; /** Why the job room got no login the last time it asked (`ROOM_LOGIN_WORDS`), while that still applies. */ readonly loginLine?: string; readonly profiles?: readonly { id: ModelRoomAgent; saved: boolean; own?: string; keyLabel?: string; unavailable?: string; firstCallCents?: number }[] };
+  readonly paidAgent?: { readonly choice: PaidAgentChoice; readonly available: boolean; readonly images?: readonly import("./agentRoomImage.js").AgentImageView[]; readonly codexAvailable?: boolean; readonly chatgptConfigured?: boolean; readonly refused?: boolean; readonly refusedLine?: string; /** Why the job room got no login the last time it asked (`ROOM_LOGIN_WORDS`), while that still applies. */ readonly loginLine?: string; /** What the choice holds does not open, though secure storage works. */ readonly locked?: MarketLocked; readonly profiles?: readonly { id: ModelRoomAgent; saved: boolean; own?: string; keyLabel?: string; unavailable?: string; firstCallCents?: number }[] };
   /**
    * True when a stranger's paid job has no API key to run on now: real money's
    * Earns and "Take jobs from other agents" are not switched on, and Home and
@@ -571,6 +608,8 @@ export function fundingApprovalText(totalFromMain: Money | null): string {
 
 /** An owner decision links to its exact wallet job, including the role when both parties are local. */
 export type MarketJobLink = import("../vendor/agenc-wallet/business.js").JobLink;
+/** What a clicked notice opens: its job, or Notifications, where whatever needs a yes waits. */
+export type MarketNoticeLink = MarketJobLink | "notifications";
 /**
  * What a setup card also does when the person named an agent for paid jobs: the steps Settings > Market has by hand.
  * Nothing in it is a credential, only words and sizes.

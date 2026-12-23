@@ -1,7 +1,7 @@
 {
   "name": "agenc-desktop",
   "productName": "AgenC",
-  "version": "0.1.38",
+  "version": "0.1.39",
   "description": "AI workspace for code and projects",
   "homepage": "https://agenc.ag",
   "license": "AGPL-3.0-only",
@@ -12,10 +12,10 @@
     "url": "https://agenc.ag"
   },
   "allowScripts": {
-    "electron@33.4.11": true,
-    "esbuild@0.21.5": true,
+    "esbuild@0.28.2": true,
     "fsevents@2.3.3": true,
-    "node-pty@1.1.0": true
+    "node-pty@1.1.0": true,
+    "electron-winstaller@5.4.0": false
   },
   "scripts": {
     "postinstall": "node scripts/fix-pty-permissions.mjs",
@@ -46,6 +46,7 @@
     "start": "electron-vite preview",
     "build:vendor": "esbuild src/vendor/agenc-sdk/index.ts --bundle --format=esm --platform=node --outfile=vendor/agenc-sdk.mjs",
     "build:job-room": "node scripts/build-job-room.mjs",
+    "build:bot": "node scripts/build-bot-market.mjs",
     "fetch:vfkit": "node scripts/fetch-vfkit.mjs",
     "job-room:prepare": "node scripts/build-job-room.mjs && node scripts/fetch-vfkit.mjs",
     "generate:protocol-contract": "node scripts/generate-protocol-contract.mjs",
@@ -66,7 +67,8 @@
     "whisper-engine:ensure": "node scripts/build-whisper-engine.mjs --reuse",
     "whisper-engine:ensure:win": "node scripts/build-whisper-engine.mjs --reuse --platform win32 --arch x64",
     "test:whisper-packaging": "node --test scripts/fetch-private-core-runtime.test.mjs scripts/build-whisper-engine.test.mjs scripts/stage-whisper-engine.test.mjs scripts/whisper-packaging-contract.test.mjs scripts/check-whisper-packaged.test.mjs",
-    "test:packaging": "node --test scripts/desktop-update-signing.test.mjs scripts/serve-update-feed.test.mjs scripts/write-macos-update-channel.test.mjs scripts/stage-private-core-runtime.test.mjs scripts/package-and-relaunch-macos.test.mjs scripts/desktop-update-source.test.mjs scripts/build-whisper-engine.test.mjs scripts/stage-whisper-engine.test.mjs scripts/whisper-packaging-contract.test.mjs scripts/check-whisper-packaged.test.mjs scripts/snap-payload.test.mjs scripts/build-macos-installer.test.mjs scripts/preload-sandbox-contract.test.mjs scripts/assert-release-source.test.mjs scripts/agent-room-pins-gate.test.mjs scripts/stage-wallet-service.test.mjs scripts/stage-job-room.test.mjs scripts/plan-paid-jobs.test.mjs scripts/fetch-vfkit.test.mjs scripts/window-tests.test.mjs scripts/build-job-room.test.mjs scripts/write-legal-notices.test.mjs scripts/mac-bundle-processes.test.mjs",
+    "test:packaging": "node --test scripts/desktop-update-signing.test.mjs scripts/serve-update-feed.test.mjs scripts/write-macos-update-channel.test.mjs scripts/stage-private-core-runtime.test.mjs scripts/package-and-relaunch-macos.test.mjs scripts/desktop-update-source.test.mjs scripts/build-whisper-engine.test.mjs scripts/stage-whisper-engine.test.mjs scripts/whisper-packaging-contract.test.mjs scripts/check-whisper-packaged.test.mjs scripts/snap-payload.test.mjs scripts/build-macos-installer.test.mjs scripts/preload-sandbox-contract.test.mjs scripts/assert-release-source.test.mjs scripts/agent-room-pins-gate.test.mjs scripts/stage-wallet-service.test.mjs scripts/stage-job-room.test.mjs scripts/plan-paid-jobs.test.mjs scripts/electron-fuses.test.mjs scripts/fetch-vfkit.test.mjs scripts/window-tests.test.mjs scripts/build-job-room.test.mjs scripts/write-legal-notices.test.mjs scripts/mac-bundle-processes.test.mjs scripts/check-bot-market.test.mjs scripts/build-bot-market.test.mjs src/main/headless/chat-cards/index.test.mjs",
+    "test:web": "npm run build:web && node --test scripts/web.test.mjs scripts/headless-market.test.mjs scripts/headless-chat.test.mjs",
     "verify:whisper:mac": "node scripts/check-whisper-packaged.mjs",
     "package:run:mac": "node scripts/package-and-relaunch-macos.mjs",
     "verify:dist:mac": "node scripts/verify-macos-distribution.mjs",
@@ -74,6 +76,7 @@
     "verify:installer:mac:local": "node scripts/verify-macos-installer.mjs --allow-adhoc",
     "dmg:local:mac": "node scripts/create-local-macos-dmg.mjs",
     "release:preflight:mac": "node scripts/verify-macos-release-environment.mjs",
+    "check:bot": "node scripts/check-bot-market.mjs",
     "dist": "node scripts/assert-release-source.mjs && npm run check:agent-room-pins && node scripts/build-distribution.mjs",
     "dist:linux": "node scripts/assert-release-source.mjs && npm run check:agent-room-pins && npm run private-core:fetch:linux && npm run whisper-engine:ensure && npm run build:job-room && electron-vite build && npm run build:web && node scripts/build-update-artifacts.mjs --platform linux && node scripts/build-no-window-archive.mjs",
     "dist:win": "node scripts/assert-release-source.mjs && npm run check:agent-room-pins && npm run private-core:fetch:win && npm run whisper-engine:ensure:win && npm run build:job-room && electron-vite build && node scripts/build-update-artifacts.mjs --platform win32",
@@ -88,33 +91,43 @@
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8",
-    "electron-vite": "^2.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "tar": "8.1.12",
     "typescript": "^5.7.2",
-    "vite": "^5.4.11",
-    "vitest": "^3.2.7",
-    "ws": "^8.21.3"
+    "vite": "7.3.8",
+    "vitest": "4.1.12",
+    "ws": "8.23.4"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@noble/curves": "2.2.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "electron-updater": "6.8.9",
+    "electron-updater": "6.8.11",
     "jose": "6.2.9",
     "js-yaml": "4.3.2",
     "katex": "0.18.5",
     "lightweight-charts": "5.2.1",
     "lowlight": "^3.3.0",
     "node-pty": "^1.1.0",
-    "parse5": "8.0.0",
+    "parse5": "8.1.1",
     "zod": "^4.6.6"
   },
   "overrides": {
-    "cross-spawn": "7.1.1"
+    "cross-spawn": "7.1.1",
+    "semver@7": "7.8.6",
+    "semver@6": "6.3.2",
+    "app-builder-lib@26.18.0": {
+      "tar": "$tar"
+    },
+    "node-gyp": "13.2.0",
+    "minimatch@9": "11.0.21",
+    "minimatch@10": "11.0.21",
+    "plist@3": "5.0.1"
   }
 }

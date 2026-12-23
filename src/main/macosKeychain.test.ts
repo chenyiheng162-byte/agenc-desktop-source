@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   MacosKeychain,
+  type SecurityCommandAsker,
   type SecurityCommandRunner,
   type SecurityCommandResult,
 } from "./macosKeychain.js";
@@ -62,6 +63,26 @@ describe("MacosKeychain command boundary", () => {
 
     expect(() => keychain.delete("service-id", "MODEL_API_KEY")).not.toThrow();
     expect(keychain.get("service-id", "MODEL_API_KEY")).toBeUndefined();
+  });
+
+  it("asks for another program's entry without holding the app up, and says a refusal without its text", async () => {
+    let answer!: (result: SecurityCommandResult) => void;
+    const asker = vi.fn<SecurityCommandAsker>(() => new Promise((resolve) => { answer = resolve; }));
+    const run = vi.fn<SecurityCommandRunner>();
+    const keychain = new MacosKeychain(run, asker);
+    const asked = (reply: SecurityCommandResult) => {
+      const outcome = keychain.ask("Chromium Safe Storage", "Chromium");
+      answer(reply);
+      return outcome;
+    };
+    expect(await asked(result(0, "aW52ZW50ZWQ=\n"))).toBe("aW52ZW50ZWQ=");
+    expect(await asked(result(44))).toBeUndefined();
+    // Deny is exit code 128 (user canceled); a question nobody answered ends with the time it had.
+    for (const refusal of [result(128, "aW52ZW50ZWQ="), result(null, "aW52ZW50ZWQ=", new Error("aW52ZW50ZWQ="))]) {
+      await expect(asked(refusal)).rejects.toThrow(/^macOS Keychain could not read the provider key safely$/);
+    }
+    expect(asker.mock.calls).toEqual(Array(4).fill([["find-generic-password", "-a", "Chromium", "-s", "Chromium Safe Storage", "-w"]]));
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("redacts command failures even if the boundary exposes sensitive text", () => {

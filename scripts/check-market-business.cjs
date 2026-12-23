@@ -7,6 +7,7 @@ module.exports = async function checkBusiness({review,js,place,until,untilText,p
   await js(`[...document.querySelectorAll('.market-tabs button')].find(b => b.innerText.startsWith('Working on')).click();`);
   await untilText('Set up to take work');
   await clickText('Set up to take work');
+  await place('Notifications');
   await untilText('Set up My assistant to take work');
   await review();
   await untilText('You will choose each open job');
@@ -19,6 +20,7 @@ module.exports = async function checkBusiness({review,js,place,until,untilText,p
   await js(`document.querySelector('[aria-label="Worker setup"] details summary').click();`);
   await untilText('Total from your main balance');
   await clickText('Approve worker setup');
+  await place('Jobs');
   await untilText('Browse open jobs');
   const setup = await js("return window.agenc.marketCall('overview',{}).then(v=>v.result.agents[0].earn)");
   assert.equal(setup.chooseOpenJobs,true);
@@ -59,6 +61,7 @@ module.exports = async function checkBusiness({review,js,place,until,untilText,p
       window.__mockMarketEarning({takeJobs:true,room:null});`);
   }
   await install();
+  await place('Notifications');
   await panelText('Earlier reminder', '.market-needs');
   assert.equal(await js("return document.querySelector('.market-needs').innerText.includes('Repeated reminder')"),false,'a reminder that repeats a row is not drawn');
   await review();
@@ -66,6 +69,7 @@ module.exports = async function checkBusiness({review,js,place,until,untilText,p
   await reload();
   await until('.market-balance');
   await install();
+  await place('Notifications');
   await panelText('Missed reminder', '.market-needs');
   assert.equal(await js("return document.querySelector('.market-needs').innerText.includes('Earlier reminder')"),false);
   await clickText('Open job','[aria-label="Missed reminder"]');
@@ -74,6 +78,7 @@ module.exports = async function checkBusiness({review,js,place,until,untilText,p
   assert.ok(await js("return [...document.querySelectorAll('.market-job.open')].some(e=>e.innerText.includes(" + JSON.stringify(selected) + "))"));
   const recovery = '[aria-label="Restored business"]';
   // The state of a restored backup comes with Market's next full read.
+  await place('Notifications');
   await panelText('Review restored work', '.market-needs');
   await review();
   await untilText('Signed operations to reconcile');

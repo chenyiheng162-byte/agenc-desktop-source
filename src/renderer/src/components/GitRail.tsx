@@ -201,7 +201,7 @@ function CiPopover({
             setAuto(enable);
             setAutoErr("");
             void window.agenc
-              .gitAutoMerge(cwd, pr.number, enable)
+              .gitAutoMerge(cwd, pr.url, enable)
               .then((result) => {
                 if (!result.ok) {
                   setAuto(!enable);

@@ -1443,6 +1443,7 @@ export function installDevMock(): void {
     composerFiles: async () => ({ paths: ["src/renderer/src/components/Composer.tsx", "src/renderer/styles.css", "README.md"], limited: false }),
     composerSkills: async () => [{ name: "review", description: "Review a change and check its behavior" }],
     timeline: new URLSearchParams(window.location.search).get("timeline") === "1",
+    mediaKey: "",
     windowControl: () => Promise.resolve(),
     windowFullscreen: () => Promise.resolve(false),
     onWindowFullscreen: () => () => {},
@@ -1625,6 +1626,8 @@ export function installDevMock(): void {
     },
     providerKeys: () => Promise.resolve(["XAI_API_KEY"]),
     withheldProviderKeys: () => Promise.resolve([]),
+    lockedProviderKeys: () => Promise.resolve({ names: [], earlierKey: false }),
+    openEarlierKey: () => Promise.resolve({ ok: false, message: "Your keychain has no entry named Chromium Safe Storage. Nothing was changed." }),
     setProviderKey: () => Promise.resolve(),
     deleteProviderKey: () => Promise.resolve(),
     setZoomFactor: (factor: number) => {

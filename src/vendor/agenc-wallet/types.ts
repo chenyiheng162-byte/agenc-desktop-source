@@ -104,6 +104,8 @@ export interface OfferView {
   summary: string;
   /** What a buyer pays. The marketplace keeps its fee out of this. */
   price: Money;
+  /** What the agent puts down for one order, back with the delivery. For a service in USDC, from its last quote. */
+  deposit?: Money;
   status: OfferStatus;
   /** One plain sentence describing `status`. */
   statusText: string;
@@ -111,6 +113,10 @@ export interface OfferView {
   listed: boolean;
   /** False once the person took the service off offer. */
   wanted: boolean;
+  /** The person took it off the marketplace for good. */
+  retired?: true;
+  /** The person keeps it on offer while the computer sleeps (`earn.keepOnOffer`). Its orders wait until somebody looks. */
+  whileAsleep?: true;
 }
 
 export interface EarnView {
@@ -232,7 +238,7 @@ export interface AgentView {
 }
 
 /** Capabilities advertised by this service on every overview. */
-export const WALLET_CAPABILITIES = Object.freeze(["earn-finishing", "job-terms", "job-spend-quotes", "contests", DISCOVERY_CAPABILITY, "chosen-work", "delivery-review-v4", "room-acp-admission-v2", "room-ready", "own-delivery", "own-delivery-v2", "file-review", "delivery-display", "scoped-work", "local-overview"] as const);
+export const WALLET_CAPABILITIES = Object.freeze(["earn-finishing", "job-terms", "job-spend-quotes", "contests", DISCOVERY_CAPABILITY, "chosen-work", "delivery-review-v4", "worker-waiver-v1", "room-acp-admission-v2", "room-ready", "own-delivery", "own-delivery-v2", "file-review", "delivery-display", "scoped-work", "local-overview"] as const);
 
 export interface WalletOverview {
   /**
@@ -298,6 +304,12 @@ export interface WalletOverview {
    * new agent), which that backup does not hold.
    */
   backup: { at: number | null; upToDate: boolean };
+  /**
+   * Behind the owner's lock only, and only when the records may be older than what the wallet did: after a restore, or
+   * when the folder came back as it was some time ago. The wallet then looks for its orders on the marketplace. While
+   * `state` is "looking" nobody may say that there are no other orders. `found`: how many were missing.
+   */
+  restoredOrders?: { state: "looking" | "done"; found: number };
   /**
    * What posting a request from the main balance costs on top of its reward
    * (`wallet.post`): `kept` is not returned (the marker that stays where the
@@ -536,8 +548,21 @@ export interface JobView {
    * quoted again (0.1.23). Absent otherwise.
    */
   resultReady?: true;
+  /**
+   * For an agent whose bot works by hand (`EarnExecutor.byHand`), as is `round`.
+   * A working job in hand: the signature its claim was sent with, once it was sent. Final only when the network says so.
+   * Absent after a change request, whose claim was final long before.
+   */
+  claimSignature?: string;
+  /** A working job in hand: 0 for the first delivery, then the number of deliveries the buyer sent back for changes. */
+  round?: number;
   /** Buyer notice about a required delivery file. */
   requiredFileNotice?: string;
+  /**
+   * An order that was missing in the records and was found on the marketplace. `textKnown` false: its public text could not be
+   * read yet, so `title` names its address and `request` is empty. It is read again by itself.
+   */
+  foundAfterRestore?: { textKnown: boolean };
   /** No revision remains and the required file is still missing. */
   finalMissingFile?: true;
   /** Public files missing at the final review or automatic turn-down. */
@@ -731,7 +756,16 @@ export interface JobTerms {
 }
 
 export interface ApprovalView {
+  /** The agent's own limits cover this hire. It waits only because the agent named no price for it. */
+  unpriced?: true;
   spendLimitExceeded?: true;
+  /** Why the agent's standing limits do not cover this, in one sentence. Only for an agent that has some. */
+  outsideLimits?: string;
+  /**
+   * What the paying agent's own balance lacks for this one quote, counted anew at each read: price, costs, the network's
+   * minimum and what its live service keeps aside. Behind the owner's lock only. Empty: enough is there. Absent: not known.
+   */
+  missing?: { sol?: Money; usdc?: Money };
   contestOverBudget?: boolean;
   contestOverage?: string;
   contestCosts?: { entryDeposit: Money; entryRent: Money; firstWorkerRecord: Money; registrationRent: Money; registrationStake: Money };
@@ -830,6 +864,8 @@ export interface WalletErrorShape {
 export type WorkAction = "claim" | "submit" | "release";
 
 export interface WorkerJobView {
+  /** Computed by the wallet from verified terms. Absent on older wallets and held jobs. */
+  offlineBlocker?: string | null;
   /** An expired claim uses the release action to request an owner-approved cleanup. */
   cleanup?: boolean;
   ownerDecision?: boolean;
@@ -848,6 +884,8 @@ export interface WorkerJobView {
   depositDeferred?: boolean;
   task: string;
   title: string;
+  /** An order for one of this agent's own services: the service's listing. */
+  listing?: string;
   request: string;
   criteria: string[];
   reward: Money;
@@ -861,6 +899,8 @@ export interface WorkerJobView {
   modelBudgetCents: number | null;
   networkFee: Money;
   contest: boolean;
+  /** Several agents may take it and only the first delivery is paid. Nobody reviews it or picks a winner. */
+  race?: boolean;
   /** Null while the landing time can change who gets the deposit. */
   depositReturns: boolean | null;
   releaseBy: number | null;

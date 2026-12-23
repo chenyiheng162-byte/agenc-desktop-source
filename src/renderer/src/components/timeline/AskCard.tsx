@@ -7,8 +7,10 @@ import type { PendingElicitation, PendingPermission } from "../../../../shared/t
 import { PermissionDialog } from "../PermissionDialog.js";
 import { ElicitationDialog } from "../ElicitationDialog.js";
 import { approvalPath } from "../approvalPath.js";
+import { approvalSubject } from "../approvalText.js";
 import { DiffView, extractPatchInput } from "../DiffView.js";
 import { DiffReviewProvider } from "../DiffReview.js";
+import { exactText, readableText } from "../../../../shared/exactText.js";
 import { lineDiff } from "../../turnModel.js";
 import { isQuestionAsk, type AskActions, type TimelineAsk } from "./askHistory.js";
 import "./asks.css";
@@ -16,7 +18,7 @@ import "./asks.css";
 export function askTitle(ask: TimelineAsk, cwd?: string): string {
   if (ask.type === "question") {
     const q = ask.request as PendingElicitation;
-    return q.kind === "mcp" ? q.mcpMessage ?? "Question from a service" : (q.questions ?? []).map(item => item.question).join("; ");
+    return readableText(q.kind === "mcp" ? q.mcpMessage ?? "Question from a service" : (q.questions ?? []).map(item => item.question).join("; "));
   }
   const p = ask.request as PendingPermission;
   if (p.toolName === "ExitPlanMode") return "Plan approval";
@@ -26,9 +28,10 @@ export function askTitle(ask: TimelineAsk, cwd?: string): string {
   const input = p.input && typeof p.input === "object" ? p.input as Record<string, unknown> : {};
   const path = [input.file_path, input.path].find((value): value is string => typeof value === "string");
   const targets = Array.isArray(input.paths) ? input.paths.filter((value): value is string => typeof value === "string") : [];
-  const detail = [input.cmd, input.command, path && approvalPath(path, cwd), targets.map(target => approvalPath(target, cwd)).join(", "), input.url]
-    .find(value => typeof value === "string" && value.length > 0);
-  return `${permissionKind(p)}${detail ? `: ${detail}` : ""}`;
+  const detail = [approvalSubject({ command: input.cmd }), approvalSubject({ command: input.command }),
+    path && approvalPath(path, cwd), targets.map(target => approvalPath(target, cwd)).join(", "), input.url]
+    .find((value): value is string => typeof value === "string" && value.length > 0);
+  return `${permissionKind(p)}${detail ? `: ${exactText(detail)}` : ""}`;
 }
 export function permissionKind(p: PendingPermission): string {
   if (p.kind === "cross_provider_spawn") return "Provider consent";
@@ -121,7 +124,8 @@ export function AskCard({ ask, actions, panel = false, cwd }: { readonly ask: Ti
   // Shorten only the file headers. Paths inside the proposed edits are content.
   const diff = root && diffText ? diffText.replace(/^(\*\*\* (?:Add File|Update File|Delete File|Move to): )(.+)$/gm,
     (_line, header: string, file: string) => header + (file.startsWith(root + "/") ? file.slice(root.length + 1) : file)) : diffText;
-  const preview = diff !== null ? previewPatch(diff) : null;
+  // A change can hold characters that make its code read as other code.
+  const preview = diff !== null ? previewPatch(exactText(diff)) : null;
   const previewDiff = preview && <DiffView patch={preview.text} displayPath={path => approvalPath(path, cwd)} scope={`proposed change ${ask.id}`} />;
   const respond: AskActions = {
     permission: (id, decision) => { if (!disabled) actions?.permission(id, decision); },

@@ -349,7 +349,7 @@ test("each target gets isolated output and explicit disabled or public generic p
 test("one Linux build writes the AppImage's and the deb's channel files, each listing only its own package", async (context) => {
   // Like electron-builder 25: each package joins the channel file of the publish
   // configuration that applies to it (its own target's first, then the build's).
-  const linuxBuilder = () => ({
+  const linuxBuilder = (suffix = "") => ({
     Platform: { LINUX: { createTarget: (targets, arch) => ({ platform: "linux", targets, arch }) } },
     Arch: { arm64: "arm64", x64: "x64" },
     calls: [],
@@ -359,8 +359,8 @@ test("one Linux build writes the AppImage's and the deb's channel files, each li
       const output = config.directories.output;
       await mkdir(output, { recursive: true });
       const channels = new Map();
-      for (const [file, publish] of [["AgenC-0.1.1-linux-x86_64.AppImage", config.publish],
-        ["AgenC-0.1.1-linux-amd64.deb", config.deb?.publish === undefined ? config.publish : config.deb.publish]]) {
+      for (const [file, publish] of [[`AgenC-0.1.1-linux-x86_64${suffix}.AppImage`, config.publish],
+        [`AgenC-0.1.1-linux-amd64${suffix}.deb`, config.deb?.publish === undefined ? config.publish : config.deb.publish]]) {
         const bytes = Buffer.from(`bytes of ${file}`);
         await writeFile(join(output, file), bytes);
         if (publish === null) continue;
@@ -386,6 +386,19 @@ test("one Linux build writes the AppImage's and the deb's channel files, each li
   const deb = await readFile(results[1].manifest, "utf8");
   assert.match(deb, /AgenC-0\.1\.1-linux-amd64\.deb/);
   assert.doesNotMatch(deb, /AppImage/);
+  // Local names must never be accepted as release artifacts, or vice versa.
+  const local = { projectRoot: await fixture(context), targets: ["linux-x64"], source: configured() };
+  const builds = await buildUpdateArtifacts({ ...local, builder: linuxBuilder("-test"), localTest: true });
+  assert.equal(builds.length, 2);
+  const { validateLinuxTestManifest, validateReleaseManifest } = await import("./desktop-update-signing.mjs");
+  for (const { manifest } of builds) {
+    const data = await readFile(manifest);
+    await assert.rejects(validateReleaseManifest(manifest, data, "0.1.1"), /does not belong/);
+    const changed = Buffer.from(data.toString().replace(/sha512: .+/, "sha512: wrong"));
+    await assert.rejects(validateLinuxTestManifest(manifest, changed, "0.1.1"), /SHA-512/);
+  }
+  await assert.rejects(buildUpdateArtifacts({ ...local, builder: linuxBuilder("-test") }), /does not belong/);
+  await assert.rejects(buildUpdateArtifacts({ ...local, builder: linuxBuilder(), localTest: true }), /does not belong/);
   // With the deb's feed off, the deb joins no channel file at all.
   const debOff = configured();
   debOff.feeds["linux-x64-deb"] = null;

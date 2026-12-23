@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { PendingElicitation, PendingPermission, IpcEvent } from "../src/shared/types.js";
 import { AskCard, approvalDiff, permissionKind } from "../src/renderer/src/components/timeline/AskCard.js";
+import { PermissionDialog, permissionChoicesFor } from "../src/renderer/src/components/PermissionDialog.js";
 import { reduceAskHistory, questionAnswer, observeAskEvent, beginAskAnswer, failAskAnswer, type TimelineAsk, type AskHistory } from "../src/renderer/src/components/timeline/askHistory.js";
 import { timelinePlan } from "../src/renderer/src/timeline.js";
 import { DiffView } from "../src/renderer/src/components/DiffView.js";
@@ -198,6 +199,24 @@ describe("inline ask components", () => {
     expect(single).toContain(">Allow once<");
     expect(single).not.toContain("for this chat");
     expect(single).not.toContain('data-permission-choice="2"');
+    // An agent's words to other people are asked about each time, so such a card offers this one call only, in every layout.
+    const words = { ...mcp, onceOnly: true as const };
+    for (const request of [words, { ...words, goalRun: { runId: "wf-1", childSessionId: "c1" } } as PendingPermission]) {
+      expect(label(request)).toContain(">Allow once<");
+      expect(label(request)).toContain(">Deny<");
+      expect(label(request)).not.toMatch(/for this (?:chat|run)/);
+      expect(permissionChoicesFor(request).map(choice => choice.label)).toEqual(["Allow once", "Deny"]);
+    }
+    // Words that cannot be shown: the card says so, and its only answer is no, also where a card is always for one call.
+    const unseen = { ...words, cannotAllow: true as const, reason: "AgenC cannot show what this call would send." };
+    for (const html of [label(unseen), label({ ...unseen, sessionId: "oa-codex", allowsChatScope: true }),
+      renderToStaticMarkup(createElement(PermissionDialog, { permission: unseen, onceOnly: true, inline: true, onRespond: () => {} }))]) {
+      expect(html).toContain("AgenC cannot show what this call would send.");
+      expect(html).toContain(">Deny<");
+      expect(html).not.toContain(">Allow");
+      expect(html.match(/data-permission-choice=/g)).toHaveLength(1);
+    }
+    expect(permissionChoicesFor(unseen).map(choice => [choice.label, choice.shortcut])).toEqual([["Deny", 1]]);
     // A Goal run keeps its own wording.
     expect(label({ ...patch, goalRun: { runId: "wf-1", childSessionId: "c1" } } as PendingPermission)).toContain(">Allow for this run<");
   });

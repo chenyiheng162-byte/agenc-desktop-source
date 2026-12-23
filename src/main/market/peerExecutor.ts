@@ -27,6 +27,7 @@ import {
   readyRoomHost,
   roomArch,
   ROOM_LIMITS,
+  type RoomNode,
 } from "./jobRoom/room.js";
 import {
   loadServiceBundle,
@@ -133,12 +134,14 @@ export async function pinnedRoom(options: {
   assets: string;
   rooms: string;
   vfkit?: string;
+  node?: RoomNode;
 }): Promise<PeerService> {
   if (!validServicePin(options.pin))
     throw new Error("Choose a rehearsed service.");
-  const host = await readyRoomHost(
-    options.vfkit ? { vfkit: options.vfkit } : {},
-  );
+  const host = await readyRoomHost({
+    ...(options.vfkit && { vfkit: options.vfkit }),
+    ...(options.node && { node: options.node }),
+  });
   const arch = roomArch(host);
   const assets = await loadRoomAssets(options.assets, arch, builtPins()[arch]);
   await mkdir(options.rooms, { recursive: true, mode: 0o700 });

@@ -11,8 +11,9 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { formatCount } from "../store.js";
 import { agentLanesFrom, type AgentLane } from "./SwarmCard.js";
-import { permissionChoicesFor } from "./PermissionDialog.js";
-import { summarizeToolInput } from "../deniedAction.js";
+import { describeInput, fileWriteStatus, permissionChoicesFor, statedReason } from "./PermissionDialog.js";
+import { exactText, readableText } from "../../../shared/exactText.js";
+import { ApprovalText, approvalSubject, approvalTerms } from "./approvalText.js";
 import type { TranscriptItem } from "../sessionProjection.js";
 import type {
   PendingPermission,
@@ -22,6 +23,7 @@ import {
   isRequestFromSubAgent,
   subAgentRequestTitle,
 } from "../../../shared/subAgentApproval.js";
+import { isKnownTool, wholeReason } from "../../../shared/toolNames.js";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
 
@@ -93,7 +95,11 @@ function SubAgentApproval({
   readonly onRespond: (pendingId: string, decision: PermissionDecisionPayload) => void;
 }): ReactNode {
   const title = subAgentRequestTitle(permission) ?? "Permission required";
-  const summary = summarizeToolInput(permission.input);
+  const summary = approvalSubject(permission.input);
+  const input = describeInput(permission.input);
+  const whole = wholeReason(permission);
+  const lines = [...approvalTerms(permission.input, undefined, permission.toolName), whole === undefined ? statedReason(permission, summary) : null,
+    fileWriteStatus(permission.toolName, permission.fileWritePreview, false)].filter((line) => line !== null);
   return (
     <div
       className="agents-approval"
@@ -102,8 +108,14 @@ function SubAgentApproval({
       data-agents-approval={permission.pendingId}
     >
       <div className="agents-approval-title">{title}</div>
-      {summary !== null && (
-        <div className="agents-approval-summary" title={summary}>{summary}</div>
+      {summary !== null && <ApprovalText className="agents-approval-summary" text={summary} />}
+      {lines.map((line) => <p key={line} className="permission-request-term">{line}</p>)}
+      {whole !== undefined && <p className="agents-approval-words">{readableText(whole)}</p>}
+      {input !== null && (
+        <details open={summary === null || !isKnownTool(permission.toolName ?? "")}>
+          <summary>Details</summary>
+          <pre className="agents-approval-input">{exactText(input)}</pre>
+        </details>
       )}
       <div className="agents-approval-actions">
         {permissionChoicesFor(permission).map((choice) => (

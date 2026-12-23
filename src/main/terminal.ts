@@ -6,6 +6,7 @@ import { basename, isAbsolute, join, win32 } from "node:path";
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { IPty } from "node-pty";
 import { spawnPathEnv } from "./daemon.js";
+import { marketRpcEnvironment } from "./marketRpcVariable.js";
 import { startWithoutInheritedDescriptors } from "./inheritedDescriptors.js";
 import type { UpdateWorkGate } from "./updateWorkGate.js";
 import { TerminalPreDispatchError } from "./terminalError.js";
@@ -197,10 +198,10 @@ export class TerminalHost {
     } catch (error) { this.#loadError = String(error); return null; }
   }
 
-  /** Interactive shell creation; an exited user Run may restart in its tab. */
+  /** Interactive shell creation; an exited user Run may restart in its tab. `extra` is beside the app's own environment. */
   start(windowId: number, id: string, cwd: string | undefined, cols: number, rows: number,
     owner: DesktopSurfaceOwner | null = null, shellOverride?: RunShell,
-    userProcess?: UserProcess): { ok: true } | { ok: false; error: string; noEffect?: boolean } {
+    userProcess?: UserProcess, extra: NodeJS.ProcessEnv = {}): { ok: true } | { ok: false; error: string; noEffect?: boolean } {
     let dispatchStarted = false;
     try {
       const previous = this.#sessions.get(id);
@@ -222,7 +223,7 @@ export class TerminalHost {
       const header = userProcess ? `\x1b[2m$ ${userProcess.command.replace(/\n/g, "\r\n> ")}\x1b[0m\r\n` : "";
       if (header) this.#send(windowId, "agenc:terminalData", { id, data: header, cursor: header.length });
       dispatchStarted = true;
-      const ptyEnv = { ...(userProcess?.env ?? env), TERM: "xterm-256color" } as Record<string, string>;
+      const ptyEnv = { ...(userProcess?.env ?? env), ...extra, TERM: "xterm-256color" } as Record<string, string>;
       // The shell, and whatever runs in it, holds none of the app's
       // descriptors, other terminals' included (inheritedDescriptors.ts).
       const start = (this.dependencies.startProcess ?? startWithoutInheritedDescriptors)(shell,
@@ -659,7 +660,8 @@ export function registerTerminalIpc(host: TerminalHost, updateWorkGate?: UpdateW
   ipcMain.handle("agenc:terminalStart", (event, { id, cwd, cols, rows }: { id: string; cwd?: string; cols: number; rows: number }) => {
     const win = windowFor(event);
     const owner = ownerForWindow?.(win.id) ?? null;
-    const start = () => host.start(win.id, id, owner?.cwd ?? cwd, cols, rows, owner);
+    // The person opened this tab: their environment, whole.
+    const start = () => host.start(win.id, id, owner?.cwd ?? cwd, cols, rows, owner, undefined, undefined, marketRpcEnvironment());
     return updateWorkGate ? updateWorkGate.run(async () => start()) : start();
   });
   ipcMain.handle("agenc:terminalList", event => host.listForWindow(windowFor(event).id));

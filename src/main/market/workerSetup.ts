@@ -116,6 +116,7 @@ export function workerNextStep(agent: Pick<AgentView, "name" | "earn">, state: M
   if (agent.earn.retired) return `${agent.name} stopped earning for good, so it cannot take work.`;
   // The agent for paid jobs takes none in this version: setup refuses with the same words, so list says them too.
   if (paidJobsOff(state.paidAgent?.choice)) return CODEX_PLAN_UNAVAILABLE;
+  if (!state.room.available && !state.room.canDownload && state.room.hostedNoKvm) return state.room.reason;
   if (!agent.earn.enabled) return WORK_SETUP_STEP;
   if (state.environment === "off" || state.environment === "own-jobs")
     return "This computer only does its own agents' jobs (AGENC_MARKET_REAL_EARNING). Tell the person; nothing more can be set up from the chat.";

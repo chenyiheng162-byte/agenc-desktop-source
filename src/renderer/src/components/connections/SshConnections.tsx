@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SshApi, SshApproval, SshHost, SshSession, SshTranscript } from "../../../../shared/ssh.js";
+import { readableText, spellOutHidden } from "../../../../shared/exactText.js";
+import { answersThisAsk } from "../../nextAsk.js";
 import { settingAttrs, settingRows } from "../../settingsSearch.js";
+import { ApprovalText } from "../approvalText.js";
 import { Markdown } from "../Markdown.js";
 import { Select } from "../Select.js";
 import "./ssh-connections.css";
@@ -20,6 +23,7 @@ const messages: Record<string, string> = {
   SSH_TIMEOUT: "The remote host did not respond in time.",
   SSH_MESSAGE_LIMIT: "The remote response exceeded the connection limit. Open a smaller task on the host.",
   SSH_APPROVAL_EXPIRED: "This permission request is no longer available.",
+  SSH_APPROVAL_TOO_LONG: "This request is too long to show here. Answer it on that computer.",
   SSH_HOST_EXISTS: "This SSH host is already in your connections.",
   SSH_HOST_LIMIT: "Remove an old SSH host before adding another.",
   SSH_CATALOG_UNAVAILABLE: "The saved SSH host list could not be read or saved.",
@@ -102,6 +106,10 @@ export function SshConnections(): ReactNode {
     catch (cause) { setError(explain(cause)); }
     finally { busyRef.current = false; setBusy(false); }
   };
+  // The next request moves up once one is answered: the second click of a double click is no answer to it.
+  const answer = (host: string, approval: SshApproval, allow: boolean): void => {
+    if (answersThisAsk(approval.requestId, allow)) void action(() => api().sshApprove({ hostId: host, sessionId: approval.sessionId, requestId: approval.requestId, allow }));
+  };
   const send = async (): Promise<void> => {
     if (!hostId || !sessionId || !connected || busyRef.current || sendingRef.current || uncertain || transcript?.activeTurnId || !draft.trim()) return;
     sendingRef.current = true;
@@ -150,9 +158,11 @@ export function SshConnections(): ReactNode {
       <div className="ssh-transcript" aria-label="Remote task transcript">{transcript?.messages.map((message, index) => <article key={index}><strong>{message.role === "user" ? "You" : "AgenC"}</strong><Markdown text={message.text} /></article>)}
         {transcript?.activeTurnId && <p role="status">AgenC is working…</p>}
       </div>
-      {approvals.map(approval => <section className="ssh-approval" key={approval.requestId}><strong>Permission: {approval.toolName}</strong><p>{approval.reason}</p><pre>{approval.input}</pre>
-        <button type="button" disabled={busy} onClick={() => void action(() => api().sshApprove({ hostId: selected.id, sessionId: approval.sessionId, requestId: approval.requestId, allow: true }))}>Allow once</button>
-        <button type="button" disabled={busy} onClick={() => void action(() => api().sshApprove({ hostId: selected.id, sessionId: approval.sessionId, requestId: approval.requestId, allow: false }))}>Deny</button>
+      {approvals.map(approval => <section className="ssh-approval" key={approval.requestId}><strong>Permission: {spellOutHidden(approval.toolName)}</strong><p>{readableText(approval.reason)}</p>
+        <ApprovalText className="ssh-approval-input" text={approval.input} />
+        {approval.cut && <p role="status">This request is too long to show here. Answer it on that computer.</p>}
+        <button type="button" disabled={busy || approval.cut === true} onClick={() => answer(selected.id, approval, true)}>Allow once</button>
+        <button type="button" disabled={busy} onClick={() => answer(selected.id, approval, false)}>Deny</button>
       </section>)}
       {sessionId && <form className="ssh-composer" onSubmit={event => { event.preventDefault(); void send(); }}><label>Message<textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
         if ((event.ctrlKey || event.metaKey) && event.key === "Enter") { event.preventDefault(); void send(); }

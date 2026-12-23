@@ -121,7 +121,8 @@ if (!args.length || args[0] === "-p") {
         }
         if (text === "large") {
           const key = process.env.OPENAI_API_KEY;
-          event("event.message_chunk", { delta: "💬".repeat(1_100_000) + key.slice(0, 7) });
+          // Over the page's 4 MB budget also as Node counts a waiting string, in UTF-16 units.
+          event("event.message_chunk", { delta: "💬".repeat(2_200_000) + key.slice(0, 7) });
           return finish(key.slice(7) + "end");
         }
         if (text === "identified") {

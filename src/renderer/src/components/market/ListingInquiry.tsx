@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { useCallback, useEffect, useState } from "react";
 import { availabilityView, verifiedExchange, type ListingAgreement, type ListingExchangeView,
   type ListingHeartbeat, type ListingIdentity, type ListingMessage } from "../../../../vendor/agenc-wallet/listing-exchange.js";
@@ -86,8 +87,8 @@ function InquiryForm({ identity, client, address, snapshot, hireable, onSelect }
     {view?.threads.filter(t => t.question.message.expires > now).map(thread => {
       const q = thread.question, r = thread.reply;
       return <article className="market-inquiry-thread" key={q.signature}>
-        <p><span className="market-label">Question</span> {q.message.question}</p>
-        {r ? <><p><span className="market-label">Provider reply</span> {r.message.reply}</p>
+        <p><span className="market-label">Question</span> {shownWords(q.message.question)}</p>
+        {r ? <><p><span className="market-label">Provider reply</span> {shownWords(r.message.reply)}</p>
           {r.message.terms.map((term, i) => <label key={i}>
             {address === q.message.buyer && onSelect && r.message.expires > now && <input type="checkbox"
               checked={picked.signature === r.signature && picked.indices.includes(i)}
@@ -96,7 +97,7 @@ function InquiryForm({ identity, client, address, snapshot, hireable, onSelect }
                 const selected = e.target.checked ? [...previous, i].sort((a,b) => a-b) : previous.filter(n => n !== i);
                 setPicked({ signature: r.signature, indices: selected });
                 onSelect(selected.length ? { question: q, reply: r, selected } : undefined);
-              }} />}{term}</label>)}
+              }} />}{shownWords(term)}</label>)}
         </> : isSeller && <button type="button" className="market-button" onClick={() => { setResponding(q.signature); setReply(""); setTerms(""); }}>Reply to this question</button>}
         {isSeller && responding === q.signature && !r && <div className="market-inquiry-form">
           <label className="market-field">Public reply <textarea rows={2} value={reply} maxLength={1000} onChange={e => setReply(e.target.value)} /></label>

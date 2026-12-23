@@ -165,6 +165,8 @@ export interface PrivateHermesDeps {
   /** The key a provider's chat gets: Core's own pairing of keys and endpoints (goalProviderEnvOverrides). */
   readonly providerEnv: (provider: string, environment: NodeJS.ProcessEnv, saved: Readonly<Record<string, string>>,
     savedNames: readonly string[]) => Record<string, string>;
+  /** Whether nobody can say where a provider's key belongs: Core's config.toml cannot be read. `providerEnv` gives none then. */
+  readonly endpointUnknown?: (provider: string) => boolean;
 }
 
 export type HermesReadiness =
@@ -264,7 +266,9 @@ export class PrivateHermes {
     }
     // Hermes's own settings, not a missing key, are why its key is not used: say that (config.yaml sends it elsewhere).
     if (own !== null && own.provider === model.provider && own.reason != null) return { ok: false, reason: own.reason };
-    if (desktop !== undefined) return { ok: false, reason: noKey(entry.label, `, or add ${keyOf(desktop)} in Settings > Providers`) };
+    if (desktop !== undefined) return { ok: false, reason: this.deps.endpointUnknown?.(desktop.desktop) === true
+      ? `config.toml cannot be read, so AgenC does not know which server ${keyOf(desktop)} is for.`
+      : noKey(entry.label, `, or add ${keyOf(desktop)} in Settings > Providers`) };
     if (ownNames.length > 0) return { ok: false, reason: noKey(entry.label, "") };
     // Every key name it reads is one Core sends to another host for one of Desktop's providers.
     return { ok: false, reason: `Hermes Agent uses ${entry.label} here, and Desktop sends ${entry.keys[0]} to ${keyOwner(entry.keys[0]!)} only. ${CHOOSE_ANOTHER}` };

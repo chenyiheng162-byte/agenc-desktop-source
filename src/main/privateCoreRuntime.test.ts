@@ -141,3 +141,29 @@ describe("resolvePackagedAgencHome", () => {
     ).toBeUndefined();
   });
 });
+
+describe("Windows Core sandbox manifest", () => {
+  it("requires a listed helper and checks it against the app's pin", () => {
+    const { resourcesPath, root } = privateCoreFixture();
+    const path = join(root, "runtime-manifest.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    const helper = "node_modules/.agenc-node/agenc-windows-sandbox.exe";
+    manifest.arch = "x64";
+    manifest.platform = "win";
+    manifest.bins.node = "node_modules/.agenc-node/node.exe";
+    writeFileSync(join(root, manifest.bins.node), "fixture");
+    const open = () => resolvePrivateCoreRuntime({ resourcesPath, platform: "win32", arch: "x64" });
+    writeFileSync(path, JSON.stringify(manifest));
+    expect(open).toThrow(/omits integrity/);
+    const setHelper = (bytes: Buffer) => {
+      writeFileSync(join(root, helper), bytes);
+      manifest.integrity = manifest.integrity.filter((item: { path: string }) => item.path !== helper);
+      manifest.integrity.push({ path: helper, bytes: bytes.length, sha256: sha(join(root, helper)) });
+      writeFileSync(path, JSON.stringify(manifest));
+    };
+    setHelper(Buffer.from("wrong helper"));
+    expect(open).toThrow(/isolation failed/);
+    setHelper(readFileSync(join(process.cwd(), "packaging/windows-sandbox/agenc-windows-sandbox.exe")));
+    expect(open()?.nodeCommand).toBe(join(root, manifest.bins.node));
+  });
+});

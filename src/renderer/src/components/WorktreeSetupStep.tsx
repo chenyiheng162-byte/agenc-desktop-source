@@ -17,7 +17,7 @@ export function WorktreeSetupStep({ cwd }: { cwd: string }) {
   }, [cwd]);
   if (!run) return null;
   return <details className="worktree-setup-step">
-    <summary>Worktree setup <span>{run.state}</span></summary>
+    <summary>Worktree setup <span>{run.state}{run.holds === true && ", your message waits for it"}</span></summary>
     <pre>{run.tail || (run.state === "running" ? "Running…" : "No output.")}</pre>
   </details>;
 }

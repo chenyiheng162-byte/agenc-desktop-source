@@ -2,7 +2,8 @@
  * A chat with one of the person's own agents and no project works in a folder Desktop makes for that chat:
  * `<userData>-chats/<chat id>`, new, empty and private (0700). It sits beside Desktop's own folder, never inside it,
  * because every outside agent is walled off from userData (confinement.ts), like delegation's `<userData>-jobs/`
- * worktrees. The wall around such a chat is the one every chat gets; the folder is its project.
+ * worktrees. The place that holds them is closed to every agent too: the wall around such a chat is the one every chat
+ * gets, with this one folder of it given back as its project (`ownChatFolder`).
  */
 import { chmodSync, lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -12,6 +13,14 @@ import type { SessionInfo } from "../../shared/types.js";
 /** Where the folders go: a sibling of Desktop's own folder ("AgenC" -> "AgenC-chats"). */
 export function privateChatsRoot(userDataPath: string): string {
   return join(dirname(userDataPath), `${basename(userDataPath)}-chats`);
+}
+
+/**
+ * Where the worktrees of chats with the person's own agents go, one folder per chat: beside Desktop's own folder too, and
+ * the same one for every profile of the app.
+ */
+export function outsideWorktreesFolder(appDataPath: string): string {
+  return join(appDataPath, "AgenC Worktrees");
 }
 
 const CHAT_FOLDER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;

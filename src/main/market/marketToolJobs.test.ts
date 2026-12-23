@@ -147,6 +147,17 @@ describe("market_status and market_review read jobs whole", () => {
     expect(calls.map(([method]) => method)).toEqual(["jobs.get", "jobs.delivery"]);
   });
 
+  it("keeps what a buyer wrote on a job this agent works on apart from its own orders", async () => {
+    const words = "Plan seven dinners for two.";
+    const taken = job("taken", "working", { role: "working", title: "Weekly plan", request: words, acceptance: ["Seven dinners."] });
+    const { host } = wallet([taken, job("mine", "waiting", { acceptance: ["Under 3,000 words"] })]);
+    const { jobs } = textOf(await (await session(host)).callTool({ name: "market_status", arguments: {} }));
+    const [worked, ordered] = jobs as Record<string, unknown>[];
+    expect(worked).toMatchObject({ role: "worker", untrusted_request: { title: "Weekly plan", request: words, acceptance: ["Seven dinners."] } });
+    for (const key of ["request", "acceptance", "service"]) expect(worked).not.toHaveProperty(key);
+    expect(ordered).toMatchObject({ role: "buyer", acceptance: ["Under 3,000 words"] });
+  });
+
   it("says a delivery too long for a chat is only its start, and where the user reads all of it", async () => {
     const start = "z".repeat(2_000);
     const huge = job("huge", "delivered", { result: delivered(start, { textTruncated: true }) });

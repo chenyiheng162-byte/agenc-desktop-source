@@ -140,7 +140,9 @@ export function LinkCard({
       if (
         menuRef.current !== null &&
         event.target instanceof Node &&
-        !menuRef.current.contains(event.target)
+        !menuRef.current.contains(event.target) &&
+        // The button closes its own menu: closed here first, its click would open it again.
+        !openButton.current?.contains(event.target)
       ) {
         setMenuAt(null);
       }

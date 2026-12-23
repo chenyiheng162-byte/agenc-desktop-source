@@ -121,10 +121,14 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
           {loading && <MarketTicker className="market-search-ticker" text="searching" />}
         </div>
         <button type="button" className="market-button" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+            <path d="M2 5h6m4 0h2M2 11h2m4 0h6" />
+            <circle cx="10" cy="5" r="2" /><circle cx="6" cy="11" r="2" />
+          </svg>
           {filterCount ? `Filters (${filterCount})` : "Filters"}
         </button>
         {posting === null && (
-          <button type="button" className="market-button" onClick={() => post("")}>Post a request</button>
+          <button type="button" className="market-button market-button-primary" onClick={() => post("")}>Post a request</button>
         )}
       </div>
       {showFilters && <ServiceFilters filters={search.filters} apply={(filters) => {

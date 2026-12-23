@@ -32,7 +32,7 @@
  *     prompt's text, as the protocol's slash command page says
  *   session/request_permission: a card. Allow answers with the agent's
  *     "allow once" choice and nothing wider; if the agent offers no such
- *     choice, the answer is no.
+ *     choice, the card says so and offers only Deny.
  *
  * Desktop never signs in for the person: an agent that wants a sign-in says
  * so, and the chat tells the person to open the agent's own screen.
@@ -42,6 +42,7 @@ import { emitPictures } from "../../chatPictures.js";
 import { pathToFileURL } from "node:url";
 import { acpTerminalLogin, type TerminalLogin } from "../signIn.js";
 import { fileTextBlocks, type PromptFiles } from "./attachments.js";
+import { acpMarketAsk } from "./marketToolAsk.js";
 import {
   Emitter, OutsideAuthRequired, finiteCount, isRecord, safeCliName, stopReason, toolOutputText,
   type AgentProcess, type OutsideAgentEngine, type OutsideAgentEvent, type OutsideFileChange,
@@ -912,7 +913,8 @@ export class AcpEngine implements OutsideAgentEngine {
     };
     this.#askSeq += 1;
     const askId = `acp-ask-${this.#askSeq}`;
-    this.#asks.set(askId, { rpcId, allow: pick("allow_once"), reject: pick("reject_once") });
+    const once = pick("allow_once");
+    this.#asks.set(askId, { rpcId, allow: once, reject: pick("reject_once") });
     const callId = typeof tool.toolCallId === "string" ? tool.toolCallId : undefined;
     // dsh-acp sends just toolCallId. The preceding tool_call carries its title and input.
     const pending = this.harness === "dsh" ? callId : undefined;
@@ -924,13 +926,20 @@ export class AcpEngine implements OutsideAgentEngine {
     // OpenCode titles a command ask with the command itself ("date"): the card is named "Run a command", as Pi's and
     // Claude Code's are, and the command is what it runs.
     const commandAsk = tool.kind === "execute";
+    // The person says yes to all of it: whole, however long, and also where the agent's own input names no command.
+    const whole = typeof tool.title === "string" && said !== undefined ? tool.title.trim() : said;
+    const raw = tool.rawInput;
+    const unnamed = commandAsk && whole !== undefined && (raw === undefined || isRecord(raw) && raw.command === undefined && raw.cmd === undefined);
     const title = pathTitle || commandAsk ? acpPermissionToolForKind(tool.kind) : said ?? text(tool.kind, 40) ?? "a step";
-    const input = tool.rawInput !== undefined ? tool.rawInput : pathTitle ? { path: said } : commandAsk && said !== undefined ? { command: said }
+    const input = unnamed ? { ...(isRecord(raw) ? raw : {}), command: whole } : raw !== undefined ? raw : pathTitle ? { path: whole }
       : pending ? this.#inputs.get(pending) : undefined;
     this.#events.emit({ type: "permission", askId, toolName: title,
       ...(input !== undefined ? { input } : {}),
       ...(callId !== undefined ? { callId } : {}),
-      ...(pick("allow_once") === null ? { reason: `${this.#options.label} offers no way to allow this only once, so Allow answers no.` } : {}) });
+      // The agent's words to other people stand on the card (marketToolAsk.ts).
+      ...acpMarketAsk(title, input),
+      // A yes the agent would never get is not offered, or the chat would keep it as given.
+      ...(once === null ? { cannotAllow: true, reason: `${this.#options.label} offers no way to allow this only once, so it cannot be allowed here.` } : {}) });
   }
 
   #closeSegment(): void {

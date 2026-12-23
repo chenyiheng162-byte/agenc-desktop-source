@@ -186,6 +186,12 @@ it("paints composer text once and aligns its editable and highlighted layers ins
           await js('document.querySelector("textarea").dispatchEvent(new CompositionEvent("compositionstart"));');const composing=await snapshot();
           await js('document.querySelector("textarea").dispatchEvent(new CompositionEvent("compositionend"));');const composed=await snapshot();
           const trailing=await type('First line\n');
+          // Lines without a letter: [the draft, where the cursor is, on which line that is].
+          const empty=[];
+          for(const [value,offset,line] of [['First\n\nThird',6,1],['\nSecond',0,0],['First\n\n',7,2],['\n\n\n',2,2]]){
+            await type(value);await js('document.querySelector("textarea").setSelectionRange('+offset+','+offset+');');
+            empty.push({value,offset,line,state:await snapshot()});
+          }
           const pluginInsertions=[];
           for(const style of ['pill','liquid','underline','block','ibeam'])for(const draft of ['',process.env.COMPOSER_INPUT_WRAPPED]){
             await js('document.documentElement.dataset.caretStyle='+JSON.stringify(style)+';');
@@ -204,7 +210,7 @@ it("paints composer text once and aligns its editable and highlighted layers ins
           await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
           const forced=await snapshot();
           await type('');await click('#other-button');const forcedIdle=await snapshot();
-          const result={idle,themes,narrow,cleared,styles,zoomed,selected,composing,composed,trailing,pluginInsertions,reducedIdle,reduced,animations,forced,forcedIdle,calls:await js('return window.composerInput.calls();'),network,errors};
+          const result={idle,themes,narrow,cleared,styles,zoomed,selected,composing,composed,trailing,empty,pluginInsertions,reducedIdle,reduced,animations,forced,forcedIdle,calls:await js('return window.composerInput.calls();'),network,errors};
           await new Promise(resolve=>process.stdout.write('COMPOSER_INPUT_RESULT:'+JSON.stringify(result)+'\n',resolve));
         }catch(error){process.stderr.write(String(error.stack||error)+'\n');app.exit(1);return;}
         finally{if(!win.isDestroyed())win.destroy();}app.quit();
@@ -332,7 +338,18 @@ it("paints composer text once and aligns its editable and highlighted layers ins
     expect(result.composing.customCaret.active).toBe(false);
     expect(result.composing.caretAlpha).toBeGreaterThan(0);
     expect(result.composed.customCaret.visible).toBe(true);
+    // Behind a line break the drawn cursor stands at the start of the new line, one line below the first.
     expect(result.trailing.customCaret.visible).toBe(true);
+    expect(Math.abs(result.trailing.customCaret.bounds.x - result.trailing.control.x), "after a line break: at the start").toBeLessThan(1);
+    const below = (state: { customCaret: { bounds: { y: number } }; control: { y: number } }): number => state.customCaret.bounds.y - state.control.y;
+    expect(below(result.trailing) - below(result.composed), "after a line break: on the new line").toBeGreaterThan(10);
+    const lineHeight = Number.parseFloat(result.trailing.control.lineHeight);
+    for (const { value, offset, line, state } of result.empty) {
+      const label = `${JSON.stringify(value)} at ${String(offset)}`;
+      expect(state.customCaret.visible, label).toBe(true);
+      expect(Math.abs(state.customCaret.bounds.x - state.control.x), label).toBeLessThan(1);
+      expect(Math.abs(below(state) - below(result.composed) - line * lineHeight), label).toBeLessThan(2);
+    }
     for(const {style,draft,inserted,continued} of result.pluginInsertions){
       const label=`${style}: Add plugin (${draft?'long':'empty'} draft)`;
       expect(inserted.value,label).toBe((draft?draft+'\n':'')+'@fixture-plugin ');

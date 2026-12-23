@@ -21,6 +21,7 @@ import type { MarketHostState, MarketNetwork } from "../../shared/market.js";
 import * as socketClient from "../../vendor/agenc-wallet/socket-client.js";
 import { WALLET_CAPABILITIES } from "../../vendor/agenc-wallet/types.js";
 import * as unlock from "../../vendor/agenc-wallet/unlock.js";
+import * as marketFind from "./marketFind.js";
 import { DEFAULT_POLL_SECONDS } from "./clientPolicy.js";
 import { SharedReadsLink } from "./sharedReadsLink.js";
 import usdcRelease from "../../../packaging/market-usdc.json";
@@ -222,6 +223,10 @@ describe("Settings > Market's own Solana connection, in the host", () => {
       environmentHost: () => { throw new Error("unreadable"); },
     };
     expect(start({ entry: null, ownConnection: broken }).host.connectionState()).toEqual({ saved: null, environment: null });
+    // One that did not open is not said to be in use.
+    const locked: OwnConnectionStore = { ...settings.store, environmentHost: () => null, locked: () => ({ earlierKey: true }) };
+    expect(start({ entry: null, ownConnection: locked }).host.connectionState())
+      .toEqual({ saved: "mainnet.helius-rpc.com", environment: null, locked: { earlierKey: true } });
     // A build without the store keeps nothing and shows nothing.
     const bare = start({ entry: null }).host;
     expect(bare.connectionState()).toEqual({ saved: null, environment: null });
@@ -540,6 +545,25 @@ describe("the background wallet's startup settings", () => {
       changeRpc: () => { rpc = HELIUS; return host.connectionChanged(); },
     };
   }
+
+  it("gives the panel and the notices other people's names in one plain line", async () => {
+    const test = background(true);
+    writeFileSync(test.mark(), connectionMark(test.secret, null, table));
+    const unseen = String.fromCodePoint(0x202e, 0xe0041);
+    const page = { services: [{ listing: "L", name: `Haiku${unseen} Writer` }], total: 1 };
+    const catalog = vi.spyOn(marketFind, "createPublicCatalogClient").mockReturnValue({ close() {}, search: async () => page as never });
+    try {
+      await test.host.ensureStarted();
+      expect(test.host.state.status, test.lines.join("\n")).toBe("ready");
+      test.call.mockImplementation(async () => ({ jobs: [{ id: "job_1", title: `Rain${unseen}\nsong` }] }) as never);
+      expect(await test.host.call("jobs.list", {})).toEqual({ ok: true, result: { jobs: [{ id: "job_1", title: "Rain song" }] } });
+      expect(await test.host.publicSearch({})).toEqual({ ...page, services: [{ listing: "L", name: "Haiku Writer" }] });
+    } finally {
+      test.call.mockImplementation(async () => ({ agents: [] }) as never);
+      await test.host.stop();
+      catalog.mockRestore();
+    }
+  });
 
   it.each([false, true])("waits for the key door before unlock and announces it once after authentication (resident %s)", async resident => {
     let open!: (ready: boolean) => void;

@@ -16,8 +16,9 @@ function fixture() {
   };
   const getUserMedia = vi.fn(async () => stream);
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
-  vi.stubGlobal("AudioContext", vi.fn(() => context));
-  vi.stubGlobal("AudioWorkletNode", vi.fn(() => node));
+  // Called with `new`, so these are functions and not arrows.
+  vi.stubGlobal("AudioContext", vi.fn(function () { return context; }));
+  vi.stubGlobal("AudioWorkletNode", vi.fn(function () { return node; }));
   const options = { onUtterance: vi.fn(), onLevel: vi.fn(), onSpeechActivity: vi.fn(), onError: vi.fn() };
   return { tracks, stream, source, context, node, getUserMedia, options };
 }

@@ -106,6 +106,11 @@ export function packedAppPlanPaidJobs(resourcesDirectory) {
   return appSwitch(packedAppReader(resourcesDirectory), "the packed app's ");
 }
 
+/** Whether the packed app is a CDP test build: its own record says so, not the environment packaging runs in. */
+export function packedAppTestCdp(resourcesDirectory) {
+  return recordedSwitch(packedAppReader(resourcesDirectory), APP_SWITCHES_PATH, "the packed app's ", process.env[TEST_BUILD_ENV] === "1").testCdp;
+}
+
 /** Release selection always checks the installed bytes, even in a test-build shell. */
 export function assertReleaseAppSwitches(resourcesDirectory) {
   const app = appSwitch(packedAppReader(resourcesDirectory), "the packed app's ", false);

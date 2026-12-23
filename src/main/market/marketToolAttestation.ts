@@ -19,13 +19,17 @@
  * - the request asks for nothing else (exactly `tool.use` and
  *   `mcp_no_fs_writes`: no sandbox escape, no safety check);
  * - the reason is Core's own attestation text for that tool and server;
- * - it is not a sub-agent's, a routine's, or a Plan mode chat's request.
+ * - it is not a sub-agent's, a routine's, or a Plan mode chat's request;
+ * - it sends none of the agent's words to other people, for which no Market
+ *   card comes (marketWordsOut.ts), unless the person chose that nothing asks.
  * Anything else, including every file, shell and network request, still
  * reaches the person as before.
  */
 
+import { isDefaultPermissionReason } from "../../shared/toolNames.js";
 import type { PermissionMode } from "../../shared/types.js";
 import { MARKET_TOOL_NAMES } from "./marketTools.js";
+import { canSendWords, marketWordsOut, type MarketWords } from "./marketWordsOut.js";
 
 /** Core's permission marker for the attestation (mcp-filesystem-approval.ts). */
 export const MCP_NO_FS_WRITES_PERMISSION = "mcp_no_fs_writes";
@@ -40,6 +44,7 @@ export function coreNoFsWriteReason(serverName: string, toolName: string): strin
 
 export interface MarketAttestationRequest {
   readonly toolName?: string;
+  readonly input?: unknown;
   readonly permissions?: readonly unknown[];
   readonly reason?: string;
   readonly kind?: string;
@@ -83,5 +88,38 @@ export function isDesktopMarketAttestation(
   if (!toolName.startsWith(prefix)) return false;
   const tool = toolName.slice(prefix.length);
   if (!MARKET_TOOLS.has(tool)) return false;
+  if (context.permissionMode !== "bypassPermissions" && marketWordsOut(tool, request.input) !== null) return false;
   return request.reason === coreNoFsWriteReason(server, tool);
+}
+
+/** The name this app gives its server in every chat (`browserMcp.ts`): so a request from before this start is known, too. */
+const DESKTOP_SERVER = "agenc-desktop-control";
+
+/**
+ * How the person is asked about one of Desktop's own Market tools that can
+ * send the agent's words to other people. Undefined for every other request.
+ *
+ * The yes counts for this one call: Core's answer for the whole chat covers
+ * every later call of the tool, whatever it sends (session-grant-scope.ts),
+ * so it is not offered for a reading call either. A sending call shows its
+ * words in place of Core's no-file-write question, which Desktop answers, or
+ * says that they cannot be shown and offers no yes.
+ * Whatever else Core asks about stays, above the words: they are the agent's
+ * and come last, so nothing in them reads as Core's.
+ */
+export function marketWordsCard(
+  request: MarketAttestationRequest,
+  attachedServerName: string | undefined,
+): ({ readonly onceOnly: true } & Partial<MarketWords>) | undefined {
+  const server = attachedServerName || DESKTOP_SERVER;
+  const prefix = `mcp.${server}.`;
+  const tool = request.toolName?.startsWith(prefix) ? request.toolName.slice(prefix.length) : "";
+  if (!canSendWords(tool)) return undefined;
+  const words = marketWordsOut(tool, request.input);
+  if (words === null) return { onceOnly: true };
+  const reason = request.reason?.trim();
+  const aboutFilesOnly = reason === coreNoFsWriteReason(server, tool) &&
+    request.permissions?.every(mark => mark === "tool.use" || mark === MCP_NO_FS_WRITES_PERMISSION) !== false;
+  const more = reason && !aboutFilesOnly && !isDefaultPermissionReason(reason, request.toolName);
+  return { ...words, ...(more ? { reason: `${reason}\n\n${words.reason}` } : {}) };
 }

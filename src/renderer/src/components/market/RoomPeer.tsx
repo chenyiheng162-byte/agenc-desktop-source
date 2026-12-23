@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentView } from "../../../../vendor/agenc-wallet/types.js";
 
-export function RoomPeer({ agents }: { agents: AgentView[] }) {
+export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly AgentView[]; noLocalRoom?: boolean }) {
   const [open, setOpen] = useState(false),
     [host, setHost] = useState(""),
     [agent, setAgent] = useState(""),
@@ -15,8 +15,10 @@ export function RoomPeer({ agents }: { agents: AgentView[] }) {
       pairedListener?: boolean;
     }>({}),
     [message, setMessage] = useState("");
-  const api = window.agenc?.marketRoomPeer;
-  const refresh = async () => setStatus((await api("status")) as typeof status);
+  const api = typeof window === "undefined" ? undefined : window.agenc?.marketRoomPeer;
+  const refresh = async () => {
+    if (api) setStatus((await api("status")) as typeof status);
+  };
   useEffect(() => {
     if (open)
       void refresh().catch(() =>
@@ -41,11 +43,22 @@ export function RoomPeer({ agents }: { agents: AgentView[] }) {
     }
   };
   return (
-    <div>
+    <div className="market-room-pair">
+      {noLocalRoom && !open && (
+        <p className="market-muted">You can still hire here. To run paid services, pair a job room on a Mac or Linux computer.</p>
+      )}
       <button
+        type="button"
         className="market-button"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (open) {
+            setInvite("");
+            setShare("");
+            setMessage("");
+          }
+          setOpen(!open);
+        }}
       >
         Paired job room
       </button>
@@ -56,8 +69,9 @@ export function RoomPeer({ agents }: { agents: AgentView[] }) {
               ? "Paired with " +
                 status.host +
                 ". Market checks this room before taking a job."
-              : "Pair a rehearsed service on a Mac or Linux computer to run its jobs."}
+              : "Choose a seller and paste the private invitation from a service you have tested on a Mac or Linux computer."}
           </p>
+          <p className="market-muted">Only pair a computer you trust. It will receive this seller’s job requests. Keep the invitation private.</p>
           <label>
             Seller
             <select value={agent} onChange={(e) => setAgent(e.target.value)}>
@@ -72,16 +86,29 @@ export function RoomPeer({ agents }: { agents: AgentView[] }) {
           <label>
             Room invitation
             <textarea
+              autoComplete="off"
+              spellCheck={false}
               value={invite}
               onChange={(e) => setInvite(e.target.value)}
             />
           </label>
           <button
             className="market-button"
-            disabled={busy || !agent || !invite}
+            disabled={busy || !agents.some(a => a.id === agent) || !invite.trim()}
             onClick={() =>
               void run(async () => {
-                await api("pair", { agent, invitation: JSON.parse(invite) });
+                // A JSON or validation error may quote the private invitation.
+                let invitation: unknown;
+                try {
+                  invitation = JSON.parse(invite);
+                } catch {
+                  throw new Error("Paste the complete room invitation from the other computer.");
+                }
+                try {
+                  await api("pair", { agent, invitation });
+                } catch {
+                  throw new Error("Could not verify this room. Check the invitation and make sure the other computer is reachable.");
+                }
                 setInvite("");
                 setMessage("Room verified and paired.");
               })

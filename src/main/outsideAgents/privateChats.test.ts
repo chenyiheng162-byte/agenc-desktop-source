@@ -171,7 +171,9 @@ describe("the private folder of a chat with no project", () => {
       configDir: join(home, "config"), uid: process.getuid!() };
     expect(() => confinement.assertProjectAllowed(plan)).not.toThrow();
     expect(confinement.deniedPaths(plan)).toContain(userData);
-    expect(confinement.deniedPaths(plan).some(denied => folder === denied || folder.startsWith(`${denied}/`))).toBe(false);
+    // It lies in one denied place, the one that holds every chat's folder, and the wall gives this chat's back (wallPlaces.test.ts).
+    expect(confinement.deniedPaths(plan).filter(denied => folder === denied || folder.startsWith(`${denied}/`))).toEqual([root]);
+    expect(confinement.ownChatFolder(plan)).toEqual({ folder, place: root });
     const started: Array<{ file: string; args: readonly string[]; cwd: string; profile: string | null }> = [];
     const launcher = launcherFor(home, userData, platform, (file, args, options) => {
       const profile = args[0] === "-f" ? readFileSync(args[1]!, "utf8") : null;

@@ -47,9 +47,9 @@ export async function fixture(node = process.execPath, apiKey = "test-key-not-fo
   await once(provider, "listening");
   const children = new Set();
   const homes = { HOME: root, XDG_STATE_HOME: root };
-  function start(args = [], profile, noKey = false, input = "pipe") {
+  function start(args = [], profile, noKey = false, input = "pipe", path = process.env.PATH) {
     const environment = {
-      PATH: process.env.PATH, TMPDIR: root, ...homes,
+      PATH: path, TMPDIR: root, ...homes,
       TEST_NODE: node, OPENAI_BASE_URL: "http://127.0.0.1:" + provider.address().port,
       ...(!noKey && { OPENAI_API_KEY: apiKey }),
     };

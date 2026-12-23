@@ -6,7 +6,7 @@
  * of three answers, and kept for a few minutes.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { abstractSocketScope, confinementAvailable } from "./confinement.js";
@@ -113,7 +113,9 @@ describe("running the check", () => {
     await readSignInState({ ...d, baseEnv: () => ({ ...d.baseEnv(), DSH_HOME: moved }) }, "claude-code");
     expect(runs[0]!.env).not.toHaveProperty("DSH_HOME");
     // Bubblewrap already covers /tmp as a whole.
-    if (!moved.startsWith("/tmp/")) expect(runs[0]!.args).toContain(moved);
+    // The wall resolves symlinks such as macOS /var before binding a path.
+    const canonical = realpathSync(moved);
+    if (!canonical.startsWith("/tmp/")) expect(runs[0]!.args).toContain(canonical);
   });
 
   it("runs `claude auth status --json` inside the wall, from a private folder that is gone after", async () => {

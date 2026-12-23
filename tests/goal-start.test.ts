@@ -40,6 +40,16 @@ describe("Goal start model selection", () => {
     expect(snapshot.defaultProvider).toBe("deepseek");
   });
 
+  it.each([true, false])("sends the Light setting as it stands at dispatch, here %s", async (defaultLightMode) => {
+    let settings = { defaultProvider: "openai", defaultModel: "gpt-5.6-sol", defaultLightMode: !defaultLightMode };
+    const goalStart = vi.fn(async (_request: GoalRunRequest) => ({ runId: "run-test" }));
+    // Repository setup is still pending when the person flips the switch.
+    const pending = Promise.resolve().then(() => sendGoalStart(goalStart, request, () => ({ settings, snapshot })));
+    settings = { ...settings, defaultLightMode };
+    await pending;
+    expect(goalStart).toHaveBeenCalledExactlyOnceWith({ ...request, ...openai, lightMode: defaultLightMode });
+  });
+
   it("keeps session creation's default update paired when a later model was picked during setup", () => {
     const settings = { defaultProvider: "openai", defaultModel: "gpt-5.6-sol" };
     const next = withDefaultSessionModel(settings, { provider: "deepseek", model: "deepseek-flash" });

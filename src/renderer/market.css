@@ -4,17 +4,17 @@
 /* One Market control (a button, a dropdown, a field beside them) is this tall, and a Market setting's title sits on
    an 18px line (12px words). */
 :root { --market-control-h: 28px; --market-setting-line: 18px; }
-html:root .market-workspace-panel { min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+html:root .market-workspace-panel { min-height: 0; overflow: auto; padding-top: 0; scrollbar-gutter: stable; scroll-padding-top: 60px; }
 .market-workspace { width: 100%; max-width: 880px; padding: 26px 32px 64px; margin: 0 auto; color: var(--text); font-size: 13px; line-height: 1.5; container-type: inline-size; }
 .market-workspace h1, .market-workspace h3, .market-workspace h4, .market-workspace p, .market-workspace ol, .market-workspace dl { margin: 0; }
 .market-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .market-header, .market-heading, .market-section-head, .market-actions, .market-inline, .market-agent-row { display: flex; align-items: center; gap: 8px; }
 .market-header { justify-content: space-between; flex-wrap: wrap; min-height: 30px; margin-bottom: 4px; }
-.market-heading h1 { font: inherit; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.market-heading h1 { font: inherit; font-size: 18px; font-weight: 600; letter-spacing: -0.025em; }
 .market-heading > svg { flex: 0 0 auto; }
-.market-subtitle { margin: 0 0 18px; color: var(--text-secondary); }
+.market-workspace .market-subtitle { margin: 0 0 18px; font-size: 12px; color: var(--text-secondary); }
 /* AgenC's connection refused this install for the rest of the day: said in full ink, not a warning colour, so it reads in every theme. */
-.market-subtitle-limit { color: var(--text); }
+.market-workspace .market-subtitle-limit { color: var(--text); }
 .market-muted { color: var(--text-secondary); }
 .market-label { color: var(--text-secondary); font-size: 12px; }
 .market-warn { color: var(--warn); }
@@ -23,13 +23,14 @@ html:root .market-workspace-panel { min-height: 0; overflow: auto; scrollbar-gut
 .market-chip-quiet { background: var(--section); color: var(--text-secondary); }
 
 /* Buttons */
-.market-button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; flex: 0 0 auto; min-height: var(--market-control-h); padding: 4px 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
+.market-button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; flex: 0 0 auto; min-height: var(--market-control-h); padding: 4px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--section); color: var(--text); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease, box-shadow 140ms ease; }
+.market-button > svg { flex: 0 0 auto; }
 .market-button:hover:not(:disabled) { background: var(--hover); border-color: var(--border-hover); }
-.market-button:active:not(:disabled) { transform: translateY(0.5px); }
+.market-button:active:not(:disabled) { box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); }
 .market-button-primary { background: var(--text); color: var(--bg); border-color: transparent; font-weight: 500; }
 .market-button.market-purchase-decision { min-width: 0; max-width: 100%; flex-shrink: 1; white-space: normal; overflow-wrap: anywhere; }
 .market-purchase-check { overflow-wrap: anywhere; }
-.market-button-primary:hover:not(:disabled) { background: var(--text); opacity: .86; }
+.market-button-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--bg)); border-color: transparent; }
 .market-button-danger { border-color: color-mix(in srgb, var(--err) 55%, transparent); color: var(--err); }
 .market-button-danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
 .market-button:disabled { opacity: .45; cursor: not-allowed; }
@@ -52,14 +53,73 @@ html:root :is(.market-workspace, .market-toast) :is(button, input, textarea, sel
 .market-mode button[aria-pressed="true"] { background: var(--bg); border-color: var(--border-hover); color: var(--text); font-weight: 500; }
 .market-mode button:disabled { cursor: default; opacity: .6; }
 
-/* The three places. */
-.market-nav { display: flex; gap: 22px; margin: 0 0 18px; border-bottom: 1px solid var(--border); }
-.market-nav button { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 7px 1px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer; }
-.market-nav button:hover { color: var(--text); }
-.market-nav button[aria-selected="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 500; }
-.market-count { min-width: 17px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--section); color: var(--text-secondary); font-size: 10px; font-weight: 600; line-height: 17px; text-align: center; }
-.market-nav button[aria-selected="true"] .market-count { background: var(--brand-soft); color: var(--text); }
-.market-place { animation: market-in 160ms ease; }
+/* Keep the four destinations in reach when scrolling long job lists. */
+.market-nav {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  margin-bottom: 14px;
+  background: var(--ui-surface-0, var(--bg));
+  border-bottom: 1px solid var(--border);
+}
+.market-nav button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+.market-nav button:hover { color: var(--text); background: var(--hover); }
+html:root .market-workspace .market-nav button:focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 1px; }
+.market-nav button[aria-selected="true"] { color: var(--text); font-weight: 600; }
+.market-nav button::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px -9px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+  transform: scaleX(0);
+}
+.market-nav button[aria-selected="true"]::after { transform: scaleX(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .market-nav button::after { transition: transform 165ms cubic-bezier(.2, .8, .2, 1); }
+}
+.market-count { min-width: 17px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--section); color: var(--text-secondary); font-size: 10px; font-weight: 600; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+.market-nav .market-count:empty { display: none; }
+.market-nav button:last-child { margin-inline-start: auto; }
+.market-nav button:last-child .market-count { background: var(--brand-soft); color: var(--text); }
+.market-nav button:last-child:has(.market-count:not(:empty)) svg { color: var(--brand); }
+.market-place:not([hidden]) { animation: market-fade 150ms ease-out; }
+@keyframes market-fade { from { opacity: .5; } to { opacity: 1; } }
+@container (max-width: 480px) {
+  .market-nav { gap: 2px; }
+  .market-nav button { padding-inline: 8px; gap: 5px; font-size: 12px; }
+  .market-nav button:not(:last-child) svg { display: none; }
+}
+@container (max-width: 380px) {
+  .market-nav button { padding-inline: 5px; gap: 4px; }
+  .market-nav button::after { inset-inline: 4px; }
+  .market-nav button:last-child svg { display: none; }
+}
+@container (max-width: 294px) {
+  .market-nav button:last-child .market-nav-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .market-nav button:last-child svg { display: block; }
+}
 
 /* What waits for the person. */
 .market-needs { margin: 0 0 18px; padding: 12px; border: 1px solid color-mix(in srgb, var(--brand) 60%, transparent); border-radius: var(--radius-surface); background: color-mix(in srgb, var(--brand) 7%, transparent); animation: market-in 180ms ease; }
@@ -126,6 +186,10 @@ html:root .market-workspace :is(.market-field input, .market-field textarea, .ma
 .market-dollar input { width: 62px; padding: 3px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
 .market-warn-box { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .market-warn-box strong { font-weight: 600; }
+/* "Accept permanently and refund buyer" is longer than a narrow job is wide, and its red is weak on the amber tint. */
+.market-warn-box .market-button { max-width: 100%; white-space: normal; }
+.market-warn-box .market-button-danger { color: color-mix(in srgb, var(--err) 60%, var(--text)); }
+.market-warn-box + .market-balance { margin-top: 12px; }
 
 /* The backup of it all. */
 .market-backup { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-surface); }
@@ -141,6 +205,8 @@ html:root .market-workspace :is(.market-field input, .market-field textarea, .ma
 .market-approval-ask { font-size: 14px; }
 .market-approval-ask strong { font-weight: 600; }
 .market-request { margin: 0; padding: 8px 11px; border-left: 2px solid var(--border-hover); border-radius: 0 6px 6px 0; background: var(--section); color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+/* A box with another person's words shows its scroll bar without the pointer: there is more to read than fits. */
+.market-request, .market-delivery { scrollbar-color: rgba(120, 128, 150, 0.6) transparent; }
 .market-costs { display: grid; gap: 3px; margin: 2px 0; }
 .market-costs > div { display: flex; justify-content: space-between; gap: 16px; }
 .market-costs dt { color: var(--text-secondary); }
@@ -219,7 +285,8 @@ html:root .market-workspace .market-search input:focus { outline: none; }
 /* A narrow window keeps the search whole and puts the button under it. */
 .market-hire-top .market-search { flex: 1 1 260px; min-width: 0; }
 /* Its buttons are as tall as the search beside them. */
-.market-hire-top > .market-button { align-self: stretch; }
+.market-hire-top > .market-button { align-self: stretch; min-height: 34px; }
+.market-hire-top > .market-button[aria-expanded="true"] { background: var(--hover); border-color: var(--border-hover); }
 .market-post { margin: 0 0 14px; padding-top: 12px; border: 1px solid var(--border); border-radius: var(--radius-surface); background: var(--section); }
 .market-post-terms { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; }
 .market-hire-tip { margin: 14px 2px 0 !important; }
@@ -270,6 +337,7 @@ html:root .market-workspace .market-search input:focus { outline: none; }
 .market-service-description { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.55; }
 .market-service-description.folded { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
 .market-service-details > .market-link { justify-self: start; margin-top: -6px; }
+.market-service-count::before { content: "· "; }
 .market-service-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 24px; }
 .market-service-details h4 { margin-bottom: 3px; color: var(--text-secondary); font-size: 11px; font-weight: 400; }
 .market-service-details ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
@@ -281,7 +349,7 @@ html:root .market-workspace .market-search input:focus { outline: none; }
 
 /* Jobs. */
 .market-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--section); }
-.market-tabs button { white-space: nowrap; padding: 3px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.market-tabs button { transition: color 140ms ease, background-color 140ms ease; white-space: nowrap; padding: 3px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
 .market-tabs button:hover { color: var(--text); }
 .market-tabs button[aria-selected="true"] { background: var(--bg); border-color: var(--border-hover); color: var(--text); font-weight: 500; }
 .market-job-row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -460,6 +528,15 @@ html:has(.tl-ask-panel) .market-toast { max-height: max(64px, calc(50vh - 88px))
 
 /* "Connect your agent" in Add an agent: the person's own Claude Code or Codex. */
 .market-connect { display: grid; gap: 6px; padding-top: 4px; }
+.market-room-pair { margin-top: 10px; overflow-wrap: anywhere; }
+.market-room-pair > div { display: grid; gap: 10px; margin-top: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.market-room-pair p { margin: 0 0 6px; line-height: 1.5; }
+.market-room-pair label { display: grid; gap: 5px; min-width: 0; }
+.market-room-pair :is(textarea, input, select) { width: 100%; min-width: 0; box-sizing: border-box; color: var(--text); background: var(--section); border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font: inherit; }
+.market-room-pair textarea { resize: vertical; min-height: 68px; }
+.market-room-pair button { justify-self: start; }
+.market-room-pair summary { cursor: pointer; }
+.market-room-pair details > * + * { margin-top: 8px; }
 .market-connect > strong { font-size: 13px; }
 .market-connect-confirm { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 12px; }
 .market-connect .market-button[aria-pressed="true"] { border-color: var(--accent, currentColor); }
@@ -570,19 +647,18 @@ html:has(.tl-ask-panel) .market-toast { max-height: max(64px, calc(50vh - 88px))
   text-align-last: justify;
 }
 
-.market-wallet-side { display: flex; flex-direction: column; align-items: flex-end; gap: 20px; min-width: 0; text-align: right; }
-.market-wallet-side > .market-actions { justify-content: flex-end; }
-.market-wallet .market-stats { max-width: 100%; grid-template-columns: repeat(2, minmax(0, max-content)); justify-content: end; justify-items: end; gap: 14px 40px; padding-top: 0; border-top: none; }
+.market-wallet-side { display: grid; align-content: center; gap: 16px; min-width: 0; }
+.market-wallet-side > .market-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 10px; }
+.market-wallet-side > .market-actions .market-button { min-height: 34px; padding-inline: 8px; }
+.market-wallet-side > .market-actions .market-button[aria-expanded="true"] { border-color: var(--border-hover); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--border-hover); }
+.market-wallet .market-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; padding-top: 0; border-top: 0; }
 .market-wallet .market-stats dd { font-size: 15px; overflow-wrap: anywhere; }
-
-/* A narrow pane: the card on top, the actions and totals under it. */
+.market-wallet .market-stats > div { gap: 1px; }
+/* A narrow pane stacks both halves on the same left edge. */
 @container (max-width: 600px) {
   .market-balance.market-wallet { grid-template-columns: minmax(0, 1fr); }
   .market-card { width: 100%; max-width: 400px; }
-  /* Stacked under the card, the actions and totals read from the left again. */
-  .market-wallet-side { align-items: stretch; text-align: left; }
-  .market-wallet-side > .market-actions { justify-content: flex-start; }
-  .market-wallet .market-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: normal; justify-items: stretch; gap: 14px 24px; }
+  .market-wallet-side { width: 100%; max-width: 400px; }
 }
 
 /* The backup notice with the switch on (product decision, 2026-11-18): no orange frame or

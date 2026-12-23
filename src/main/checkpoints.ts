@@ -35,7 +35,7 @@ import os from "node:os";
 import path from "node:path";
 import { editedText, type FileEdit } from "./checkpointEdits";
 import type { CheckpointConflict, CheckpointFile, CheckpointFileChange } from "../shared/checkpoints";
-import { guardedGitOptions, projectProgramSetting } from "./gitConfigGuard";
+import { checkoutRefusal, guardedGitEnvironment, guardedGitOptions, projectGitSettings } from "./gitConfigGuard";
 
 export const CHECKPOINT_REF_PREFIX = "refs/agenc/checkpoints/";
 
@@ -207,10 +207,10 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
   const storage = options.storageDirectory;
   const stateFile = path.join(storage, "checkpoints.json");
   const disabledHooks = path.join(storage, "no-hooks");
-  const baseEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
-  for (const key of Object.keys(baseEnv)) if (key.startsWith("GIT_") && key !== "GIT_CONFIG_NOSYSTEM") delete baseEnv[key];
+  // A checkpoint is made and read here only, so git gets no transport.
+  const baseEnv: NodeJS.ProcessEnv = guardedGitEnvironment(options.env ?? process.env, true);
   Object.assign(baseEnv, {
-    GIT_TERMINAL_PROMPT: "0", LC_ALL: "C",
+    LC_ALL: "C",
     GIT_AUTHOR_NAME: "AgenC", GIT_AUTHOR_EMAIL: "checkpoints@agenc.invalid",
     GIT_COMMITTER_NAME: "AgenC", GIT_COMMITTER_EMAIL: "checkpoints@agenc.invalid",
   });
@@ -275,20 +275,23 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     const probe = { root: cwd, args: [] as string[] };
     let top: string | null = null;
     let index = "";
+    let repository = "";
     try {
-      // One git process for the three answers: each costs about 11 ms on macOS, on every turn.
+      // One git process for the four answers: each costs about 11 ms on macOS, on every turn.
       // Outside a work tree git exits 128 after printing "false" or nothing.
-      const [inside, shownTop, gitIndex] = (await text(probe,
-        ["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--path-format=absolute", "--git-path", "index"],
+      const [inside, shownTop, shownDir, gitIndex] = (await text(probe,
+        ["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-path", "index"],
         { accepted: [0, 128] })).split("\n").map(line => line.trim());
-      if (inside === "true" && shownTop && gitIndex) { top = shownTop; index = gitIndex; }
+      if (inside === "true" && shownTop && shownDir && gitIndex) { top = shownTop; index = gitIndex; repository = shownDir; }
     } catch { top = null; }
     if (top) {
       const root = await fs.realpath(top);
+      const elsewhere = await checkoutRefusal(cwd, root, repository);
+      if (elsewhere) throw new CheckpointError(`${elsewhere}. No checkpoint is taken.`);
       const repo = { root, args: [] as string[] };
-      const key = projectProgramSetting(await text(repo, ["config", "--list", "--show-scope", "-z"], { accepted: [0, 1] }));
-      if (key) throw new CheckpointError(`This project's own git settings name a program (${key}). No checkpoint is taken.`);
-      return { kind: "repo", root, args: [], index, privateDir: null };
+      const { program, without } = projectGitSettings(await text(repo, ["config", "--list", "--show-scope", "-z"], { accepted: [0, 1] }));
+      if (program) throw new CheckpointError(`This project's own git settings name a program (${program}). No checkpoint is taken.`);
+      return { kind: "repo", root, args: without, index, privateDir: null };
     }
     const privateDir = path.join(storage, "folders", createHash("sha256").update(cwd).digest("hex").slice(0, 32));
     const gitDir = path.join(privateDir, "git");
@@ -326,6 +329,8 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     const index = path.join(scratch, "index");
     if (store.index !== null) await copyIndex(store.index, index);
     const env = { GIT_INDEX_FILE: index };
+    // Before anything is added: git add runs git inside each submodule, under that submodule's own settings.
+    await refuseGitlinks(store, env);
     // The parent commit is read beside the snapshot steps, not after them: it does not depend on them.
     const parent = text(store, ["rev-parse", "-q", "--verify", "HEAD^{commit}"], { accepted: [0, 1] });
     parent.catch(() => undefined);
@@ -350,7 +355,6 @@ export function createCheckpointService(options: CheckpointServiceOptions): Chec
     const specs = path.join(scratch, "pathspec");
     await fs.writeFile(specs, [":/", ...skipped.map(rel => `:(top,exclude,literal)${rel}`)].join("\0") + "\0");
     await git(store, ["add", "-A", "--pathspec-from-file", specs, "--pathspec-file-nul"], { env });
-    await refuseGitlinks(store, env);
     const tree = (await text(store, ["write-tree"], { env })).trim();
     const head = (await parent).trim();
     const commit = (await text(store, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", message])).trim();

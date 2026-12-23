@@ -1,9 +1,9 @@
 import { readPublicJson } from "./marketPublicReads.js";
 import { verifiedExchange, type ListingExchangeView } from "../../vendor/agenc-wallet/listing-exchange.js";
-import { fork, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { DiscoveryPage, DiscoveryQuery } from "../../vendor/agenc-wallet/discovery.js";
-import { findServices as formatPublicSearch } from "../../vendor/agenc-wallet/discovery-tool.js";
+import { findServices as formatPublicSearch, type ShownServices } from "../../vendor/agenc-wallet/discovery-tool.js";
 import type { MethodParams } from "../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError, type WalletClient } from "../../vendor/agenc-wallet/socket-client.js";
 import { runMarketTool } from "../../vendor/agenc-wallet/tools.js";
@@ -70,7 +70,8 @@ async function readSnapshot(search: (query: DiscoveryQuery) => Promise<Discovery
   }
 }
 
-export async function findServices(client: WalletClient, agentId: string, args: Record<string, unknown>, signal: AbortSignal) {
+/** `shown`: where the chat's looks are kept, for the price its hires name. */
+export async function findServices(client: WalletClient, agentId: string, args: Record<string, unknown>, signal: AbortSignal, shown?: ShownServices) {
   let legacyLimit = false;
   let rows: readonly ServiceView[] = [];
   const read = async (_method: string, params: DiscoveryQuery) => {
@@ -79,7 +80,7 @@ export async function findServices(client: WalletClient, agentId: string, args: 
     rows = page.services;
     return page;
   };
-  const answer = await runMarketTool({ ...client, call: read as WalletClient["call"] }, agentId, "market_find", { ...args, limit: args.limit ?? 20 }, { signal });
+  const answer = await runMarketTool({ ...client, call: read as WalletClient["call"] }, agentId, "market_find", { ...args, limit: args.limit ?? 20 }, { signal, shown });
   if (legacyLimit && answer.ok) return findForAgent({ ...answer, message: answer.message + " The 0.1.15 wallet reads at most 300 listings. More services may exist." }, rows);
   return findForAgent(answer, rows);
 }
@@ -89,7 +90,7 @@ export async function findServices(client: WalletClient, agentId: string, args: 
  * wallet itself runs on (resolveNode): the wallet bundle needs node:sqlite, which Electron's own Node (20) lacks, so a
  * public discovery started on Electron died at load and Hire on Real money said "Public search is unavailable" (0.1.18).
  */
-export function createPublicCatalogClient(serviceFile: string, node: string) {
+export function createPublicCatalogClient(serviceFile: string, node: string, libraries?: string) {
   let child: ChildProcess | undefined;
   const pending = new Map<string, { resolve: (page: DiscoveryPage) => void; reject: (e: Error) => void }>();
   function close() {
@@ -100,10 +101,14 @@ export function createPublicCatalogClient(serviceFile: string, node: string) {
   }
   return { close, async search(query: DiscoveryQuery): Promise<DiscoveryPage> {
     if (!child) {
-      // Nothing of Desktop's environment but what Node needs to reach the network on Windows.
-      const env = Object.fromEntries(["SystemRoot", "windir", "TEMP", "TMP"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []));
-      const worker = fork(serviceFile, ["public-discovery"], {
-        stdio: ["ignore", "ignore", "ignore", "ipc"], execArgv: [], execPath: node, env,
+      // Nothing of Desktop's environment but what Node needs to reach the network on Windows, and on Linux the folder of
+      // the library Core ships beside its Node. The program is one file: its WebSocket library looks for no add-ons in the
+      // folders around it.
+      const env = { WS_NO_BUFFER_UTIL: "1", WS_NO_UTF_8_VALIDATE: "1", ...(libraries ? { LD_LIBRARY_PATH: libraries } : {}),
+        ...Object.fromEntries(["SystemRoot", "windir", "TEMP", "TMP"].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])) };
+      // Not fork: with the installed app's RunAsNode fuse off, Electron refuses every fork, whatever program it names.
+      const worker = spawn(node, [serviceFile, "public-discovery"], {
+        stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true, env,
       });
       child = worker;
       const stopped = () => { if (child === worker) close(); };
@@ -127,7 +132,7 @@ export function createPublicCatalogClient(serviceFile: string, node: string) {
 }
 
 export async function findPublicServices(catalog: { search: (query: DiscoveryQuery) => Promise<DiscoveryPage> },
-  args: Record<string, unknown>, signal: AbortSignal) {
+  args: Record<string, unknown>, signal: AbortSignal, shown?: ShownServices) {
   let rows: readonly ServiceView[] = [];
   const answer = await formatPublicSearch({
     call: async (_method, query) => {
@@ -135,7 +140,7 @@ export async function findPublicServices(catalog: { search: (query: DiscoveryQue
       rows = page.services;
       return page;
     },
-  }, { ...args, limit: args.limit ?? 20 }, { signal });
+  }, { ...args, limit: args.limit ?? 20 }, { signal }, shown);
   return findForAgent(answer, rows);
 }
 

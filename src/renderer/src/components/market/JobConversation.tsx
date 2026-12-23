@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { useId, useState } from "react";
 import type { ConversationKind, JobMessage } from "../../../../vendor/agenc-wallet/job-exchange.js";
 
@@ -35,7 +36,7 @@ export function JobConversation({ entries, me, deadline, waiting, onSend, onEarl
       finally { setBusy(false); }
     }}>Earlier messages</button>}
     <ol>{entries.map(({ author, message }) => <li key={message.id}><small>{author === me ? "You" : author} · {message.kind}</small>
-      <p>{message.body}</p>{author !== me && message.kind === "question" && <button type="button" className="market-link" onClick={() => setReply(message.id)}>Reply</button>}
+      <p>{shownWords(message.body)}</p>{author !== me && message.kind === "question" && <button type="button" className="market-link" onClick={() => setReply(message.id)}>Reply</button>}
       {author !== me && message.kind !== "ack" && <button type="button" className="market-link" disabled={busy} onClick={() => void send("ack", "Acknowledged", message.id)}>Acknowledge</button>}</li>)}</ol>
     <label>{reply ? "Your reply" : "Your message"}<textarea maxLength={MESSAGE_LIMIT} aria-describedby={countId} value={body} onChange={e => setBody(e.target.value)} /></label>
     <small id={countId} className="market-muted">{left.toLocaleString("en-US")} {left === 1 ? "character" : "characters"} left</small>

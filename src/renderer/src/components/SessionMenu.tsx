@@ -143,6 +143,7 @@ export function SessionMenu({
   meta,
   anchor,
   trigger,
+  startRenaming,
   onMetaChange,
   onForkSession,
   onTerminateSession,
@@ -154,6 +155,7 @@ export function SessionMenu({
   readonly meta: SessionMeta | undefined;
   readonly anchor: MenuAnchor;
   readonly trigger: HTMLElement;
+  readonly startRenaming?: boolean;
   readonly onMetaChange: (sessionId: string, patch: SessionMeta) => void;
   readonly onForkSession: (session: SessionInfo) => void;
   readonly onTerminateSession: (session: SessionInfo) => void;
@@ -162,7 +164,7 @@ export function SessionMenu({
   readonly onClose: () => void;
 }): ReactNode {
   const [deleting, setDeleting] = useState(false);
-  const [prompt, setPrompt] = useState<PromptState>(null);
+  const [prompt, setPrompt] = useState<PromptState>(startRenaming ? "rename" : null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -364,11 +366,14 @@ export function SessionMenu({
               className="cwd-menu-item session-menu-action"
               type="button"
               role="menuitem"
-              onClick={() => {
+              onClick={(event) => {
                 onMetaChange(session.sessionId, {
                   archived: meta?.archived !== true,
                 });
                 onClose();
+                // The row is gone. A key press goes on at Undo, whose countdown waits while it has the focus.
+                if (!event.detail && meta?.archived !== true) window.requestAnimationFrame(() =>
+                  document.querySelector<HTMLElement>(".archive-undo-button")?.focus());
               }}
             >
               <ArchiveIcon />
@@ -433,7 +438,7 @@ export function SessionMenu({
           onClose={() => {
             setPrompt(null);
             onClose();
-            if (timelineEnabled()) window.requestAnimationFrame(() => trigger.focus());
+            if (startRenaming || timelineEnabled()) window.requestAnimationFrame(() => trigger.focus());
           }}
         />
       )}

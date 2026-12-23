@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { TermsSummary, whenWords } from "./JobTerms.js";
 import { InquiryTermsRows } from "./InquiryTerms.js";
 /**
@@ -18,9 +19,12 @@ import { needsNewSubmission, type WorkCard } from "./workQuoteExpiry.js";
 import { MarketError, dismissWork, newWorkPrice, marketCall, marketDollars, restartWallet, servicePaymentNote, useNow } from "../../market.js";
 import { Select, type SelectOption } from "../Select.js";
 import { timelineEnabled } from "../../timeline.js";
+import { readableText } from "../../../../shared/exactText.js";
+import { ApprovalText } from "../approvalText.js";
 import { durationWords } from "./plainWords.js";
+import { isWebAddress, webAddressesIn } from "./webAddress.js";
 import { offerUnpriced } from "./offerUnpriced.js";
-import { IF_NEEDED_LABEL, POST_LIMIT_WORDS, requiredFileSettlementNote } from "./chatCardWords.js";
+import { briefReviewNote, IF_NEEDED_LABEL, POST_LIMIT_WORDS, requiredFileSettlementNote, unpricedNote } from "./chatCardWords.js";
 import { CREATOR_RENT_LABEL, CREATOR_STAKE_LABEL, DEPOSIT_LABEL, FIRST_RECORD_LABEL } from "./approvalSplit.js";
 
 /**
@@ -56,47 +60,22 @@ export function MarketSelect({ value, options, onChange, ariaLabel, disabled = f
  * wrote may ever reach it, so every such address goes through here.
  */
 export function openWebAddress(address: string): void {
-  if (/^https:\/\/[^\s]+$/i.test(address)) void window.agenc.openExternal(address);
+  if (isWebAddress(address)) void window.agenc.openExternal(address);
 }
 
-/** A web address inside text another person wrote. */
-const WEB_ADDRESS = /https:\/\/[^\s<>"'“”‘’`}]+/gi;
 /** Bound the number of focusable elements in a long delivery. The remaining text stays selectable. */
 const MOST_LINKS = 256;
 
 /**
  * Text another person wrote, with the web addresses in it made clickable.
- * Everything else stays exactly the text it was.
+ * Everything else stays the text it was, with a word in place of what nobody
+ * would see (`shownWords`).
  */
 export function TextWithLinks({ text }: { readonly text: string }) {
   const parts: ReactNode[] = [];
   let from = 0;
-  let links = 0;
-  const pattern = new RegExp(WEB_ADDRESS);
-  for (let match; (match = pattern.exec(text));) {
-    if (links >= MOST_LINKS) break;
-    // The full stop or comma that ends a sentence is not part of the address.
-    let end = 0, parens = 0, brackets = 0;
-    for (const char of match[0]) {
-      if (char === "(") parens++;
-      if (char === "[") brackets++;
-      if ((char === ")" && --parens < 0) || (char === "]" && --brackets < 0)) break;
-      end += char.length;
-    }
-    pattern.lastIndex = match.index + end;
-    // Inside explicit delimiters the punctuation belongs to the target, as in [Title](https://example.org/Title!).
-    const before = text[match.index - 1];
-    const after = text[pattern.lastIndex];
-    const delimited = before && after && ["()", "[]", "<>", '""', "''", "“”", "‘’", "``"].includes(before + after);
-    const standalone = (!before || before === "\n") && (!after || after === "\n" || after === "\r");
-    const punctuation = standalone ? ".,;:?…" : ".,;:!?…";
-    if (!delimited) while (end > 0 && punctuation.includes(match[0][end - 1] as string)) end -= 1;
-    const address = match[0].slice(0, end);
-    const at = match.index ?? 0;
-    if (at < from || /[\\\p{Cc}\p{Cf}]/u.test(address) || !URL.canParse(address)) continue;
-    const url = new URL(address);
-    if (!url.hostname || url.username || url.password) continue;
-    if (at > from) parts.push(text.slice(from, at));
+  for (const { at, address } of webAddressesIn(text, MOST_LINKS)) {
+    if (at > from) parts.push(shownWords(text.slice(from, at), text));
     parts.push(
       // Inline text stays in the same selection as the rest of the delivery, including across line breaks.
       <span key={at} role="link" tabIndex={0} className="market-link market-inline-link"
@@ -104,9 +83,8 @@ export function TextWithLinks({ text }: { readonly text: string }) {
         onKeyDown={event => { if (event.key === "Enter") openWebAddress(address); }}>{address}</span>,
     );
     from = at + address.length;
-    links += 1;
   }
-  if (from < text.length) parts.push(text.slice(from));
+  if (from < text.length) parts.push(shownWords(text.slice(from), text));
   return <>{parts}</>;
 }
 
@@ -433,6 +411,8 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
   const usdc = usdcUnits(approval.price) !== null;
   const paymentNote = servicePaymentNote(approval);
   const fileNote = requiredFileSettlementNote(approval);
+  const reviewNote = briefReviewNote(approval);
+  const priceNote = unpricedNote(approval);
   const returned = subtract(approval.deposits, approval.fees);
   const service = approval.service;
   const seconds = approval.terms?.reviewWindowSecs;
@@ -445,11 +425,12 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
   const neededNow = hireMovesNow(approval);
   return <>
       {approval.spendLimitExceeded && <p className="market-warn-box">{POST_LIMIT_WORDS}</p>}
+      {priceNote && <p className="market-muted">{priceNote}</p>}
       {approval.terms?.hire && <HirePayout quote={approval.terms.hire} />}
       {approval.terms && <TermsSummary terms={approval.terms} acceptance={approval.acceptance} compact={compact} />}
       {approval.terms && <InquiryTermsRows terms={approval.terms} />}
       <p>Acceptance criteria</p>
-      {approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p className="market-muted">No additional checks.</p>}
+      {approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul> : <p className="market-muted">No additional checks.</p>}
       <p className="market-muted">Maximum {service === null ? "reward" : "price"} {approval.maxPriceCents === undefined ? marketDollars(approval.price) : (approval.maxPriceCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 })}. Quote expires {whenWords(approval.expiresAt)}.</p>
       {approval.contestOverBudget && <p className="market-warn-box">This total exceeds the agent’s remaining daily allowance. Approving permits an extra ${(Number(approval.contestOverage) / 1e8).toLocaleString("en-US", { maximumFractionDigits: 8 })}.</p>}
 
@@ -483,12 +464,13 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
       {paymentNote && <p className="market-muted">{paymentNote}</p>}
       {fileNote && <p className="market-warn">{compact && !approval.terms?.contest && !approval.terms?.admission?.privateInputs
         ? "Up to 2 requests. Auto requests may cost fees." : fileNote}</p>}
+      {reviewNote && <p className="market-warn">{reviewNote}</p>}
       <p className="market-muted">
         {service === null ? "Anyone can read a request. " : ""}
         {approval.contestCosts
           ? `${paymentNote ? "" : fromMain ? "Paid from your balance. " : `Paid from ${approval.agentName}'s balance. `}Each entrant puts down ${marketDollars(approval.contestCosts.entryDeposit) ?? "a deposit"}, separate from your total. Entry records also hold ${marketDollars(approval.contestCosts.entryRent) ?? "a refundable amount"}. Both come back to a submitter on settlement. A no-show forfeits the entry deposit to the treasury. An entrant without a worker record pays ${marketDollars(approval.contestCosts.firstWorkerRecord) ?? "a fee"} to start one. After the selection window, anyone can release an equal share to each remaining submitter. With no submissions, you can approve a refund to the payer.${fromMain && !isZero(approval.contestCosts.registrationStake) ? " Your main balance can reuse this registration. Recovering its stake requires retiring the registration outside Market." : ""}`
           : paymentNote || approval.price.mint ? null : fromMain ? "Paid from your balance." : `Paid from ${approval.agentName}'s own money.`}
-        {!approval.contestCosts && seconds !== undefined && ` If you leave a delivery unreviewed for ${durationWords(seconds)}, the provider can be paid automatically.`}
+        {!approval.contestCosts && !reviewNote && seconds !== undefined && ` If you leave a delivery unreviewed for ${durationWords(seconds)}, the provider can be paid automatically.`}
       </p>
   </>;
 }
@@ -593,7 +575,8 @@ export function ApprovalCard({
   const service = approval.service;
   // A request names no service: the agent asks the whole marketplace.
   const postKind = approval.contestCosts ? "contest" : "request";
-  const asks = service === null ? `${approval.agentName} wants to post a ${postKind}` : `${approval.agentName} wants to hire ${service.name}`;
+  const serviceName = service === null ? "" : readableText(service.name);
+  const asks = service === null ? `${approval.agentName} wants to post a ${postKind}` : `${approval.agentName} wants to hire ${serviceName}`;
   const record = service === null ? null : ratingLine(service);
   return (
     <article className={`market-approval${compact ? " compact" : ""}`} aria-label={asks}>
@@ -601,14 +584,14 @@ export function ApprovalCard({
         {service === null ? (
           <>{approval.agentId === "" ? `Review your ${postKind}` : <><strong>{approval.agentName}</strong> wants to post a {postKind}</>}</>
         ) : (
-          <><strong>{approval.agentName}</strong> wants to hire <strong>{service.name}</strong></>
+          <><strong>{approval.agentName}</strong> wants to hire <strong>{serviceName}</strong></>
         )}
       </p>
       {service && service.details !== "ready"
         ? <p className="market-muted">The service description could not be read.</p>
-        : service?.summary && !compact && <p className="market-muted">{service.summary}</p>}
+        : service?.summary && !compact && <p className="market-muted">{shownWords(service.summary)}</p>}
       {record !== null && <p className="market-muted">{record}</p>}
-      <blockquote className="market-request">{approval.request}</blockquote>
+      <ApprovalText prose className="market-request" text={approval.request} />
       <JobQuoteDetails approval={approval} compact={compact} />
       {approval.expiresAt <= now && <p className="market-muted">This quote expired. Decline it and ask for a new quote.</p>}
       {(!priced || error) && approval.terms && <button type="button" disabled={busy !== null} onClick={() => {
@@ -716,7 +699,7 @@ export function OfferAskCard({ ask, onDecide, compact = false }: {
       <p className="market-approval-ask">
         <strong>{ask.agentName}</strong> {words.asks(ask.name)}
       </p>
-      <blockquote className="market-request">{ask.description}</blockquote>
+      <ApprovalText prose className="market-request" text={ask.description} />
       {ask.roomSetup && <p className="market-muted">
         {ask.roomSetup.downloadBytes > 0 && `Download the job room once (${jobRoomSize(ask.roomSetup.downloadBytes)}). `}
         Each paid hire runs through AgenC Core in a sealed virtual computer, away from your files.

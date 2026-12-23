@@ -176,6 +176,7 @@ void app.whenReady().then(async () => {
     };
     // "Waiting for you" shows one row per item: Review opens the card that asks, as a person would.
     const review = async (row: string): Promise<void> => {
+      await place("Notifications");
       for (let i = 0; i < 200; i++) {
         const opened = await js<boolean>(`const closed = [...document.querySelectorAll('.market-needs .market-wait-row')]
             .filter(r => r.getAttribute('aria-label') === ${JSON.stringify(row)}).map(r => r.querySelector('.market-wait-more[aria-expanded="false"]')).filter(Boolean);
@@ -191,7 +192,7 @@ void app.whenReady().then(async () => {
       if (captureAs) await capture(captureAs);
       await clickText("Approve and continue", ".market-seller-review");
     };
-    /** Home, Hire or Jobs. */
+    /** Home, Hire, Jobs or Notifications. */
     const place = async (name: string): Promise<void> => {
       await js(`[...document.querySelectorAll('.market-nav button')].find(b=>b.innerText.trim().startsWith(${JSON.stringify(name)})).click();`);
       await wait(250);
@@ -320,6 +321,7 @@ void app.whenReady().then(async () => {
         window!.setSize(1180, 1000); await js("window.scrollTo(0, 0); return 1;"); await capture(`${name}-wide`);
         window!.setSize(560, 1000); await capture(`${name}-narrow`); window!.setSize(1180, 1000);
       };
+      await place("Notifications");
       await shots("waiting-0");
       const list = await runMarketTool(client, agentId, "market_find", { query: "" });
       const services = list.services ?? [];
@@ -402,7 +404,7 @@ void app.whenReady().then(async () => {
     const hired = await hiring;
     assert.equal(hired.ok, true, hired.message);
 
-    // The house provider delivers. The delivery is named above everything,
+    // The house provider delivers. Notifications names the delivery,
     // and one click shows it, already open.
     await untilText("Haiku Writer is ready", 150_000);
     await clickText("Look at it", ".market-needs");
@@ -507,8 +509,8 @@ void app.whenReady().then(async () => {
     await clickText("Hire", ".market-services");
     const said = await js<string>(`return document.querySelector(".market-service-details").innerText;`);
     assert.match(said, /A short, plain summary of the text you send\./);
-    assert.match(said, /Send with your request\s+The text to sum up\s+How long the summary should be/);
-    assert.match(said, /What you get back\s+A summary in plain words/);
+    assert.match(said, /Send with your request\s+2 inputs\s+The text to sum up\s+How long the summary should be/);
+    assert.match(said, /What you get back\s+1 output\s+A summary in plain words/);
     assert.equal(
       await js<string>(`return document.querySelector(".market-hire-form textarea").placeholder;`),
       "Include: The text to sum up, How long the summary should be",
@@ -622,6 +624,7 @@ void app.whenReady().then(async () => {
     await capture("live-4h-post-form");
     await confirmForm("Post", 40, "$1.85");
     await untilText("Jobs your agents are paying for", 20_000);
+    await place("Notifications");
     await untilText("Delivered: A two-line poem about the clock tower in the square", 150_000);
     await clickText("Look at it", ".market-needs");
     await untilText("Approve and pay $0.40");

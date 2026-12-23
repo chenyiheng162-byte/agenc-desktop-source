@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bubblewrapCommand, confinementAvailable, dshHomePath, outsideAgentEnv, seatbeltCommand } from "./confinement.js";
+import { bubblewrapCommand, checkPlan, confinementAvailable, outsideAgentEnv, seatbeltCommand } from "./confinement.js";
 import { atLeast, parseVersion } from "./connect/agentRegistry.js";
 import type { OutsideAgentLauncherDeps } from "./launcher.js";
 import { antigravityWindows, hermesWindows } from "./chat/planLimits.js";
@@ -19,7 +19,7 @@ export function supportsAgyUsage(version: string | null): boolean {
 }
 
 type LauncherPaths = Pick<OutsideAgentLauncherDeps, "platform" | "detect" | "tmpRoot" | "home" |
-  "walletSocketDir" | "userDataPath" | "extraDenied" | "baseEnv">;
+  "walletSocketDir" | "userDataPath" | "extraDenied" | "baseEnv" | "placeEnv">;
 
 /** Run only the CLI's account command, from a private empty working directory. */
 export async function readCliPlanWindows(deps: LauncherPaths, harness: PlanCommandAgent): Promise<PlanWindow[]> {
@@ -35,9 +35,7 @@ export async function readCliPlanWindows(deps: LauncherPaths, harness: PlanComma
   const dir = await mkdtemp(join(deps.tmpRoot, "agenc-usage-"));
   try {
     const baseEnv = deps.baseEnv();
-    const plan = { harness, home: deps.home, dshHome: dshHomePath(deps.home, baseEnv.DSH_HOME), cwd: dir, configDir: dir, controlSocketDir: dir,
-      walletSocketDir: deps.walletSocketDir, userDataPath: deps.userDataPath, uid: process.getuid?.() ?? 0,
-      ...(deps.extraDenied ? { extraDenied: deps.extraDenied } : {}) };
+    const plan = checkPlan(deps, harness, dir, baseEnv);
     const args = harness === "hermes" ? ["usage", "--json"] : ["-p", "/usage", "--output-format", "json"];
     const command = { file: cli.path, args };
     const confined = platform === "darwin" ? seatbeltCommand(plan, command, join(dir, "agenc-outside-agent.sb"))

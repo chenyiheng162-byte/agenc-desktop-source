@@ -239,7 +239,7 @@ function ReviewLines({ section, scope }: { section: DiffSection; scope: string }
       setText(""); setRange(null);
     }}>
       <code title={reference}>{label}</code>
-      <textarea className="gitp-message" aria-label="Line comment" placeholder="Line comment" value={text} onChange={event => setText(event.target.value)} />
+      <textarea className="gitp-message" autoFocus aria-label="Line comment" placeholder="Line comment" value={text} onChange={event => setText(event.target.value)} />
       <div className="gitp-actions"><button className="gitp-btn" disabled={!text.trim()}>Add to draft</button>
         <button type="button" className="gitp-btn" onClick={() => { setText(""); setRange(null); }}>Cancel</button></div>
     </form>;

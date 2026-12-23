@@ -61,4 +61,12 @@ describe("a decision on a delivery", () => {
     expect(decisionReady({ ...dispute, decision: "dispute", shownHash: null, unread: false })).toBe(true);
     expect(decisionReady({ ...dispute, decision: "reject", shownHash: HASH, unread: false })).toBe(false);
   });
+
+  it("waits for the agreement that its note is public where the wallet asks for it, for every decision", () => {
+    const all = { ...terms, actions: ["change", "reject", "dispute"] as ReviewAction[] };
+    for (const decision of ["change", "reject", "dispute"] as const) {
+      const sent = (noteAgreed?: boolean) => decisionReady({ ...base, terms: all, decision, shownHash: HASH, unread: false, ...(noteAgreed !== undefined && { noteAgreed }) });
+      expect([sent(), sent(true), sent(false)]).toEqual([true, true, false]);
+    }
+  });
 });

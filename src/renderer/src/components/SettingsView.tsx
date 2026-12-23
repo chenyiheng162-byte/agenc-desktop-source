@@ -31,10 +31,11 @@ import { INTERFACE_COLOR_ROWS, InterfaceColorsPicker } from "./InterfaceColorsPi
 import { UPDATE_ROWS, UpdateSettings } from "./UpdateSettings.js";
 import type { AppSettings, PaletteId } from "../settings.js";
 import {
-  DEFAULT_SHORTCUT_NEW_SESSION,
-  DEFAULT_SHORTCUT_RECONNECT,
-  DEFAULT_SHORTCUT_MODEL_PICKER,
+  CHAT_WIDTHS,
+  LINE_SPACINGS,
   PALETTES,
+  resolveChatWidth,
+  resolveLineSpacing,
 } from "../settings.js";
 import { cleanPersonName, PERSON_NAME_MAX_LENGTH } from "../../../shared/personName.js";
 import type { AvatarChoice } from "../avatar.js";
@@ -94,7 +95,11 @@ import { WHISPER_ROWS, WhisperSettings } from "./WhisperSettings.js";
 import { WhisperIcon } from "./WhisperMode.js";
 import { isWhisperAvailable } from "../whisperMode.js";
 import whisperIcon from "../../assets/icon-whisper.svg";
-import { shortcutConflict } from "../shortcutValidation.js";
+import { SHORTCUT_NAMES, shortcutConflict, type ShortcutSetting } from "../shortcutValidation.js";
+import {
+  EDITABLE_SHORTCUTS, SHORTCUT_ROWS, acceleratorParts, fixedShortcuts, newlineKeys, sheetKeys,
+} from "../keyboardShortcuts.js";
+import { ShortcutKeys, useShortcutSheet } from "./ShortcutSheet.js";
 import {
   boundedNumberInRange,
   resolveBoundedNumber,
@@ -170,16 +175,12 @@ export const PERMISSION_LABELS: Readonly<Record<string, string>> = {
   bypassPermissions: "Bypass",
 };
 
-/**
- * The modes a new session can start in on this platform. Core has no sandbox
- * on Windows yet and refuses every mode except bypass there, so Windows lists
- * only that one, in Settings, the new session dialog and the composer alike.
- */
+/** Core commands stay isolated in every mode offered on Windows. */
 export function permissionOptionsFor(
   platform: string = window.agenc?.platform ?? "",
 ): readonly { readonly value: PermissionMode; readonly label: string }[] {
   return platform === "win32"
-    ? [{ value: "bypassPermissions", label: "Bypass permissions (the only mode on Windows until Core ships a sandbox)" }]
+    ? PERMISSION_OPTIONS.filter(({ value }) => value !== "bypassPermissions")
     : PERMISSION_OPTIONS;
 }
 
@@ -192,7 +193,9 @@ const GENERAL_ROWS = settingRows("general", {
   lightMode: { name: "Light mode", desc: "Start new sessions with fewer tools and load others as needed. Existing sessions keep their mode.", also: ["fewer tools"] },
   newSessions: { name: "New sessions", desc: "With or without a project folder.", also: ["no project"] },
   defaultFolder: { name: "Default project folder", desc: "Working directory for new project sessions.", also: ["directory", "cwd", "path"] },
-  permissionMode: { name: "Permission mode", desc: "New sessions only; existing permissions stay unchanged.", also: ["permissions", "approvals", "ask", "bypass"] },
+  permissionMode: { name: "Permission mode", desc: typeof window !== "undefined" && window.agenc?.platform === "win32"
+    ? "New sessions only. Commands use a temporary folder. Use file tools for project files."
+    : "New sessions only; existing permissions stay unchanged.", also: ["permissions", "approvals", "ask", "bypass"] },
   goalSpend: { name: "Spend limit", desc: "A goal stops when it has cost this much. 0 removes the limit.", also: ["goals", "budget", "cost", "dollars"] },
   goalTime: { name: "Time limit", desc: "A goal stops when it has run this long. 0 removes the limit.", also: ["goals", "hours"] },
   linkPreviews: { name: "Link previews", desc: "Show the title, text and image of links in chats. Pages are fetched from this computer.", also: ["links", "url"] },
@@ -233,6 +236,8 @@ const APPEARANCE_ROWS = settingRows("appearance", {
   theme: { name: "App theme", desc: "Choose light, dark, or follow the system theme.", also: ["dark mode", "light mode", "night", "color scheme"] },
   goalCost: { name: "Show cost in Goals", desc: "Show dollar amounts and estimated costs in Goal views.", also: ["price", "money"] },
   caret: { name: "Writing cursor", desc: "Choose the cursor used in chat.", also: ["caret"] },
+  chatWidth: { name: "Chat width", desc: "How wide the chat column is.", also: ["column", "reading width", "narrow", "wide", "full width"] },
+  lineSpacing: { name: "Line spacing", desc: "Space between lines in chat answers.", also: ["line height", "compact", "relaxed"] },
   uiSize: { name: "UI size", desc: "Scales the whole interface (14 px = 100%).", also: ["zoom", "scale", "font size", "text size"] },
   glass: { name: "Glass surfaces", desc: "Frosted translucent panels over the ambient backdrop. Turn off for the flat theme.", also: ["transparency", "blur"] },
   palette: { name: "Backdrop palette", desc: "Colors behind the glass surfaces.", also: ["background", "wallpaper"] },
@@ -242,17 +247,6 @@ const CODE_ROWS = settingRows("appearance", {
   codeFont: { name: "Code font size", desc: "Code blocks and diff views.", also: ["monospace", "font"] },
   lineNumbers: { name: "Show line numbers", desc: "Display line numbers in markdown code blocks." },
   wrap: { name: "Wrap long lines", desc: "Wrap long code lines instead of scrolling horizontally.", also: ["word wrap"] },
-});
-
-const SHORTCUT_ROWS = settingRows("shortcuts", {
-  newSession: { name: "New session", desc: "Start with your session defaults.", also: ["new chat"] },
-  reconnect: { name: "Reconnect to the daemon", desc: "Reconnect without restarting the daemon." },
-  modelPicker: { name: "Open the model picker", desc: "Choose a model from the chat screen." },
-  history: { name: "Recall sent messages in an empty chat box", also: ["up", "down", "history"] },
-  send: { name: "Send the message", also: ["enter"] },
-  newline: { name: "Insert a newline", also: ["shift enter", "line break"] },
-  searchSessions: { name: "Search sessions", also: ["ctrl k", "cmd k"] },
-  searchSettings: { name: "Search settings", also: ["ctrl f", "cmd f", "find"] },
 });
 
 const ABOUT_ROWS = settingRows("about", {
@@ -266,12 +260,6 @@ const ABOUT_ROWS = settingRows("about", {
     also: ["eula", "end user license", "terms", "copyright", "third-party licenses", "open source notices"],
   },
 });
-
-const FIXED_SHORTCUTS: readonly { readonly keys: readonly string[]; readonly row: SettingRow }[] = [
-  { keys: ["↑", "↓"], row: SHORTCUT_ROWS.history },
-  { keys: ["Ctrl/Cmd", "K"], row: SHORTCUT_ROWS.searchSessions },
-  { keys: ["Ctrl/Cmd", "F"], row: SHORTCUT_ROWS.searchSettings },
-];
 
 /** The sections the nav lists. `configuration` and `daemon` open Advanced. */
 export type SettingsNavSection = Exclude<SettingsSection, "configuration" | "daemon">;
@@ -319,12 +307,6 @@ export function settingsSearchEntries(sections: readonly { readonly id: Settings
   return searchEntries(shown, shown.flatMap(({ id }) => SETTINGS_SEARCH_ROWS[id]));
 }
 
-function accelParts(accel: string): readonly string[] {
-  return accel
-    .split("+")
-    .map((part) => (part === "CommandOrControl" ? "Ctrl/Cmd" : part));
-}
-
 function acceleratorFromKeyEvent(
   event: KeyboardEvent<HTMLButtonElement>,
 ): string | null {
@@ -363,6 +345,7 @@ function ShortcutInput({
   readonly fallback: string;
   readonly onChange: (accel: string) => void;
 }): ReactNode {
+  const parts = acceleratorParts(value, window.agenc.platform);
   const [capturing, setCapturing] = useState(false);
   const captureEpoch = useRef(0);
   useEffect(() => () => { captureEpoch.current += 1; void onCaptureChange(false); }, [onCaptureChange]);
@@ -370,7 +353,7 @@ function ShortcutInput({
   return (
     <button
       className={`shortcut-btn ${capturing ? "capturing" : ""}`}
-      aria-label={`${label}: ${capturing ? "Press keys" : value}`}
+      aria-label={`${label}: ${capturing ? "Press keys" : parts.join("+")}`}
       aria-pressed={capturing}
       title="Click, then press the new combination. Esc cancels, Backspace resets."
       onClick={() => {
@@ -404,11 +387,7 @@ function ShortcutInput({
       {capturing ? (
         <span className="shortcut-hint">Press keys…</span>
       ) : (
-        <span className="kbd-combo">
-          {accelParts(value).map((part) => (
-            <kbd key={part}>{part}</kbd>
-          ))}
-        </span>
+        <ShortcutKeys chords={[parts]} />
       )}
     </button>
   );
@@ -785,7 +764,7 @@ export function SecretPrompt({
       await onSave(value);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(cleanIpcError(err));
     } finally {
       setBusy(false);
     }
@@ -1051,6 +1030,7 @@ export function SettingsView({
   );
   const [restarting, setRestarting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const { sheet: shortcutSheet, show: showShortcuts } = useShortcutSheet(settings);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const captureShortcut = useCallback(async (suspended: boolean): Promise<boolean> => {
     try {
@@ -1311,7 +1291,7 @@ export function SettingsView({
     } catch (error) { setActionError(cleanIpcError(error)); }
   };
 
-  const changeShortcut = (key: "shortcutNewSession" | "shortcutReconnect" | "shortcutModelPicker", value: string): void => {
+  const changeShortcut = (key: ShortcutSetting, value: string): void => {
     const error = shortcutConflict(settings, key, value, window.agenc.platform);
     setShortcutError(error);
     if (error === null) set(key, value);
@@ -1335,6 +1315,7 @@ export function SettingsView({
 
   return (
     <div className="app settings-app">
+      {shortcutSheet}
       <aside className="sidebar settings-nav">
         <div className="side-top">
           <nav className="side-nav">
@@ -1578,6 +1559,14 @@ export function SettingsView({
                     error: settingsCache.providersError,
                     storedKeys,
                     withheldKeys: settingsCache.withheldKeys,
+                    lockedKeys: settingsCache.lockedKeys,
+                    onKeysOpened: async () => {
+                      onProviderCredentialChanged();
+                      if (settingsCache.lockedKeys.names.includes("OPENAI_API_KEY")) await onOpenAiAuthRefresh(true);
+                      await refreshProvidersData();
+                      bump();
+                      return settingsCache.lockedKeys.names;
+                    },
                     onSetKey: (provider, envVar) =>
                       setSecretTarget({ kind: "provider", envVar, provider }),
                     onDeleteKey: async (envVar) => {
@@ -1720,6 +1709,22 @@ export function SettingsView({
                       onChange={(value) => set("caretStyle", resolveCaretStyle(value))}
                     />
                   </Row>
+                  <Row setting={APPEARANCE_ROWS.chatWidth}>
+                    <Select
+                      ariaLabel="Chat width"
+                      value={settings.chatWidth}
+                      options={CHAT_WIDTHS}
+                      onChange={(value) => set("chatWidth", resolveChatWidth(value))}
+                    />
+                  </Row>
+                  <Row setting={APPEARANCE_ROWS.lineSpacing}>
+                    <Select
+                      ariaLabel="Line spacing"
+                      value={settings.lineSpacing}
+                      options={LINE_SPACINGS}
+                      onChange={(value) => set("lineSpacing", resolveLineSpacing(value))}
+                    />
+                  </Row>
                   <Row setting={APPEARANCE_ROWS.uiSize}>
                     <NumberField
                       label="UI size"
@@ -1793,66 +1798,49 @@ export function SettingsView({
             {section === "shortcuts" && (
               <>
                 <h1 className="settings-heading">Shortcuts</h1>
+                <div className="settings-group">
+                  <Row setting={SHORTCUT_ROWS.all}>
+                    <button type="button" className="btn-secondary shortcut-sheet-trigger" onClick={showShortcuts}
+                      aria-haspopup="dialog" aria-label="Show all keyboard shortcuts">
+                      Show all shortcuts <ShortcutKeys chords={[sheetKeys(window.agenc.platform)]} />
+                    </button>
+                  </Row>
+                </div>
                 <div className="settings-group-label">
                   Editable: click and press the new combination
                 </div>
                 <div className="settings-group">
-                  <Row setting={SHORTCUT_ROWS.newSession}>
-                    <ShortcutInput
-                      label="New session shortcut"
-                      onCaptureChange={captureShortcut}
-                      value={settings.shortcutNewSession}
-                      fallback={DEFAULT_SHORTCUT_NEW_SESSION}
-                      onChange={(accel) => changeShortcut("shortcutNewSession", accel)}
-                    />
-                  </Row>
-                  <Row setting={SHORTCUT_ROWS.reconnect}>
-                    <ShortcutInput
-                      label="Reconnect shortcut"
-                      onCaptureChange={captureShortcut}
-                      value={settings.shortcutReconnect}
-                      fallback={DEFAULT_SHORTCUT_RECONNECT}
-                      onChange={(accel) => changeShortcut("shortcutReconnect", accel)}
-                    />
-                  </Row>
-                  <Row setting={SHORTCUT_ROWS.modelPicker}>
-                    <ShortcutInput
-                      label="Model picker shortcut"
-                      onCaptureChange={captureShortcut}
-                      value={settings.shortcutModelPicker}
-                      fallback={DEFAULT_SHORTCUT_MODEL_PICKER}
-                      onChange={(accel) => changeShortcut("shortcutModelPicker", accel)}
-                    />
-                  </Row>
+                  {EDITABLE_SHORTCUTS.map(({ row, setting, fallback }) => (
+                    <Row key={row.key} setting={row}>
+                      <ShortcutInput
+                        label={`${SHORTCUT_NAMES[setting]} shortcut`}
+                        onCaptureChange={captureShortcut}
+                        value={settings[setting] || fallback}
+                        fallback={fallback}
+                        onChange={(accel) => changeShortcut(setting, accel)}
+                      />
+                    </Row>
+                  ))}
                 </div>
                 {shortcutError && <p className="settings-feedback is-error" role="alert">{shortcutError}</p>}
                 <div className="settings-group-label">Messages</div>
                 <div className="settings-group">
                   <Row setting={SHORTCUT_ROWS.send}>
-                    <Select ariaLabel="Send the message" value={settings.modifiedSend ? "modified" : "enter"}
-                      options={[{ value: "enter", label: "Enter" },
+                    <Select ariaLabel={SHORTCUT_ROWS.send.name} value={settings.modifiedSend ? "modified" : "enter"}
+                      options={[{ value: "enter", label: sendKeys(false, window.agenc.platform).join("+") },
                         { value: "modified", label: sendKeys(true, window.agenc.platform).join("+") }]}
                       onChange={value => set("modifiedSend", value === "modified")} />
                   </Row>
                   <Row setting={SHORTCUT_ROWS.newline}>
-                    <span className="kbd-combo">{!settings.modifiedSend && <kbd>Shift</kbd>}<kbd>Enter</kbd></span>
+                    <ShortcutKeys chords={[newlineKeys(settings.modifiedSend)]} />
                   </Row>
                 </div>
                 <div className="settings-group-label">Fixed</div>
                 <div className="settings-group">
-                  {FIXED_SHORTCUTS.map((shortcut) => (
-                    <div className="setting-row" key={shortcut.row.key} {...settingAttrs(shortcut.row)}>
-                      <div className="setting-text">
-                        <div className="setting-title">{shortcut.row.name}</div>
-                      </div>
-                      <div className="setting-control">
-                        <span className="kbd-combo">
-                          {shortcut.keys.map((key) => (
-                            <kbd key={key}>{key}</kbd>
-                          ))}
-                        </span>
-                      </div>
-                    </div>
+                  {Object.values(fixedShortcuts(window.agenc.platform)).map(({ row, chords }) => (
+                    <Row key={row.key} setting={row}>
+                      <ShortcutKeys chords={chords} />
+                    </Row>
                   ))}
                 </div>
               </>

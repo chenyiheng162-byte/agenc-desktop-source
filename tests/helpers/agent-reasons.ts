@@ -1,4 +1,4 @@
-import { ANTIGRAVITY_NEEDS_KEY } from "../../src/main/outsideAgents/antigravityKey.js";
+import { ANTIGRAVITY_KEY_ELSEWHERE, ANTIGRAVITY_KEY_UNKNOWN, ANTIGRAVITY_NEEDS_KEY } from "../../src/main/outsideAgents/antigravityKey.js";
 
 /** Every reason the Agent list can show (privateHermes.ts readiness, antigravityKey.ts, launcher.ts), with variable parts filled in. */
 export const REASONS = [
@@ -21,6 +21,9 @@ export const REASONS = [
   "Hermes Agent uses Fireworks here: add FIREWORKS_API_KEY to Desktop's environment.",
   "Hermes Agent uses Fireworks here, and Desktop sends FIREWORKS_API_KEY to Fireworks only. Choose another provider with hermes model in your terminal.",
   "Hermes Agent reads a Kimi (Moonshot) key from KIMI_API_KEY or MOONSHOT_API_KEY, and Desktop's is MOONSHOT_API_KEY. Add a Kimi (Moonshot) key in Settings > Providers.",
+  ANTIGRAVITY_KEY_ELSEWHERE,
+  ANTIGRAVITY_KEY_UNKNOWN,
+  "config.toml cannot be read, so AgenC does not know which server a DeepSeek key is for.",
   "A reason nobody wrote a short form for: it goes on and on about things that do not fit in one line of the agent list at all.",
 ];
 
