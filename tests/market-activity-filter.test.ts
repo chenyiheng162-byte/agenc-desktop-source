@@ -29,13 +29,13 @@ const rows = (kinds: ActivityKind[]): ActivityView[] => kinds.map((kind, index) 
 }));
 const texts = (entries: ActivityView[], kinds: ActivityKind[]) => entries.filter(entry => kinds.includes(entry.kind)).map(entry => entry.text);
 
-async function setup(activity: ActivityView[]) {
+async function setup(activity: ActivityView[], capabilities: string[] = []) {
   const dom = installMiniDom();
   const market = createMockMarket();
   dom.window.agenc = market;
   const answer = await market.marketCall("overview", {});
   if (!answer.ok) throw new Error("no overview");
-  const overview = { ...answer.result as WalletOverview, agents: [] };
+  const overview = { ...answer.result as WalletOverview, agents: [], capabilities };
   const { MarketHome } = await import("../src/renderer/src/components/market/MarketHome.js");
   const { createRoot } = await import("react-dom/client");
   const box = dom.document.body.appendChild(dom.document.createElement("div"));
@@ -137,4 +137,14 @@ it("starts on All again for another wallet", async () => {
   await view.render("another-wallet.example.test");
   expect(view.pressed()).toEqual(["All"]);
   expect(view.shown()).toHaveLength(2);
+});
+
+it("does not share a React key with the USDC credits beside it", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const view = await setup(rows(["paid", "added"]), ["usdc-credits"]);
+  await view.choose("Incoming");
+  await view.render("another-wallet.example.test");
+  expect(errors.mock.calls.filter(call => String(call[0]).includes("same key"))).toEqual([]);
+  expect(view.pressed()).toEqual(["All"]);
+  errors.mockRestore();
 });

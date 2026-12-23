@@ -1631,7 +1631,7 @@ export function MarketHome({ data, practice, practiceAvailable, chatAgentId, pro
         <ContestRegistrations refresh={refresh} />
       </>}
       {continuity && <p className="market-continuity">{continuity.background ? "Market can serve paired chats after this window closes." : "Keep the app open to serve paired chats."}</p>}
-      <Activity key={data.overview.network + data.overview.main.address} activity={data.activity} />
+      <Activity key={"activity:" + data.overview.network + data.overview.main.address} activity={data.activity} />
     </>
   );
 }
