@@ -33,8 +33,6 @@ const EXPECTED: readonly WalletMethod[] = [
   "agents.rename",
   "agents.setPolicy",
   "agents.setBudget",
-  "agents.fund",
-  "agents.reclaim",
   "agents.retire",
   "work.list", "work.choose", "work.quote", "work.pending", "work.decide",
   "market.find",
@@ -50,6 +48,8 @@ const EXPECTED: readonly WalletMethod[] = [
   "jobs.askChanges",
   "jobs.refund",
   "jobs.dispute",
+  "jobs.turnDownQuote",
+  "jobs.acceptTurnDown",
   "jobs.rate",
   "activity.list",
   "earn.set",
@@ -65,7 +65,6 @@ const EXPECTED: readonly WalletMethod[] = [
   "jobs.contestPage", "jobs.contestReceipts", "jobs.contestQuote",
   "jobs.quoteContest",
   "jobs.decideContest",
-  "wallet.withdraw",
   "wallet.usdcCredits", "wallet.creditQuote", "wallet.transferQuote", "wallet.confirmTransfer", "wallet.operationOutcome", "wallet.moneyHistory",
   "jobs.ratingQuote", "jobs.publishReview", "jobs.contestStake", "jobs.retireRegistration", "earn.operation",
   "jobs.inbox", "jobs.dismiss", "jobs.unreadableSetting", "work.inspect", "work.correct", "work.quoteManual", "work.write",
@@ -167,8 +166,24 @@ describe("the Market panel's requests", () => {
   });
 
   it("keep the dispute out of every agent connection, so no chat or outside agent can post a bond", () => {
+    for(const method of ["jobs.turnDownQuote","jobs.acceptTurnDown"] as const){
+      expect(AGENT_METHODS).not.toContain(method);
+      expect(PANEL_METHODS.has(method)).toBe(true);
+    }
     expect(AGENT_METHODS).not.toContain("jobs.dispute");
     expect(PANEL_METHODS.has("jobs.dispute")).toBe(true);
+  });
+
+  it("move the person's money only by a quote and the yes to its id", async () => {
+    const { ask, calls } = panel();
+    const to = "A".repeat(43), amount = "all";
+    for (const [method, params] of [["wallet.withdraw", { to, amount }], ["agents.fund", { agentId: "agent_1", amount: { usdCents: 5 } }], ["agents.reclaim", { agentId: "agent_1", amount }]] as const)
+      expect(await ask(method, params), method).toMatchObject({ ok: false, error: { code: "BAD_REQUEST" } });
+    expect(calls).toEqual([]);
+    const moves = [{ kind: "withdraw", to, amount }, { kind: "fund", agentId: "agent_1", amount: { usdCents: 5 } }, { kind: "reclaim", agentId: "agent_1", amount }];
+    for (const move of moves) expect(await ask("wallet.transferQuote", move)).toMatchObject({ ok: true });
+    expect(await ask("wallet.confirmTransfer", { id: "transfer_1" })).toMatchObject({ ok: true });
+    expect(calls).toEqual([...moves.map(move => ["wallet.transferQuote", move]), ["wallet.confirmTransfer", { id: "transfer_1" }]]);
   });
 
   it("let a chat browse and ask while only the person can choose a mode or approve an action", () => {
@@ -268,6 +283,17 @@ describe("the Market panel's requests", () => {
     for (const request of requests) await expect(ask("wallet.transferQuote", request)).resolves.toMatchObject({ ok: true });
     await expect(ask("wallet.confirmTransfer", { id: "q" })).resolves.toMatchObject({ ok: true });
     expect(calls).toEqual([...requests.map(r => ["wallet.transferQuote", r]), ["wallet.confirmTransfer", { id: "q" }]]);
+  });
+
+  it("requires explicit consent and a wallet quote for the same worker job",async()=>{
+    const {calls,ask}=panel();
+    const jobId="earn_agent_1_Task", id="waive_0123456789ab";
+    for (const bad of [{jobId,id},{jobId,id,waiveDispute:false},{jobId,id:"unquoted",waiveDispute:true}])
+      await expect(ask("jobs.acceptTurnDown",bad)).resolves.toMatchObject({ok:false});
+    expect(calls).toEqual([]);
+    const decision = {jobId,id,waiveDispute:true};
+    await expect(ask("jobs.acceptTurnDown",decision)).resolves.toMatchObject({ok:true});
+    expect(calls).toEqual([["jobs.acceptTurnDown",decision]]);
   });
 
   it("hand a dispute to the wallet as the owner, with the job it names", async () => {
@@ -436,5 +462,29 @@ it("marks a delivery before replacing the selected destination", async () => {
     expect(await save()).toEqual({ ok: true, path: target });
     expect(await readFile(target, "utf8")).toBe("delivery");
     expect(mark).toHaveBeenCalledTimes(2);
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+it("saves a file the panel read itself in the same way, and only a kind a delivery carries", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "delivery-"));
+  const target = join(folder, "notes.txt");
+  try {
+    vi.mocked(dialog.showSaveDialog).mockReset().mockResolvedValue({ canceled: false, filePath: target });
+    const mark = vi.spyOn(markings, "quarantine").mockResolvedValue();
+    registerMarketIpc({} as unknown as MarketHost, () => true);
+    const save = (name: unknown, bytes: unknown) => handlers.get("agenc:market:file:saveRead")!(shellEvent(), name, bytes);
+    const text = new TextEncoder().encode("A quiet garden");
+    expect(await save("notes.txt", text)).toEqual({ ok: true, path: target });
+    expect(await readFile(target, "utf8")).toBe("A quiet garden");
+    expect(mark).toHaveBeenCalledOnce();
+    // The dialog asks before a file with that name is replaced, on every system.
+    expect(vi.mocked(dialog.showSaveDialog).mock.calls[0]!.at(-1)).toEqual({ title: "Save the file", defaultPath: "notes.txt", properties: ["showOverwriteConfirmation"] });
+    for (const [name, bytes] of [["../notes.txt", text], ["notes.sh", text], ["notes.desktop", text], ["chart.png", text], ["notes.txt", "text"], ["notes.txt", new Uint8Array()],
+      ["notes.txt", new Uint8Array(256 * 1024 + 1).fill(97)], [5, text]]) expect(await save(name, bytes)).toMatchObject({ ok: false, cancelled: false });
+    expect(dialog.showSaveDialog).toHaveBeenCalledOnce();
+    vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: "" });
+    expect(await save("notes.txt", text)).toEqual({ ok: false, cancelled: true });
+    registerMarketIpc({} as unknown as MarketHost, () => false);
+    await expect(save("notes.txt", text)).rejects.toThrow("MARKET_UNTRUSTED");
   } finally { await rm(folder, { recursive: true, force: true }); }
 });

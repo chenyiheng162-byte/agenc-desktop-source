@@ -123,12 +123,15 @@ function rowStatus(row: PreparedPost, held: boolean, posting?: string) {
   return row.problem ? "Not posted. " + row.problem : "Waiting";
 }
 
-export function ReadyToPost({ list, disabled, canEdit }: { list: PostList; disabled: boolean; canEdit: boolean }) {
+export function ReadyToPost({ list, disabled, connectionPaused, canEdit }: {
+  list: PostList; disabled: boolean; connectionPaused: boolean; canEdit: boolean;
+}) {
   const { rows, pending, posting, message } = list;
   const waiting = rows.filter(row => !row.posted && row.revision !== pending?.revision);
   const count = waiting.length;
   const total = totals(waiting);
-  const blocked = disabled || list.busy || !list.ready;
+  const locked = disabled || list.busy || !list.ready;
+  const blocked = locked || connectionPaused;
   const amount = total.usdCents === undefined ? null : costText(total);
   const payment = amount === null ? null : paymentLabel(`Post all ${count} for ${amount} from your main balance`, total.usdc ? null : solText(total.sol));
   const position = rows.findIndex(row => row.revision === posting);
@@ -186,7 +189,7 @@ export function ReadyToPost({ list, disabled, canEdit }: { list: PostList; disab
     {pending && !active && <>
       <p className="market-warn">Posting not confirmed. Check Jobs before repeating it. Check later keeps it separate from new purchases.</p>
       <button type="button" className="market-button" disabled={blocked} onClick={() => void list.check()}>Check result</button>
-      <button type="button" className="market-button" disabled={blocked} onClick={() => void list.keep()}>Check later</button>
+      <button type="button" className="market-button" disabled={locked} onClick={() => void list.keep()}>Check later</button>
     </>}
     {count > 0 && !pending &&
       <button type="button" className="market-button market-button-primary market-purchase-decision" disabled={blocked || !payment}

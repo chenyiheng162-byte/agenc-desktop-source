@@ -21,6 +21,7 @@ import { createPortal } from "react-dom";
 
 import { useComposerAnchoredBox } from "./composerSheet.js";
 import { sheetShortcutDigit } from "./sheetShortcuts.js";
+import { readableText } from "../../../shared/exactText.js";
 import { elicitationLinkOf, spellOutHidden } from "./elicitationLink.js";
 import { Select } from "./Select.js";
 import { ModalOverlay } from "./ModalOverlay.js";
@@ -234,13 +235,13 @@ export function ElicitationDialog({
       <div
         ref={sheetRef}
         className="perm-sheet ask-sheet"
-        {...(inline ? { role: "group", "aria-label": current?.question } : {})}
+        {...(inline ? { role: "group", "aria-label": current && readableText(current.question) } : {})}
         style={inline || box === null ? undefined : { ...box, position: "fixed" }}
       >
         <div className="perm-sheet-head">
           {(!inline || !current?.header) && <span className="perm-sheet-target">Question</span>}
           {current?.header !== undefined && (
-            <span className="perm-sheet-reason">{current.header}</span>
+            <span className="perm-sheet-reason">{readableText(current.header)}</span>
           )}
           {questions.length > 1 && (
             <span className="ask-pager">
@@ -266,7 +267,7 @@ export function ElicitationDialog({
         </div>
         {current !== undefined && (
           <>
-            <div className="ask-question">{current.question}</div>
+            <div className="ask-question">{readableText(current.question)}</div>
             {(current.options ?? []).map((option, index) => (
               <button
                 key={option.label}
@@ -275,15 +276,15 @@ export function ElicitationDialog({
                 onClick={() => answerCurrent(option.label)}
               >
                 <span className="perm-choice-icon ask-index" aria-hidden={inline || undefined}>{index + 1}</span>
-                <span className="perm-choice-label">{option.label}</span>
+                <span className="perm-choice-label">{readableText(option.label)}</span>
                 {option.description !== undefined && (
-                  <span className="perm-choice-hint">{option.description}</span>
+                  <span className="perm-choice-hint">{readableText(option.description)}</span>
                 )}
               </button>
             ))}
             <div className="ask-free">
               <input
-                aria-label={inline ? `Answer to ${current.question}` : undefined}
+                aria-label={inline ? `Answer to ${readableText(current.question)}` : undefined}
                 type={current.isSecret === true ? "password" : "text"}
                 placeholder={
                   current.isSecret === true
@@ -338,11 +339,11 @@ export function ElicitationDialog({
             <h2>{urlMode ? "MCP server link" : "MCP server form"}</h2>
             <p className="dialog-sub">
               {elicitation.serverName !== undefined && (
-                <strong>{elicitation.serverName}</strong>
+                <strong>{spellOutHidden(elicitation.serverName)}</strong>
               )}{" "}
               {urlMode ? "asks you to open this link." : "requests the following values."}
             </p>
-            <p className="dialog-sub">{elicitation.mcpMessage}</p>
+            <p className="dialog-sub mcp-message">{readableText(elicitation.mcpMessage ?? "")}</p>
             {link !== undefined && (link.valid ? (
               <div className="mcp-link">
                 <div className="mcp-link-row">
@@ -371,12 +372,12 @@ export function ElicitationDialog({
             {(elicitation.mcpFields ?? []).map((field) => (
               <div className="field" key={field.name}>
                 <label>
-                  {field.name}
+                  {spellOutHidden(field.name)}
                   {field.required ? " *" : ""}
                 </label>
                 {field.choices !== undefined ? (
                   <>
-                    {inline ? <Select ariaLabel={field.name} value={ownValue(mcpValues, field.name) ?? ""}
+                    {inline ? <Select ariaLabel={spellOutHidden(field.name)} value={ownValue(mcpValues, field.name) ?? ""}
                       options={[{ value: "", label: "Choose" }, ...field.choices.map(choice => ({ value: choice.value, label: mcpChoiceDisplayText(choice) }))]}
                       onChange={value => setMcpValues(current => ({ ...current, [field.name]: value }))} /> : <select
                       value={ownValue(mcpValues, field.name) ?? ""}
@@ -400,7 +401,7 @@ export function ElicitationDialog({
                     )}
                   </>
                 ) : field.type === "boolean" ? (
-                  inline ? <Select ariaLabel={field.name} value={ownValue(mcpValues, field.name) ?? ""}
+                  inline ? <Select ariaLabel={spellOutHidden(field.name)} value={ownValue(mcpValues, field.name) ?? ""}
                     options={[{ value: "", label: "Choose" }, { value: "true", label: "true" }, { value: "false", label: "false" }]}
                     onChange={value => setMcpValues(current => ({ ...current, [field.name]: value }))} /> : <select
                     value={ownValue(mcpValues, field.name) ?? ""}
@@ -417,10 +418,10 @@ export function ElicitationDialog({
                   </select>
                 ) : (
                   <input
-                    aria-label={inline ? field.name : undefined} aria-required={inline ? field.required : undefined}
+                    aria-label={inline ? spellOutHidden(field.name) : undefined} aria-required={inline ? field.required : undefined}
                     type={field.type === "number" ? "text" : "text"}
                     value={ownValue(mcpValues, field.name) ?? ""}
-                    placeholder={field.description ?? field.type}
+                    placeholder={spellOutHidden(field.description ?? field.type)}
                     onChange={(event) =>
                       setMcpValues((current) => ({
                         ...current,

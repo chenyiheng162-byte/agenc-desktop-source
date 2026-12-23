@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import type { WalletEvent } from "../../vendor/agenc-wallet/protocol.js";
+import type { MethodResult, WalletEvent } from "../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError } from "../../vendor/agenc-wallet/socket-client.js";
 import * as socketClient from "../../vendor/agenc-wallet/socket-client.js";
 import * as roomResults from "./roomResultReady.js";
@@ -49,7 +49,7 @@ import { isMarketJobRoom, JOB_PROJECT_PREFIX, marketJobRoomsDir } from "./market
 import { earnReadiness } from "./earnReadiness.js";
 import { EARNING_WORDS, earningFile, readTakeJobs, writeTakeJobs, type EarningChoice } from "./marketEarning.js";
 import { fundingApprovalText } from "../../shared/market.js";
-import { backgroundName, processManager, unlockSocketPath, type BackgroundServiceManager } from "./marketBackground.js";
+import { backgroundName, processManager, ServiceStatusUnknown, unlockSocketPath, type BackgroundServiceManager } from "./marketBackground.js";
 
 // These host tests run under Node. No Electron process is needed for wallet calls.
 vi.mock("electron", () => ({ app: {}, net: {}, Notification: class {}, safeStorage: {} }));
@@ -90,6 +90,8 @@ function start(options: {
   backgroundAllowed?: (network: "mainnet" | "sandbox") => boolean;
   /** The same profile again (the app opened a second time). */
   userDataPath?: string;
+  /** The last lines a failed job's program kept. */
+  jobFailure?: () => string[] | null;
   log?: (line: string) => void;
 } = {}) {
   const userDataPath = options.userDataPath ?? mkdtempSync(join(tmpdir(), "agenc-market-host-"));
@@ -110,6 +112,7 @@ function start(options: {
       realMoneyEarning: () => options.earningChoice!.takeJobs() ? "open" as const : "off" as const,
     }),
     ...(options.jobRoom !== undefined ? { hasJobRoom: () => options.jobRoom as boolean } : {}),
+    ...(options.jobFailure !== undefined ? { jobFailure: options.jobFailure } : {}),
     ...(options.workers !== undefined ? { jobWorkerCommands: () => options.workers! } : {}),
     ...(options.background !== undefined ? { background: () => options.background! } : {}),
     ...(options.backgroundAllowed !== undefined ? { backgroundAllowed: options.backgroundAllowed } : {}),
@@ -500,6 +503,33 @@ describe("wallet host", () => {
     expect(call.mock.calls.filter(([method]) => method === "jobs.approve")).toHaveLength(1);
   });
 
+  it("gives a stopped job its own reason, never the one an earlier job of that agent left", async () => {
+    const userDataPath = mkdtempSync(join(tmpdir(), "stopped-job-"));
+    const file = join(userDataPath, "stand-in.mjs");
+    writeFileSync(file, `
+      import { writeSync, createReadStream } from "node:fs";
+      writeSync(1, JSON.stringify({ ready: true }) + "\\n");
+      createReadStream(null, { fd: 0 }).resume();
+    `);
+    const [noKey, noLink] = ["35uvArfpQ1bqv1yDdV3wq9ZQq2C8a4x8dVnq7mW5r7C4", "45uvArfpQ1bqv1yDdV3wq9ZQq2C8a4x8dVnq7mW5r7C4"];
+    const statusText = "Your agent could not do this job: the program that does the work kept failing.";
+    const call = async (method: string) => method === "overview"
+      ? { network: "sandbox", capabilities: [...WALLET_CAPABILITIES], agents: [{ id: "a1", scope: null, earn: { enabled: true } }] }
+      : { jobs: [noKey, noLink].map(task => ({ id: `earn_a1_${task}`, task, agentId: "a1", role: "working", status: "failed", statusText })) };
+    vi.spyOn(socketClient, "connectWallet").mockResolvedValue({ role: "owner", agentId: null, close() {}, call } as unknown as socketClient.WalletClient);
+    const { host: market } = start({ userDataPath, entry: { file, kind: "checkout" }, jobFailure: () => ["job-room: no delivery: no API key"] });
+    await market.setNetwork("sandbox");
+    market.noteWalletLine("earn a1: task.execution-failed executor exited with code 78");
+    market.noteWalletLine(`earn a1: gave up ${noKey} (attempts): the seller's AI model could not run this job, so it was not tried again`);
+    // The next job's program ran. The worker stopped it for what the result lacks, with no failed run of its own.
+    market.noteWalletLine(`earn a1: gave up ${noLink} (attempts): The required GitHub pull request is missing. No delivery was submitted`);
+    const answer = await market.call("jobs.list", { role: "working" });
+    expect(answer).toMatchObject({ ok: true, result: { jobs: [
+      { task: noKey, statusText: "Your agent could not do this job. The job's AI provider refused its key or had none. Check Settings > Providers." },
+      { task: noLink, statusText },
+    ] } });
+  });
+
   it.each(["between checks", "after an unconfirmed send"])("restores a failed panel Submit %s before the claim ends", async when => {
     const userDataPath = mkdtempSync(join(tmpdir(), "panel-submit-"));
     const file = join(userDataPath, "stand-in.mjs");
@@ -731,6 +761,21 @@ describe("wallet host", () => {
     expect(unnamed.id).toMatch(/^launchd:unknown:/);
     up = false;
     await unnamed.gone;
+  });
+
+  it("knows that a wallet's process ended even when its service manager no longer answers", async () => {
+    const wallet = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    let answers = true;
+    const manager: BackgroundServiceManager = { kind: "systemd", start: async () => {}, stop: async () => {}, running: async () => true,
+      pid: async () => { if (!answers) throw new ServiceStatusUnknown("systemd", 1); return wallet.pid!; } };
+    const instance = await backgroundInstance(manager, { name: "test", command: ["/bin/true"], env: {}, folder: "/tmp" }, 5);
+    answers = false;
+    let ended = false;
+    void instance.gone.then(() => { ended = true; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ended).toBe(false);
+    wallet.kill("SIGKILL");
+    await expect.poll(() => ended, { timeout: 2_000 }).toBe(true);
   });
 
   it("restarts the wallet only when it can say no agent is doing a paid job", async () => {
@@ -1470,6 +1515,29 @@ describe("wallet host", () => {
   });
 });
 
+// These two fixtures buy plain text in the local practice market. Exercise
+// the same full-delivery requirement as the Jobs screen before paying.
+async function reviewedPracticeText(host: MarketHost, jobId: string, expected: string) {
+  expect(host.state.network).toBe("sandbox");
+  const terms = await host.call("jobs.reviewRecord", { jobId, termsOnly: true });
+  if (!terms.ok) throw new Error(terms.error.message);
+  const { quote } = terms.result as MethodResult<"jobs.reviewRecord">;
+  if (!quote?.claim || !quote.claimGeneration || !quote.submissionCount) throw new Error("Missing claim terms");
+  const delivery = await host.call("jobs.delivery", { jobId });
+  if (!delivery.ok) throw new Error(delivery.error.message);
+  const { result } = delivery.result as MethodResult<"jobs.delivery">;
+  expect(result.text).toContain(expected);
+  expect(result.verified).toBe(true);
+  expect(result.textTruncated).not.toBe(true);
+  expect(result.files).toEqual([]);
+  const hash = createHash("sha256").update(result.text!).digest("hex");
+  expect(result.hash).toBe(hash);
+  const displayHash = createHash("sha256").update(JSON.stringify([result.text, []])).digest("hex");
+  return { jobId, quoteId: quote.id, shown: {
+    jobId, claim: quote.claim, generation: quote.claimGeneration, round: quote.submissionCount, hash, displayHash,
+  } };
+}
+
 describe.skipIf(!live)("wallet host with the real service (practice money)", () => {
   it("lets an agent request one verified practice job and only the panel approve it with the room switch on", async () => {
     const userDataPath = mkdtempSync(join(tmpdir(), "agenc-chosen-room-"));
@@ -1567,10 +1635,8 @@ describe.skipIf(!live)("wallet host with the real service (practice money)", () 
     });
     expect(paid.ok).toBe(false);
     const jobId = hired.job!.job_id;
-    const terms = await current.call("jobs.reviewRecord", { jobId, termsOnly: true });
-    if (!terms.ok) throw new Error(terms.error.message);
-    const { quote } = terms.result as { quote: { id: string } };
-    expect(await current.call("jobs.approve", { jobId, quoteId: quote.id })).toMatchObject({ ok: true, result: { job: { status: "paid" } } });
+    const payment = await reviewedPracticeText(current, jobId, "A haiku about the sea.");
+    expect(await current.call("jobs.approve", payment)).toMatchObject({ ok: true, result: { job: { status: "paid" } } });
 
     await current.stop();
     expect(current.state.agentId).toBeNull();
@@ -1659,8 +1725,8 @@ describe.skipIf(!live)("wallet host with the real service (practice money)", () 
       job = await jobOf();
     }
     expect(job.status).toBe("delivered");
-    const terms = ok<{ quote: { id: string } }>(await current.call("jobs.reviewRecord", { jobId: job.id, termsOnly: true }));
-    ok(await current.call("jobs.approve", { jobId: job.id, quoteId: terms.quote.id }));
+    const payment = await reviewedPracticeText(current, job.id, "A haiku about the harbour.");
+    ok(await current.call("jobs.approve", payment));
     // Stars are paid from the payer's own money: rate with the quote for this exact score.
     const stars = ok<{ id: string }>(await current.call("jobs.ratingQuote", { jobId: job.id, score: 5 }));
     ok(await current.call("jobs.rate", { jobId: job.id, score: 5, ratingQuoteId: stars.id }));
@@ -2006,6 +2072,8 @@ describe.skipIf(!live)("wallet host with the real service (practice money)", () 
     const hired = await runMarketTool(inProject.client, own, "market_hire", {
       service: found.services![0]!.id,
       request: "A haiku about the sea.",
+      // Named, because the wallet asks the owner about a hire without a price.
+      max_price_usd: 1,
     });
     expect(hired.ok).toBe(true);
     const jobs = await current.call("jobs.list", { role: "buying" });

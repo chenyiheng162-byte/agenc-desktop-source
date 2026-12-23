@@ -22,6 +22,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { spawnPathEnv } from "./daemon/cli.js";
+import { withoutAiKeys } from "./providerEnvOverrides.js";
 
 import type {
   LocalRuntimeInfo,
@@ -68,7 +69,7 @@ const defaultExec = async (
     timeout: timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
-    env: { ...spawnPathEnv(), ...env },
+    env: { ...withoutAiKeys(spawnPathEnv(), command === "ollama" ? ["OLLAMA_API_KEY"] : []), ...env },
   });
   return stdout;
 };

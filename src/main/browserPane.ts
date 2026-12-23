@@ -1,4 +1,5 @@
 import { ownValue } from "../shared/ownValue.js";
+import { BrowserDownloads } from "./browserDownloads.js";
 import { plainUserAgent } from "./plainUserAgent.js";
 import { evaluateBrowserExpression } from "./browserEvaluation.js";
 /**
@@ -758,8 +759,8 @@ export class BrowserPane {
   readonly #debuggerUsers = new WeakMap<WebContents, { count: number; attachedHere: boolean }>();
   readonly #partitionNames = new Set<string>();
   #onState: (state: BrowserState) => void = () => {};
-  /** Where page downloads are saved; set to the active session's cwd. */
-  #downloadDir = "/tmp/agenc-browser-downloads";
+  /** Where page downloads are saved; follows the active session's cwd. */
+  readonly #saves = new BrowserDownloads();
   readonly #console: string[] = [];
   /** Origins seen in this pane, and whether the user has blocked them. */
   #sites = new Map<string, boolean>();
@@ -872,7 +873,7 @@ export class BrowserPane {
 
   /** Keep downloads next to the work: <session cwd>/.agenc/downloads. */
   setDownloadDir(cwd: string): void {
-    if (cwd.startsWith("/")) this.#downloadDir = join(cwd, ".agenc", "downloads");
+    this.#saves.use(cwd);
   }
 
   get state(): BrowserState {
@@ -1178,11 +1179,9 @@ export class BrowserPane {
       // A local file is already on this machine: downloading one only copies it, possibly next to a
       // page that can load it. The user opens local files; pages never fetch them as downloads.
       if (item.getURLChain().some(url => pageTarget(url) === "file")) { item.cancel(); return; }
-      const directory = this.#downloadDir;
-      const target = join(directory, item.getFilename());
-      void mkdir(directory, { recursive: true }).then(() => {
-        item.setSavePath(target);
-      });
+      const target = this.#saves.pathFor(item.getFilename());
+      if (target === null) { item.cancel(); return; }
+      item.setSavePath(target);
       item.once("done", (_doneEvent, state) => {
         if (state === "completed") { this.#downloads.push(target); downloads.push(target); }
       });
@@ -2133,12 +2132,12 @@ export class BrowserPane {
    */
   async #captureAnnotation(overlay: BrowserOverlay, region: AnnotationRegion | null): Promise<void> {
     const contents = overlay.contents;
-    const directory = this.#downloadDir;
-    const stillCurrent = () => this.#activeOverlay(overlay) && directory === this.#downloadDir;
+    const project = this.#saves.project;
+    const stillCurrent = () => this.#activeOverlay(overlay) && project === this.#saves.project;
     try {
       await this.#overlayCommand(contents, "window.__agencDraw?.hideBar()");
       if (!stillCurrent()) return;
-      const target = await this.#saveScreenshot(contents, directory, region === null ? undefined : padRegion(region), stillCurrent);
+      const target = await this.#saveScreenshot(contents, this.#saves.folder(), region === null ? undefined : padRegion(region), stillCurrent);
       if (target !== null && stillCurrent()) this.#onImage(target);
     } catch { /* A failed or stale capture must not inject anything into the composer. */ }
     finally {
@@ -2155,7 +2154,7 @@ export class BrowserPane {
    * writes, and hand the path back so the UI can reveal it.
    */
   async saveScreenshot(region?: AnnotationRegion): Promise<string> {
-    return (await this.#saveScreenshot(this.#ensureView().webContents, this.#downloadDir, region))!;
+    return (await this.#saveScreenshot(this.#ensureView().webContents, this.#saves.folder(), region))!;
   }
 
   async #saveScreenshot(contents: WebContents, directory: string, region?: AnnotationRegion, stillCurrent: () => boolean = () => true): Promise<string | null> {

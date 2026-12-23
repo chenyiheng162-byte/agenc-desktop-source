@@ -6,6 +6,7 @@ import { terminalStatusFromNotification } from "../vendor/agenc-sdk/events.js";
 import type { TurnChangesInfo, TurnUsageReport, UiTurnEvent } from "../shared/types.js";
 import { DAEMON_STOPPED_TURN_NOTICE } from "../shared/types.js";
 import { displayAttachmentsFrom } from "../shared/displayAttachments.js";
+import { hideCredentials } from "./logRedaction.js";
 
 export interface InspectedTurnNotification {
   readonly method?: string;
@@ -438,8 +439,8 @@ export function safeTurnFailureMessage(message: string): string {
   if (/(?:unresolved unknown-outcome effect\(s\):|requires effect review before model execution)/iu.test(trimmed) && !trimmed.includes("/resolve")) {
     return `${trimmed} Review the call, then enter /resolve <call-id> <confirmed_committed|confirmed_no_effect|remains_unknown> in the message box.`;
   }
-  // An error without a reason is a failure, not proof the daemon stopped.
-  return trimmed || "The turn failed.";
+  // An error without a reason is a failure, not proof the daemon stopped. The words can be a provider's or a proxy's own.
+  return hideCredentials(trimmed) || "The turn failed.";
 }
 
 /** Core's `turn_aborted` reason for a turn the user ended by denying a call. */

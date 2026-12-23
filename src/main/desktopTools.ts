@@ -21,7 +21,7 @@ const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: t
 
 export const DESKTOP_CHART_GUIDANCE = [
   "To show a chart, emit a ```chart fenced block with v1 JSON (version 1, title, kind). Use real data and name its source and as-of date in the subtitle. Never draw charts with Unicode blocks, text characters or ASCII art.",
-  "Kinds: category uses categories and 1-12 bar|line|area series with numeric data; xy uses line|area|scatter series with {x,y,label?} points; pie uses {label,value} slices and optional donut. Optional format is number|percent|currency|unit; percent values are fractions.",
+  'Kinds: category uses categories and 1-12 bar|line|area series with numeric data; xy uses line|area|scatter series with {x,y,label?} points; pie uses {label,value} slices and optional donut. Optional format is {"style":"number"}, {"style":"percent"}, {"style":"currency","currency":"USD"} or {"style":"unit","unit":"ms"}; percent values are fractions.',
   "Timeseries uses series with type line|area|histogram and {time,value} data, or candlestick|bar and {time,open,high,low,close} data. Each series has name, optional scale price|volume|percent and precision. Time is YYYY-MM-DD or UNIX seconds. Optional currency and markers [{time,text}].",
   'Category example:\n```chart\n{"version":1,"kind":"category","title":"Revenue","categories":["Q1","Q2"],"series":[{"type":"bar","name":"USD","data":[12,15]}]}\n```',
   'XY example:\n```chart\n{"version":1,"kind":"xy","title":"Experiment","series":[{"type":"scatter","name":"Samples","data":[{"x":1,"y":2}]}]}\n```',

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("agenc", {
   marketJobDoors: (agentId: string) => ipcRenderer.invoke("agenc:market:doors:get", agentId),
   marketSetJobDoors: (agentId: string, doors: unknown) => ipcRenderer.invoke("agenc:market:doors:set", agentId, doors),
   marketSaveFile: (jobId: string, sha256: string) => ipcRenderer.invoke("agenc:market:file:save", jobId, sha256),
+  marketSaveReadFile: (name: string, bytes: Uint8Array) => ipcRenderer.invoke("agenc:market:file:saveRead", name, bytes),
   marketBackupPick: () => ipcRenderer.invoke("agenc:market:backup:pick"),
   marketBackupRestore: (path: string, password: string) =>
     ipcRenderer.invoke("agenc:market:backup:restore", path, password),

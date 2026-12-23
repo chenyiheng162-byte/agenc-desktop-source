@@ -7,6 +7,10 @@
  */
 export const WALLET_LOG_LINE_MAX = 1500;
 
+/** Control characters and marks that turn the reading direction. A line can quote an answer from outside. */
+const NOT_FOR_A_LOG = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u{2028}-\u{202e}\u{2066}-\u{2069}]/gu;
+
+/** One line, bounded, and nothing in it that a terminal would act on. */
 export function walletLogLine(safe: string): string {
-  return `market: ${safe.slice(0, WALLET_LOG_LINE_MAX)}`;
+  return `market: ${safe.slice(0, WALLET_LOG_LINE_MAX).replace(NOT_FOR_A_LOG, " ")}`;
 }

@@ -1,8 +1,9 @@
 // npm run build:web, then run with Node. Set CLOUD_VM to cloud-vm.py on Linux.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fixture, web } from "./web-fixture.mjs";
@@ -11,7 +12,8 @@ const testKey = "test-key-not-for-the-page";
 const profiles = process.env.CLOUD_VM ? ["V1", "V2-bind", "V2"] : [undefined];
 test("the built host uses only Node and the shipped page has no inline script", () => {
   const host = readFileSync(join(web, "host.mjs"), "utf8");
-  assert.ok(!/\belectron(?:\/|["'])|ipcMain|BrowserWindow|ipcRenderer/i.test(host));
+  // The module and its parts, by their exact names: "Electron" is also a folder an outside agent may not read.
+  assert.ok(!/\belectron(?:\/|["'])|ipcMain|BrowserWindow|ipcRenderer/.test(host));
   const html = readFileSync(join(web, "page/index.html"), "utf8");
   assert.match(html, /script [^>]*src=/);
   assert.doesNotMatch(html, /<script[^>]*>\s*[^<\s]/);
@@ -283,7 +285,7 @@ test("a long UTF-8 reply reaches a reading browser intact", async t => {
   const { id } = await page.call("create", (await page.ready()).models[0]);
   await page.call("send", { id, text: "large" });
   await page.event("event");
-  assert.equal((await page.event("event")).event.delta.length, 2_200_000);
+  assert.equal((await page.event("event")).event.delta.length, 4_400_000);
   assert.equal((await page.event("event")).event.delta, "[hidden]end");
   assert.equal((await page.event("finished")).code, 0);
 });
@@ -797,3 +799,74 @@ for (const name of ["127.0.0.1", "localhost"]) test("SSH forwarding to " + name 
     { origin, cookie, "x-agenc-proof": JSON.parse(text).proof }, { takeover: false });
   try { assert.equal(stream.statusCode, 200); } finally { stream.destroy(); }
 });
+
+test("a VM bot can answer on stdio without a key, stale IDs, tools or Core", { timeout: 20_000 }, async t => {
+  const box = await fixture();
+  t.after(() => box.close());
+  const host = box.start(["--agent", "host"], undefined, true);
+  for (let i = 0; i < 160 && !host.errors().includes("/#"); i++) await delay(25);
+  const address = host.errors().split("\n").find(line => line.startsWith("http://127.0.0.1:"));
+  assert.ok(address, "Missing private link");
+  const page = browser(address);
+  await page.pair();
+  await page.connect();
+  const state = await page.ready();
+  assert.deepEqual(state.models, [{ provider: "host", model: "Connected bot" }]);
+  assert.notEqual((await page.post("create", { provider: "codex", model: "unlisted" })).status, 200);
+  const { id } = await page.call("create", state.models[0]);
+  const ask = async text => {
+    await page.call("send", { id, text });
+    const frame = JSON.parse(await host.line());
+    assert.deepEqual(Object.keys(frame).sort(), ["chat", "id", "kind", "text"]);
+    assert.equal(frame.kind, "question");
+    assert.equal(frame.chat, id);
+    assert.equal(frame.text, text);
+    return frame.id;
+  };
+  const one = await ask("hello\nsegunda línea");
+  host.child.stdin.write('not a frame\n{"kind":"answer","id":"bad","text":"stale"}\n');
+  // JSON leaves U+2028 as it is inside a text. It does not end the line.
+  host.child.stdin.write(JSON.stringify({ kind: "answer", id: one, text: "one\u2028answer" }) + "\n");
+  assert.equal((await page.event("event")).event.delta, "one\u2028answer");
+  assert.equal((await page.event("finished")).code, 0);
+  assert.deepEqual((await page.call("open", { id })).entries.map(x => x.text), ["hello\nsegunda línea", "one\u2028answer"]);
+  const two = await ask("cancel me");
+  host.child.stdin.write(JSON.stringify({ kind: "answer", id: one, text: "late" }) + "\n");
+  await page.call("stop", { id });
+  assert.deepEqual(JSON.parse(await host.line()), { kind: "cancel", id: two });
+  assert.equal((await page.event("finished")).code, 130);
+  await page.disconnect();
+  host.child.stdin.end();
+  assert.equal(await host.ended, 0);
+});
+
+test("bot flags never silently fall through to a paid API provider", { timeout: 20_000 }, async t => {
+  const box = await fixture();
+  t.after(() => box.close());
+  for (const args of [["--agent", "/tmp/custom"], ["--model", "example"], ["--agent", "host", "--terminal"],
+      ["--agent", "codex", "--agent", "grok"], ["--agent", "codex", "--effort", "max"]]) {
+    const host = box.start(args);
+    assert.equal(await host.ended, 1);
+    assert.match(host.errors(), /Check the options/);
+  }
+});
+
+for (const [agent, file] of [["codex", "codex"], ["grok", "grok"], ["claude-code", "claude"]]) {
+  test("packaged --ask with a confined simulated " + agent, { timeout: 20_000 }, async t => {
+    if (process.platform !== "darwin" && !(process.platform === "linux" && existsSync("/usr/bin/bwrap"))) {
+      return t.skip("No native isolation tool on this test host");
+    }
+    const box = await fixture();
+    t.after(() => box.close());
+    // Bubblewrap gives the client fresh /tmp and TMPDIR mounts. Put the
+    // stand-in outside both, like an installed CLI. HOME stays the empty fixture.
+    const bin = mkdtempSync(join(process.platform === "linux" ? homedir() : box.root, ".agenc-test-bin-"));
+    t.after(() => rmSync(bin, { recursive: true, force: true }));
+    writeFileSync(join(bin, file), readFileSync(new URL("web-test-bot.cjs", import.meta.url)), { mode: 0o700 });
+    symlinkSync(process.execPath, join(bin, "node"));
+    const extra = agent === "codex" ? ["--model", "gpt-6.2-sol", "--effort", "max"] : [];
+    const run = box.start(["--agent", agent, ...extra, "--ask", "Hi"], undefined, false, "pipe", bin);
+    assert.equal(await run.ended, 0, run.errors());
+    assert.equal(await run.line(), "Respuesta de prueba");
+  });
+}

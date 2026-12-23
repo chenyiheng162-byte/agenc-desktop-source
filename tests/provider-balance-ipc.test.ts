@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgencPreloadApi } from "../src/preload/index.js";
 import type { DaemonBridge } from "../src/main/daemon.js";
@@ -47,8 +50,11 @@ const state = {
 };
 
 describe("provider balance and authentication IPC", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  let home = "";
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
   beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "agenc-balance-home-"));
+    vi.stubEnv("AGENC_HOME", home);
     mocks.handlers.clear();
     mocks.fetch.mockReset(); mocks.getKey.mockReset(); mocks.decryptKeys.mockReset();
     mocks.authState.mockReset(); mocks.authMode.mockReset(); mocks.invoke.mockReset();
@@ -117,6 +123,21 @@ describe("provider balance and authentication IPC", () => {
     const result = await (mocks.exposed.value as AgencPreloadApi).providerBalance(provider);
     expect(result).toMatchObject({ providerId: provider, status: "error", errorCode: "custom_endpoint", balances: [] });
     expect(JSON.stringify(result)).not.toContain("synthetic-balance-key");
+    expect(mocks.getKey).not.toHaveBeenCalled(); expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["deepseek", "openrouter"] as const)("does not send the saved %s key there while Core's config.toml points the provider elsewhere", async (provider) => {
+    writeFileSync(join(home, "config.toml"), `[providers.${provider}]\nbase_url = "http://127.0.0.1:8802/v1"\n`);
+    const result = await (mocks.exposed.value as AgencPreloadApi).providerBalance(provider);
+    expect(result).toMatchObject({ providerId: provider, status: "error", errorCode: "custom_endpoint", balances: [] });
+    expect(mocks.getKey).not.toHaveBeenCalled(); expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("says so when config.toml cannot be read, which is not another server, and sends no key either", async () => {
+    writeFileSync(join(home, "config.toml"), "not toml");
+    const result = await (mocks.exposed.value as AgencPreloadApi).providerBalance("deepseek");
+    expect(result).toMatchObject({ providerId: "deepseek", status: "error", errorCode: "config_unreadable", balances: [],
+      message: "config.toml cannot be read, so AgenC does not know which server this key is for. It is not sent for a balance check." });
     expect(mocks.getKey).not.toHaveBeenCalled(); expect(mocks.fetch).not.toHaveBeenCalled();
   });
 

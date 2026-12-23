@@ -10,6 +10,7 @@ import {
   BUNDLE_RECORD,
   REPO_ROOT,
   collectPackages,
+  collectProductionTree,
   productionDependencies,
   readBundleRecord,
   writeLegalNotices,
@@ -50,7 +51,7 @@ function pkg(root, path, manifest, files = {}) {
 /** A repository after a vite build: its own legal files, packages, out/ and Electron's licenses. */
 function project(t) {
   const root = scratch(t);
-  write(root, "package.json", JSON.stringify({ name: "agenc-desktop", version: "9.9.9" }));
+  write(root, "package.json", JSON.stringify({ name: "agenc-desktop", version: "9.9.9", dependencies: { alpha: "1", beta: "2" } }));
   write(root, "LICENSE", "# AgenC Desktop License\n");
   write(root, "EULA.md", "# AgenC Desktop End User License\n");
   write(root, "NOTICE.md", "# AgenC Desktop notices\n");
@@ -60,7 +61,7 @@ function project(t) {
   write(root, "node_modules/electron/dist/LICENSE", MIT("Electron contributors"));
   write(root, "node_modules/electron/dist/LICENSES.chromium.html", "<html>Chromium</html>\n");
   const shipped = {
-    alpha: pkg(root, "node_modules/alpha", { name: "alpha", version: "1.0.0", license: "MIT" }, { LICENSE: MIT("Alpha") }),
+    alpha: pkg(root, "node_modules/alpha", { name: "alpha", version: "1.0.0", license: "MIT", dependencies: { beta: "2", gamma: "3" } }, { LICENSE: MIT("Alpha") }),
     beta: pkg(root, "node_modules/beta", { name: "beta", version: "2.0.0", license: "ISC" }),
     // The same text as alpha's, so it is printed once for both.
     gamma: pkg(root, "node_modules/alpha/node_modules/gamma", { name: "gamma", version: "3.0.0", license: "MIT" }, { "LICENSE.md": MIT("Alpha") }),
@@ -76,9 +77,9 @@ function project(t) {
     virtual: ["vite/preload-helper.js"],
     assets: { "assets/Inter-1.woff2": ["src/renderer/assets/fonts/InterVariable.woff2"] },
   });
-  // What electron-builder's node-dep-tree answers: a flat list, with conflicting versions nested.
+  // The copy tree in electron-builder 26. Beta is hoisted and gamma stays under alpha.
   const dependencies = [
-    { name: "alpha", version: "1.0.0", dir: shipped.alpha, conflictDependency: [{ name: "gamma", version: "3.0.0", dir: shipped.gamma }] },
+    { name: "alpha", version: "1.0.0", dir: shipped.alpha, dependencies: [{ name: "gamma", version: "3.0.0", dir: shipped.gamma }] },
     { name: "beta", version: "2.0.0", dir: shipped.beta },
     { name: "native", version: "4.0.0", dir: shipped.native },
   ];
@@ -153,10 +154,47 @@ test("Electron's licenses are required for a packed build and optional by hand",
   assert.ok(lines.some((line) => line.includes("has no LICENSES.chromium.html")));
 });
 
+test("the inventory cannot lose a required package, including one nested below another", async (t) => {
+  const { root, dependencies } = project(t);
+  const [alpha, beta] = dependencies;
+  await assert.rejects(productionDependencies(root, []), /Missing production dependency alpha required by agenc-desktop/);
+  await assert.rejects(productionDependencies(root, [alpha]), /Missing production dependency beta required by agenc-desktop/);
+  await assert.rejects(productionDependencies(root, [{ ...alpha, dependencies: [] }, beta]), /Missing production dependency gamma required by alpha/);
+  await assert.rejects(productionDependencies(root, [{ ...alpha, dependencies: {} }, beta]), /Invalid electron-builder dependency list/);
+  await assert.rejects(productionDependencies(root, [{ ...alpha, dir: "" }, beta]), /Invalid electron-builder 26 dependency entry/);
+  await assert.rejects(productionDependencies(root, [{ ...alpha, conflictDependency: [] }, beta]), /Invalid electron-builder 26 dependency entry/);
+  rmSync(join(alpha.dependencies[0].dir, "package.json"));
+  await assert.rejects(writeLegalNotices({ root, dependencies }), /gamma.*package.json.*could not be read/);
+});
+
 test("the production packages are electron-builder's own list: dependencies, never devDependencies", async () => {
   const folders = (await productionDependencies(REPO_ROOT)).map((folder) => folder.slice(REPO_ROOT.length + 1).split("\\").join("/"));
   for (const name of ["zod", "node-pty", "electron-updater", "@modelcontextprotocol/sdk"]) assert.ok(folders.includes(`node_modules/${name}`), name);
   for (const name of ["react", "vite", "electron", "electron-builder", "typescript"]) assert.ok(!folders.includes(`node_modules/${name}`), name);
+});
+
+test("the hook uses the active packager and includes the builder's nested copies", async () => {
+  const metadata = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  const { TmpDir } = await import("builder-util");
+  const tempDirManager = new TmpDir("legal-test");
+  const config = Object.freeze({ allowMissingDependencies: true });
+  const called = [];
+  try {
+    const tree = await collectProductionTree(REPO_ROOT, {
+      appDir: REPO_ROOT, projectDir: REPO_ROOT, tempDirManager, config,
+      originalMetadata: metadata, nodePackageName: metadata.name,
+      async getWorkspaceRoot() { called.push("workspace"); return REPO_ROOT; },
+      async getPackageManager() { called.push("manager"); return "npm"; },
+    });
+    assert.deepEqual(called.sort(), ["manager", "workspace"]);
+    assert.equal(config.allowMissingDependencies, true);
+    const folders = await productionDependencies(REPO_ROOT, tree);
+    const children = tree.flatMap((entry) => entry.dependencies ?? []);
+    assert.ok(children.length > 0, "the current lock ships conflicting versions");
+    for (const child of children) assert.ok(folders.includes(child.dir), child.name);
+  } finally {
+    await tempDirManager.cleanup();
+  }
 });
 
 test("every packed build writes the legal folder and ships it as Resources/legal", () => {
@@ -167,6 +205,7 @@ test("every packed build writes the legal folder and ships it as Resources/legal
   assert.equal(config.nsis.license, "EULA.md");
   const hook = readFileSync(join(REPO_ROOT, "scripts/electron-builder-before-pack.cjs"), "utf8");
   assert.match(hook, /await writeLegalNotices\(context\);\n\};/);
+  assert.match(hook, /await legal\.collectProductionTree\(projectDir, info\)/);
   assert.match(hook, /requireElectronNotices: context\.electronPlatformName === "darwin"/);
   const vite = readFileSync(join(REPO_ROOT, "electron.vite.config.ts"), "utf8");
   for (const target of ["main", "preload", "renderer"]) assert.match(vite, new RegExp(`plugins: \\[[^\\]]*\\b${target}\\.plugin\\]`));

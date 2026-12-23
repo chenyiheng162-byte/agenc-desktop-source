@@ -92,6 +92,7 @@ type MarketApi = Pick<
   | "marketJobWorker"
   | "marketSetJobWorker"
   | "marketSaveFile"
+  | "marketSaveReadFile"
   | "marketConnection"
   | "marketSetConnection"
   | "marketRemoveConnection"
@@ -178,6 +179,8 @@ const SIGNS_FOR_MARKETPLACE: ReadonlySet<string> = new Set([
   "jobs.confirmReview",
   "jobs.refund",
   "jobs.dispute",
+  "jobs.turnDownQuote",
+  "jobs.acceptTurnDown",
   "jobs.rate",
   "agents.retire",
   "earn.offer",
@@ -230,6 +233,7 @@ export function createMockMarket(): MarketApi {
   let paidAgent: import("../../shared/paidRoomAgents.js").PaidAgentChoice = "core";
   let takeJobs = true;
   let roomReason: string | null = null;
+  let hostedNoKvm = false;
   let earningEnvironment: MarketEarningMode | null = null;
   let earningFinishing = false;
   let earningProblem: string | null = null;
@@ -251,7 +255,7 @@ export function createMockMarket(): MarketApi {
       effective,
       room: roomFiles !== null
         ? { available: false, reason: "The sealed virtual computer is not downloaded yet.", canDownload: true, bytes: roomFiles.bytes, have: roomFiles.have, update: false }
-        : roomReason === null ? { available: true } : { available: false, reason: roomReason },
+        : roomReason === null ? { available: true } : { available: false, reason: roomReason, ...(hostedNoKvm && { hostedNoKvm: true as const }) },
       ...(earningFinishing ? { finishing: true as const } : {}),
       ...(earningProblem !== null ? { problem: earningProblem } : {}),
       ...(earningPending ? { pending: true as const } : {}),
@@ -1336,6 +1340,8 @@ export function createMockMarket(): MarketApi {
         }),
       };
     },
+    "jobs.turnDownQuote": () => null,
+    "jobs.acceptTurnDown": () => { throw new Refusal("NOT_ALLOWED","This preview cannot accept a turn-down."); },
     "jobs.dispute": ({ jobId }) => {
       const held = job(String(jobId));
       if (held.role !== "working" || held.canDispute !== true || held.turnDown === null) {
@@ -1548,6 +1554,7 @@ export function createMockMarket(): MarketApi {
     __mockMarketEarning?: (next: {
       takeJobs?: boolean;
       room?: string | null;
+      hostedNoKvm?: boolean;
       environment?: MarketEarningMode | null;
       finishing?: boolean;
       problem?: string | null;
@@ -1559,7 +1566,10 @@ export function createMockMarket(): MarketApi {
   };
   hooks.__mockMarketEarning = (next) => {
     if (next.takeJobs !== undefined) takeJobs = next.takeJobs;
-    if (next.room !== undefined) roomReason = next.room;
+    if (next.room !== undefined) {
+      roomReason = next.room;
+      hostedNoKvm = next.hostedNoKvm === true;
+    }
     if (next.environment !== undefined) earningEnvironment = next.environment;
     if (next.finishing !== undefined) earningFinishing = next.finishing;
     if (next.problem !== undefined) earningProblem = next.problem;
@@ -1961,6 +1971,7 @@ export function createMockMarket(): MarketApi {
         ? { ok: false, cancelled: false, message: "That file is not part of this delivery." }
         : { ok: true, path: `/home/you/Downloads/${listed.name}` };
     },
+    marketSaveReadFile: async (name) => ({ ok: true, path: `/home/you/Downloads/${name}` }),
     // Settings > Market's own Solana connection. The app checks it over the
     // network; here an address naming devnet is not the main network and one
     // naming "offline" does not answer. Only the host is kept.

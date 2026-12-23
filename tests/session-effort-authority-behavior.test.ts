@@ -44,7 +44,7 @@ it("review: accepts fresh Core authority after a local effort was successfully s
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         win.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}));
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const wait=async s=>{for(let i=0;i<150;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1200)'))};
+        const wait=async s=>{for(let i=0;i<150;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1200)'))};
         const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
         const pill=()=>js('return document.querySelector(".composer .mep-pill")?.textContent');
         const open=async(id,effort)=>{await wait('document.querySelector(\'[data-session-id="'+id+'"] .session-item-main\')');await click('[data-session-id="'+id+'"] .session-item-main');await wait('window.fixture.reads.includes("'+id+'") && document.querySelector(".composer .mep-pill")?.textContent.includes("'+effort+'")');};

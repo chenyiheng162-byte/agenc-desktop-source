@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +10,7 @@ import {
   requestCardPreview,
 } from "../src/renderer/src/components/LinkCard.js";
 import type { LinkPreview } from "../src/shared/linkPreview.js";
+import { installMiniDom, MiniEvent, MiniNode } from "./helpers/mini-dom.js";
 
 const render = (preview: LinkPreview | null, linkPreviews = true): string =>
   renderToStaticMarkup(createElement(LinkCard, {
@@ -75,6 +76,35 @@ describe("link cards", () => {
 
 describe("a local page's or file's card in the chat look", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("closes the Open in menu with the button that opened it", async () => {
+    const dom = installMiniDom();
+    vi.stubGlobal("Node", MiniNode);
+    dom.window.agenc = { timeline: true, linkTitle: async () => null };
+    const { createRoot } = await import("react-dom/client");
+    const container = dom.document.createElement("div");
+    dom.document.body.appendChild(container);
+    const root = createRoot(container as unknown as Element);
+    // As a mouse does it: the window hears the press before the button hears its click.
+    const press = async (node: MiniNode) => {
+      await act(async () => { node.dispatchEvent(new MiniEvent("mousedown")); });
+      await act(async () => { node.dispatchEvent(new MiniEvent("click")); });
+    };
+    const menus = () => dom.document.querySelectorAll(".link-card-menu").length;
+    try {
+      await act(async () => root.render(createElement(LinkCard, { target: "/w/dist/report.html", onOpenInPane: () => {}, linkPreviews: false })));
+      const button = container.querySelector(".link-card-open-btn")!;
+      await press(button);
+      expect(menus()).toBe(1);
+      await press(button);
+      expect(menus()).toBe(0);
+      await press(button);
+      await press(dom.document.body);
+      expect(menus()).toBe(0);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   const card = (target: string) => renderToStaticMarkup(createElement(LinkCard, { target, onOpenInPane: () => {}, linkPreviews: false }));
   const icon = (html: string) => html.match(/<span class="link-card-icon">(<svg[^>]*>)/)?.[1] ?? "";
 

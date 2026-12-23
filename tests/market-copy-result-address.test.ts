@@ -122,6 +122,16 @@ describe("copying a result file address from Details", () => {
     nothingOpenedOrFetched();
   });
 
+  it("shows hidden characters in the text and the button's name, and copies the address as it is", async () => {
+    const hidden = `${FIRST}${String.fromCodePoint(0x202e)}gnp.exe`;
+    const view = await render([hidden]);
+    const button = view.buttons()[0]!;
+    expect(view.box.querySelector("p")!.textContent).toBe(`Result file ${FIRST}[1 hidden character]gnp.exe`);
+    expect(button.getAttribute("aria-label")).toBe(`Copy address ${FIRST}[1 hidden character]gnp.exe`);
+    await click(button);
+    expect(clipboardWrite.mock.calls).toEqual([[hidden]]);
+  });
+
   it("has no button and copies nothing for an empty list", async () => {
     const view = await render([]);
     expect(view.buttons()).toHaveLength(0);

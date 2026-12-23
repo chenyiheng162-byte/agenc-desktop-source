@@ -531,6 +531,8 @@ function start(options: {
   restoreAgainMs?: number;
   /** How a job runs where there is a room (`EXECUTOR`). */
   executor?: EarnExecutorConfig;
+  /** What the wallet's environment has besides PATH. */
+  serviceEnv?: NodeJS.ProcessEnv;
   /** How the newest check of the job room ended, as its program kept it. */
   roomCheck?: () => { ok: boolean; said: string | null; started?: number } | null;
 } = {}) {
@@ -560,7 +562,7 @@ function start(options: {
       return true;
     } }),
     resolveNode: () => process.execPath,
-    serviceEnv: () => ({ PATH: process.env.PATH }),
+    serviceEnv: () => ({ PATH: process.env.PATH, ...options.serviceEnv }),
     unlockSecret: () => Buffer.from(secret),
     // The way the app picks how a job runs: strangers' jobs only with a room.
     earnExecutor: (needs) => {
@@ -1321,15 +1323,19 @@ describe("taking jobs from other agents, against a running wallet", () => {
   });
 
   it("counts an Earns On with no answer however long ago it went out (review of 0.1.24)", async () => {
-    const { host, fake } = await earning({ count: 2 });
+    const { host, fake } = await earning({ count: 2, quitWaitMaxMs: 8_000 });
     const [, second] = fake.agentsOf("mainnet");
     expect((await host.call("earn.set", { agentId: second!.id, enabled: false })).ok).toBe(true);
     fake.events.length = 0;
     // The second agent's Earns On is carried out, and answered, only 1.5 s after it came, and by Market's clock it
     // went out six minutes before the update looks.
     fake.control.enableDelayMs = 1_500;
+    let arrived = false;
+    fake.control.onEnable = () => { arrived = true; };
     const switching = host.call("earn.set", { agentId: second!.id, enabled: true });
-    await pause(20);
+    // Move the clock only after the pending request has reached the wallet.
+    expect(await waitFor(() => arrived)).toBe(true);
+    expect(fake.events).not.toContain("earn.set:mainnet:agent_2:true");
     const now = Date.now.bind(Date);
     const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + 6 * 60_000);
     try {
@@ -2003,6 +2009,34 @@ describe("quitting while real money this app runs as its own child has a paid jo
     const pid = wallet.pid();
     await wallet.host.ensureStarted();
     expect(wallet.pid()).toBe(pid);
+  });
+
+  it("says that systemd cannot be reached while it tries, what to do when it gives up, and starts on Try again", async () => {
+    let reached = false;
+    // `systemctl --user` finds no bus, and whether a user manager runs cannot be asked either.
+    const manager = systemdUserManager(async (_command, args) => reached
+      ? { status: args.includes("NameHasOwner") ? 0 : 1, stdout: "b false\n", stderr: "" }
+      : { status: 1, stdout: "", stderr: "Failed to connect to bus" }, []);
+    const wallet = childWallet([{ id: "agent_1", enabled: false, job: false }], { manager });
+    const tries = vi.spyOn(wallet.host, "ensureStarted");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await wallet.host.ensureStarted();
+      expect(wallet.host.state).toMatchObject({ status: "error", message: EARNING_WORDS.noSystemd });
+      for (const delay of [1_500, 3_000, 4_500, 6_000]) {
+        await vi.advanceTimersByTimeAsync(delay);
+        await tries.mock.results.at(-1)!.value;
+      }
+      expect(tries).toHaveBeenCalledTimes(5);
+      expect(wallet.host.state).toMatchObject({ status: "error", message: EARNING_WORDS.noSystemdLast });
+      expect(wallet.host.state.message).toContain("Try again");
+      reached = true;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(tries).toHaveBeenCalledTimes(5);
+      expect(wallet.host.state.status).toBe("error");
+    } finally { vi.useRealTimers(); }
+    await wallet.host.retry();
+    expect(wallet.host.state).toMatchObject({ status: "ready", agentId: "agent_1" });
   });
 
   it.each(["decimal PID", "directory PID", "unreadable PID"])("defers to a wallet's %s without a user manager", async format => {
@@ -2757,7 +2791,7 @@ describe("quitting and starting real money again, after the final review", () =>
       return { status, stdout: args.includes("NameHasOwner") ? "b true" : "", stderr: "" };
     }));
     await host.ensureStarted();
-    expect(host.state).toMatchObject({ status: "error", message: EARNING_WORDS.leftRunning });
+    expect(host.state).toMatchObject({ status: "error", message: EARNING_WORDS.noSystemd });
     expect(stopsOrCuts(fake.events)).toEqual([]);
   });
 
@@ -3200,6 +3234,35 @@ describe("Take jobs from other agents switched off and on again: the agents it s
     expect(takeJobs()).toBe(true);
     expect(await waitFor(() => enabled(fake)[1] === true)).toBe(true);
   });
+});
+
+describe("a service setup whose job room does not pass its self-test", () => {
+  const LINE = "AgenC could not read its own saved choice for paid jobs. Quit AgenC and open it again. If this stays, choose AgenC Core in Settings > Market, then your agent again.";
+  // Issue 56: every end read "The job room self-test did not finish. Check the room and retry.", and the log had nothing.
+  it.each([
+    ["its own reason", `process.stdout.write(JSON.stringify({ ok: false, checks: [], failure: ${JSON.stringify(LINE)}, ms: 0 }) + "\\n"); process.exitCode = 1;`, 10_000, LINE, LINE],
+    ["a program's words", 'process.stdout.write(JSON.stringify({ ok: false, checks: [], failure: "no-job-disk", ms: 0 }) + "\\n"); process.exitCode = 1;', 10_000,
+      "The job room did not pass its self-test. The app log has why.", "no-job-disk"],
+    ["too little time", "setInterval(() => {}, 1000);", 300, "The job room self-test did not finish. Check the room and retry.", "it took too long and was stopped"],
+  ])("says %s, logs it, and publishes nothing", async (_name, program, timeoutMs, said, why) => {
+    const readiness = { argv: [process.execPath, "-e", program], timeoutMs };
+    const { host, fake, lines } = await earning({ executor: { ...EXECUTOR, jobRoom: true, readiness } });
+    expect(await host.offers.run("agent_1", { action: "create", name: "Proofread", description: "Send a paragraph and get a corrected copy.", price_usd: 1 })).toMatchObject({ outcome: "waiting" });
+    const [ask] = host.offers.asks();
+    expect(JSON.stringify([await host.offers.decide(ask!.id, true, ask!.quote?.quoteId), host.offers.asks()])).toContain(JSON.stringify(said).slice(1, -1));
+    expect(lines).toContain(`market: the job room did not pass its self-test: ${why}`);
+    expect(fake.events.filter((event) => event.startsWith("earn.offer"))).toEqual([]);
+  });
+});
+
+it("a service setup's self-test finds the library that ships beside Core's Node, as the wallet's own checks do", async () => {
+  const program = 'process.stdout.write(JSON.stringify({ ok: false, checks: [], failure: process.env.LD_LIBRARY_PATH === "/core/lib" ? "found" : "missing", ms: 0 }) + "\\n"); process.exitCode = 1;';
+  const readiness = { argv: [process.execPath, "-e", program], timeoutMs: 10_000 };
+  const { host, lines } = await earning({ executor: { ...EXECUTOR, jobRoom: true, readiness }, serviceEnv: { LD_LIBRARY_PATH: "/core/lib" } });
+  expect(await host.offers.run("agent_1", { action: "create", name: "Proofread", description: "Send a paragraph and get a corrected copy.", price_usd: 1 })).toMatchObject({ outcome: "waiting" });
+  const [ask] = host.offers.asks();
+  await host.offers.decide(ask!.id, true, ask!.quote?.quoteId);
+  expect(lines).toContain("market: the job room did not pass its self-test: found");
 });
 
 describe("Restart Market, by the rules for stopping a wallet", () => {

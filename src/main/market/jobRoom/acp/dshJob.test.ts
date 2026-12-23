@@ -42,6 +42,21 @@ it("uses the tested chat harness with only the room gateway and the Ask preset",
   expect(dshJob.tool).toBe("mcp__agenc_market__room_bash");
 });
 
+it("locks the room's libraries at the releases package.json names, none below these", () => {
+  const read = (file: string) => JSON.parse(readFileSync(join("packaging", "job-room-dsh", file), "utf8"));
+  const least: Record<string, string> = {
+    "@modelcontextprotocol/client": "2.3.0", "@modelcontextprotocol/core": "2.3.0", "@modelcontextprotocol/server": "2.3.0",
+    fflate: "0.8.3", tar: "8.0.2",
+  };
+  const locked = Object.entries(read("package-lock.json").packages as Record<string, { version: string }>)
+    .map(([path, entry]) => ({ name: path.split("node_modules/").at(-1)!, version: entry.version }))
+    .filter(({ name }) => name in least);
+  expect(locked.filter(({ name, version }) => version.localeCompare(least[name]!, "en", { numeric: true }) < 0)).toEqual([]);
+  // The harness itself names older ones. package.json overrides them, and the image holds what the lock says.
+  const lines = (rows: [string, unknown][]) => [...new Set(rows.map((row) => row.join("@")))].sort();
+  expect(lines(locked.map(({ name, version }) => [name, version]))).toEqual(lines(Object.entries(read("package.json").overrides)));
+});
+
 it("persists only a marker, rejects pasted keys and follows rotations without reusing an old admission", async () => {
   const dir = mkdtempSync(join(tmpdir(), "dsh-selection-"));
   const sealed: string[] = [];

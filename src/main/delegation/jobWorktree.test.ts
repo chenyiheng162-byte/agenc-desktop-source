@@ -51,8 +51,8 @@ describe("job worktrees", () => {
     await expect(worktrees.create(plain, "job_1")).rejects.toBeInstanceOf(WorktreeError);
     const empty = join(root, "empty"); mkdirSync(empty); git(empty, "init", "-q");
     await expect(worktrees.create(empty, "job_2")).rejects.toThrow(/no commit/);
-    git(repo, "config", "core.sshCommand", "touch /tmp/pwned");
-    await expect(worktrees.create(repo, "job_3")).rejects.toThrow(/core.sshcommand/);
+    git(repo, "config", "filter.local.smudge", "touch /tmp/pwned; cat");
+    await expect(worktrees.create(repo, "job_3")).rejects.toThrow(/filter.local.smudge/);
   });
 
   it("no changes: nothing to bring in", async () => {

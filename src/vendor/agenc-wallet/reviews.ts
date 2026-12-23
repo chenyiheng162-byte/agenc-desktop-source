@@ -10,6 +10,8 @@ export interface ReviewDraft {
 }
 export interface ReviewConfirmation extends ReviewDraft {
   files?: { name: string; base64: string }[];
+  /** The person was told that anybody can read this note and these files. Needed when the record says `notesNeedConsent`. */
+  publicNote?: true;
 }
 export interface ReviewQuote {
   id: string;
@@ -25,6 +27,11 @@ export interface ReviewQuote {
   treasury?: string;
   payer?: string;
   dailyLimitCents?: number | null;
+  /**
+   * SOL the paying agent's own balance lacks for each decision, counted anew at each read: its cost and the network's
+   * minimum. Behind the owner's lock only. Empty: enough is there. Absent: not known.
+   */
+  missing?: { approve?: Money; change?: Money; reject?: Money };
   /** Only true permits payment. Null means the required files still need checking. */
   canPay: boolean | null;
   paymentBlockedReason?: string;
@@ -97,4 +104,8 @@ export interface ReviewRecord {
   resubmitBy: number | null;
   quote: ReviewQuote | null;
   draft: ReviewDraft | null;
+  /** The note and files of a change request, a turn-down or a dispute are published: anybody can read them. Absent from wallets before 0.1.39. */
+  notesPublic?: true;
+  /** The job has private files, or its text is not known just now: such a decision is sent only with `publicNote`. */
+  notesNeedConsent?: true;
 }

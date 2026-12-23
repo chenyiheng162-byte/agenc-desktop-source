@@ -87,3 +87,23 @@ it.each(["1.20.0", "1.20.99", "1.9.0", undefined])("omits overrides with negotia
     text: "DeepSeek has no API key in the AgenC daemon. Add it in Settings > Providers, then use Restart daemon in Settings > Providers and retry.",
   });
 });
+
+it("sends a Goal's Light choice, on or off, only to a Core that names the field", async () => {
+  mocks.keys = {};
+  const client = {
+    negotiatedProtocolVersion: "1.39.0", serverCapabilities: {} as JsonObject,
+    request: mocks.request, close: async () => {}, listAgents: async () => ({ agents: [] }),
+    onNotification: () => () => {}, onSessionNotification: () => () => {}, stopAgent: async () => {},
+  };
+  mocks.request.mockImplementation(async (method: string) => method === "session.list" ? { sessions: [] } : { runId: "wf-light" });
+  mocks.connect.mockResolvedValue(client);
+  bridge = new DaemonBridge(); await bridge.start();
+  const sent = async (lightMode?: boolean) => {
+    await bridge!.runStart({ goal: "fix addition", verification: [{ label: "test", script: "npm test" }], ...(lightMode === undefined ? {} : { lightMode }) });
+    return mocks.request.mock.calls.filter(([method]) => method === "run.start").at(-1)?.[1];
+  };
+  expect(await sent(false)).not.toHaveProperty("lightMode");
+  client.serverCapabilities = { "run.start.lightMode": true };
+  for (const lightMode of [true, false]) expect(await sent(lightMode)).toHaveProperty("lightMode", lightMode);
+  expect(await sent()).not.toHaveProperty("lightMode");
+});

@@ -6,7 +6,7 @@
 import { MessageErrorBoundary } from "./MessageErrorBoundary.js";
 import { ownValue } from "../../../shared/ownValue.js";
 
-import { type MouseEvent as ReactMouseEvent, type ReactNode, createContext, useContext, memo, useLayoutEffect, useMemo, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent as ReactMouseEvent, type ReactNode, createContext, createRef, useContext, memo, useLayoutEffect, useMemo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { common, createLowlight } from "lowlight";
 import type { ElementContent } from "hast";
 import { InlineScan, inlineCodeAt, inlineMathAt, isEscaped, markdownLinkAt, safeMarkdownHref, splitRichTextBlocks, type RichTextBlock } from "../richText.js";
@@ -22,6 +22,7 @@ import { RichChart } from "./RichChart.js";
 import { FinancialChart } from "./FinancialChart.js";
 import { RichDiagram } from "./RichDiagram.js";
 import { CopyIcon } from "./ActionIcons.js";
+import { AnswerTableActions } from "./timeline/AnswerTable.js";
 import { compactRunOutput, runOutputLabel, runOutputText, runWaitingForInput, unsafeRunText } from "../../../shared/runCommand.js";
 
 const lowlight = createLowlight(common);
@@ -320,6 +321,9 @@ function CodeBlock({ code, lang, plain = false, streamingCode = false, runSessio
   const runnable = allowRun && !plain && !!runSessionId && !!runKey && terminalAvailable === true && shellTags.includes(lang?.trim().toLowerCase() ?? "");
   const header = useContext(TimelineAnswerContext) || runnable;
   const look = useProseLook();
+  // The root class carries the Appearance setting. Only this block owns subsequent changes.
+  const [wrapped, setWrapped] = useState(() =>
+    look && typeof document !== "undefined" && document.documentElement.matches(".code-wrap"));
   const copyLabel = copied ? "Copied" : "Copy";
   const unsafe = unsafeRunText(code);
   // Unknown availability (not reported yet, or an older bridge) leaves Run
@@ -354,7 +358,8 @@ function CodeBlock({ code, lang, plain = false, streamingCode = false, runSessio
     ? null : highlightLines(code, language, plain), [code, language, plain, streamingCode]);
   const preview = streamingCode && code.length <= LABELED_HIGHLIGHT_MAX_LENGTH && !hasMoreLinesThan(code, 128) ? code.split("\n") : null;
   return (
-    <div className={`code-block${runnable ? " has-run" : header ? " has-header" : ""}`}>
+    <div className={`code-block${runnable ? " has-run" : header ? " has-header" : ""}`}
+      data-wrap={look ? wrapped : undefined}>
       {header && <div className="code-header">
         <span className="code-header-language">{label || lang || "text"}</span>
         <div className="code-actions">
@@ -367,6 +372,8 @@ function CodeBlock({ code, lang, plain = false, streamingCode = false, runSessio
                 updateRun({ ...result, text: "", running: true, startedAt });
               }).catch((error: unknown) => updateRun({ text: "", running: false, error: String(error), startedAt }));
             }}>Run</button></span>}
+          {look && <button type="button" className="code-wrap-toggle" aria-pressed={wrapped}
+            title="Wrap long lines" onClick={() => setWrapped(value => !value)}>Wrap</button>}
           <button className="code-copy" {...(look ? { "aria-label": copyLabel, title: copyLabel } : {})} onClick={() => {
             void navigator.clipboard.writeText(code).then(() => {
               setCopied(true);
@@ -728,8 +735,9 @@ function renderTable(
   // A stats table often ships with an empty header row; an empty band on
   // top reads as a rendering fault, so drop it.
   const hasHeader = header.some((cell) => cell.length > 0);
+  const tableRef = options.look ? createRef<HTMLTableElement>() : undefined;
   const table = (
-    <table>
+    <table ref={tableRef}>
       {hasHeader && (
         <thead>
           <tr>
@@ -766,9 +774,10 @@ function renderTable(
     next: cursor,
     // The look scrolls the table in an inner box (its edges fade), inside the column; the outer keeps
     // its class, which the stream motion counts as one block.
-    node: options.look ? (
+    node: numbers && tableRef ? (
       <div className="md-table-wrap" key={`${keyPrefix}-table-${start}`}>
         <div className="md-table-scroll">{table}</div>
+        <AnswerTableActions numbers={numbers} table={tableRef} />
       </div>
     ) : (
       <div className="md-table-wrap" key={`${keyPrefix}-table-${start}`}>

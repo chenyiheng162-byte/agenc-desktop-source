@@ -266,7 +266,7 @@ async function runRenderedHarness(): Promise<HarnessResult> {
         'const htmlPath = process.env.SIDEBAR_PINNING_HARNESS_HTML;',
         'app.commandLine.appendSwitch("disable-gpu");',
         'app.whenReady().then(async () => {',
-        '  const window = new BrowserWindow({ show: false, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, sandbox: true } });',
+        '  const window = new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, sandbox: true } });',
         '  try {',
         '    await window.loadFile(htmlPath);',
         '    const result = await window.webContents.executeJavaScript("window.__SIDEBAR_PINNING_RESULT", true);',
@@ -286,7 +286,7 @@ async function runRenderedHarness(): Promise<HarnessResult> {
         const child = spawn(
           electronPath,
           [
-            process.platform === "linux" ? "--ozone-platform=headless" : "--headless",
+            "--headless",
             "--no-sandbox",
             "--disable-gpu",
             "--user-data-dir=" + profilePath,

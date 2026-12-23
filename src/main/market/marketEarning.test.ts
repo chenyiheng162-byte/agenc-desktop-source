@@ -125,6 +125,18 @@ describe("whether this computer has a job room", () => {
     expect(asked).toEqual([["linux", "x64", {}]]);
   });
 
+  it("explains the funding limit only on a hosted Market launch without KVM", () => {
+    const linux = { ...places(true), platform: "linux" as const, arch: "x64" };
+    const argv = ["agenc-desktop", "--hosted-market"];
+    const findHost = () => { throw new RoomUnavailable("this user cannot use hardware virtualization (/dev/kvm)"); };
+    expect(jobRoomAvailability({ ...linux, findHost, argv })).toEqual({
+      available: false, reason: JOB_ROOM_REASONS.hostedKvm, hostedNoKvm: true,
+    });
+    expect(jobRoomAvailability({ ...linux, findHost, argv: ["agenc-desktop", "--", "--hosted-market"] }))
+      .toEqual({ available: false, reason: JOB_ROOM_REASONS.kvm });
+    expect(jobRoomAvailability({ ...linux, findHost: hostOk, argv }).available).toBe(true);
+  });
+
   it("says in plain words what the room found missing on Linux", () => {
     const refused = (reason: string) =>
       jobRoomAvailability({ ...places(true), platform: "linux", findHost: () => { throw new RoomUnavailable(reason); } });

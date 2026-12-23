@@ -171,6 +171,14 @@ describe("Codex app-server adapter", () => {
     expect(describeAsk("item/tool/requestUserInput", {})).toBe("decline");
     expect(describeAsk("mcpServer/elicitation/request", { mode: "url", url: "https://example.com" })).toBe("decline");
     expect(describeAsk("account/chatgptAuthTokens/refresh", {})).toBeNull();
+    // A command that comes as words reads as the shell would need it written.
+    expect(describeAsk("execCommandApproval", { command: ["touch", "a b", "c"], cwd: "/work" }))
+      .toEqual({ toolName: "exec_command", input: { command: "touch 'a b' c", cwd: "/work" } });
+    // A request with no command shows what else it holds, and extra access goes with a command.
+    expect(describeAsk("item/commandExecution/requestApproval", { threadId: "t", turnId: "u", itemId: "i", command: null, network: { host: "files.test" } }))
+      .toEqual({ toolName: "exec_command", input: { network: { host: "files.test" } }, callId: "i" });
+    expect(describeAsk("item/commandExecution/requestApproval", { command: "ls", additionalPermissions: { network: { enabled: true } } }))
+      .toEqual({ toolName: "exec_command", input: { command: "ls", additionalPermissions: { network: { enabled: true } } } });
     expect(approvalResult("item/commandExecution/requestApproval", {}, "allow")).toEqual({ decision: "accept" });
     expect(approvalResult("item/fileChange/requestApproval", {}, "allow")).toEqual({ decision: "accept" });
     expect(approvalResult("item/fileChange/requestApproval", { grantRoot: "/work/project/src" }, "allow-session")).toEqual({ decision: "acceptForSession" });

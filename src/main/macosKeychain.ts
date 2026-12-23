@@ -1,7 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 
 const SECURITY_TOOL = "/usr/bin/security";
 const COMMAND_TIMEOUT_MS = 15_000;
+/** How long the person has to answer macOS, when it asks them about an entry of another program. */
+const ASK_TIMEOUT_MS = 5 * 60_000;
 const ITEM_NOT_FOUND_STATUS = 44;
 
 export interface SecurityCommandResult {
@@ -31,6 +33,16 @@ export const runSecurityCommand: SecurityCommandRunner = (args, input) => {
   };
 };
 
+export type SecurityCommandAsker = (args: readonly string[]) => Promise<SecurityCommandResult>;
+
+/** The same command while macOS asks the person: the app goes on meanwhile. */
+export const askSecurityCommand: SecurityCommandAsker = (args) => new Promise((resolve) => {
+  execFile(SECURITY_TOOL, [...args], { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: ASK_TIMEOUT_MS }, (error, stdout) => {
+    const status = error === null ? 0 : typeof error.code === "number" ? error.code : null;
+    resolve({ status, stdout, ...(status === null ? { error } : {}) });
+  });
+});
+
 function succeeded(result: SecurityCommandResult): boolean {
   return result.error === undefined && result.status === 0;
 }
@@ -48,7 +60,10 @@ function withoutFinalNewline(value: string): string {
  * updating one), so both prompt responses are provided up front.
  */
 export class MacosKeychain {
-  constructor(private readonly run: SecurityCommandRunner = runSecurityCommand) {}
+  constructor(
+    private readonly run: SecurityCommandRunner = runSecurityCommand,
+    private readonly asker: SecurityCommandAsker = askSecurityCommand,
+  ) {}
 
   set(service: string, account: string, secret: string): void {
     // The prompt is line-oriented. Provider tokens never contain newlines;
@@ -74,14 +89,19 @@ export class MacosKeychain {
   }
 
   get(service: string, account: string): string | undefined {
-    const result = this.run([
-      "find-generic-password",
-      "-a",
-      account,
-      "-s",
-      service,
-      "-w",
-    ]);
+    return this.found(this.run(this.lookup(service, account)));
+  }
+
+  /** `get` for an entry another program made: macOS asks the person, who may take a while. Throws when they refuse. */
+  async ask(service: string, account: string): Promise<string | undefined> {
+    return this.found(await this.asker(this.lookup(service, account)));
+  }
+
+  private lookup(service: string, account: string): readonly string[] {
+    return ["find-generic-password", "-a", account, "-s", service, "-w"];
+  }
+
+  private found(result: SecurityCommandResult): string | undefined {
     if (result.error === undefined && result.status === ITEM_NOT_FOUND_STATUS) {
       return undefined;
     }

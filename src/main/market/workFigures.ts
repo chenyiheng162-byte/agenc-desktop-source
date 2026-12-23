@@ -12,7 +12,7 @@
  * Words only: nothing here decides, sends or checks anything.
  */
 import { usdcWork } from "../../shared/usdcWork.js";
-import { receiptAmount } from "../../shared/market.js";
+import { paysFirstOnly, receiptAmount } from "../../shared/market.js";
 import type { Money, WorkerJobView, WorkerQuote } from "../../vendor/agenc-wallet/types.js";
 import { centsOf, centsText, said, type CardFigures, type FigureLine } from "./answerFigures.js";
 
@@ -52,7 +52,7 @@ function lineOf(label: string, money: Money): FigureLine | null {
 function depositWords(quote: WorkerQuote): string {
   const { job } = quote;
   if (quote.action === "claim") return job.contest
-    ? "Without a delivery, the deposit is lost to the treasury. An entry cannot be released early."
+    ? "Without a delivery, the deposit is lost to the treasury. The buyer can pick a winner before the deadline. An entry cannot be released early."
     : "The deposit comes back on delivery, or if the job is given back within its first hour.";
   if (quote.action === "release" && job.releaseWindow?.notice) return namedParties(job.releaseWindow.notice, job);
   return "";
@@ -79,7 +79,7 @@ export function workFigures(quote: WorkerQuote): CardFigures | null {
   const take = quote.action === "claim";
   const lines = [
     positive(job.reward) ? lineOf("Reward", job.reward) : null,
-    take && positive(job.payout) ? lineOf(job.contest ? "Prize after fees if selected" : "Your agent gets after fees", job.payout) : null,
+    take && positive(job.payout) ? lineOf(job.contest ? "Prize after fees if selected" : paysFirstOnly(job) ? "Your agent gets after fees if it delivers first" : "Your agent gets after fees", job.payout) : null,
     take && positive(job.deposit) ? lineOf(job.contest ? "Entry deposit, returned at settlement" : "Deposit, back on delivery", job.deposit) : null,
     take && positive(job.rent) ? lineOf("Claim rent", job.rent) : null,
     take && positive(job.recordRent) ? lineOf("First worker record cost", job.recordRent) : null,

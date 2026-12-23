@@ -265,7 +265,7 @@ export async function detectHarness(id: HarnessId, env: NodeJS.ProcessEnv,
 export interface BridgeCommand {
   readonly command: string;
   readonly args: readonly string[];
-  /** Variables the bridge needs besides the socket and bearer (e.g. ELECTRON_RUN_AS_NODE). Never secret. */
+  /** Variables the bridge needs besides the socket and bearer (e.g. LD_LIBRARY_PATH). Never secret. */
   readonly env: Readonly<Record<string, string>>;
 }
 
@@ -418,6 +418,11 @@ export function chatArgs(id: HarnessId, options: {
   readonly walled?: boolean;
   /** ACP agents: the version the CLI reported (`--version`), for a CLI whose ACP switch changed name. */
   readonly version?: string | null;
+  /**
+   * Claude Code: leave out what the project brings (projectSettings.ts), its MCP servers too where it has some. Only
+   * the person's own settings are read then, and with "servers" only the MCP servers of this launch.
+   */
+  readonly withoutProject?: "settings" | "servers" | null;
 } = {}): string[] {
   if (id === "claude-code") {
     const resume = options.resume ?? null;
@@ -432,7 +437,9 @@ export function chatArgs(id: HarnessId, options: {
       // The SDK's resumeSessionAt (hidden in --help on 2.1.321): keep the session up to that message, in a new session.
       ...(resumeAt !== null ? ["--resume-session-at", resumeAt, "--fork-session"] : []),
       ...(model !== null ? ["--model", model] : []), ...(effort !== null ? ["--effort", effort] : []),
-      ...claudeSettings(options)];
+      ...claudeSettings(options),
+      ...(options.withoutProject != null ? ["--setting-sources", "user"] : []),
+      ...(options.withoutProject === "servers" ? ["--strict-mcp-config"] : [])];
   }
   if (id === "gemini") return geminiAcpArgs(options.version ?? null);
   if (isAcpHarness(id)) {

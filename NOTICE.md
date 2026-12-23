@@ -32,7 +32,7 @@ In an installed app, the folders named here are in `Contents/Resources` on macOS
 
 ## smol-toml
 
-Desktop uses the parser from smol-toml 1.9.1 to read Codex configuration.
+Desktop uses the parser from smol-toml 1.9.1 to read Codex and Grok Build configuration.
 
 Copyright (c) Squirrel Chat et al., All rights reserved.
 

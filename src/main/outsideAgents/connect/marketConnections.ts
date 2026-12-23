@@ -2,9 +2,9 @@
  * before a temporary MCP binding can act as its selected wallet agent. */
 import { createPublicKey, generateKeyPairSync, randomBytes, randomUUID, verify } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { MarketToolHost } from "../../market/marketTools.js";
 import type { MarketOnlyBindingHandle } from "../../browserMcp.js";
 import { isRetiredAgent, type MarketConnectionsState, type MarketConnectResult } from "../../../shared/outsideAgents.js";
@@ -25,15 +25,21 @@ export const NOT_CONNECTED_MESSAGE = "Connect this agent in AgenC Desktop's Mark
 /** Said for a connection an earlier AgenC Desktop made, before it gave each connected agent its own key. */
 export const RECONNECT_REASON = "AgenC Desktop now gives each connected agent its own key. Connect again to keep using Market from this agent.";
 export const RECONNECT_MESSAGE = "Connect this agent again in AgenC Desktop's Market. AgenC Desktop now gives each connected agent its own key.";
+/** Said for a connection an earlier AgenC Desktop made, when its entry could not be renewed (`renewEntries`). */
+export const RENEW_REASON = "This connection is from an earlier AgenC Desktop and no longer starts, so connect again.";
 /** At most this many live bridges per agent (one per open window of its app is plenty). */
 const MAX_LIVE_PER_AGENT = 16;
 /** "Last used" is written to disk at most this often per agent. */
 const LAST_USED_WRITE_MS = 30_000;
 const DETECT_CACHE_MS = 60_000;
 
-interface StoredAgent { readonly brokerNetwork?: string; readonly connectedAt: number; readonly lastUsedAt: number | null; readonly installation: string; readonly publicKey: string }
+interface StoredAgent { readonly brokerNetwork?: string; readonly connectedAt: number; readonly lastUsedAt: number | null; readonly installation: string; readonly publicKey: string;
+  /** What its entry starts the bridge with (`bridgeMark`). None: an earlier AgenC Desktop wrote the entry. */
+  readonly bridge?: string }
+/** `StoredAgent.bridge` from the moment an earlier entry is taken out until the new one is in its place. */
+const RENEWING = "renewing";
 /** A settings-file change Desktop made itself on Disconnect, kept so the person can put it back. */
-interface StoredUndo extends FileChange { readonly connectedAt: number; readonly installation?: string; readonly publicKey?: string }
+interface StoredUndo extends FileChange { readonly connectedAt: number; readonly installation?: string; readonly publicKey?: string; readonly bridge?: string }
 /** A connection an earlier AgenC Desktop (0.1.15 and before) made with no installation key. It needs Connect again. */
 interface LegacyAgent { readonly connectedAt: number; readonly lastUsedAt: number | null }
 interface Stored {
@@ -64,6 +70,10 @@ export interface MarketConnectionsDeps {
   readonly detect: (agent: ConnectAgentId) => Promise<ConnectAgentDetection>;
   /** The bridge as Desktop would start it (its Node, the script, non-secret env). */
   readonly bridge: () => BridgeCommand;
+  /** Written on each connection this build makes, or null where the bridge never changed (bridgeRuntime.ts). */
+  readonly bridgeMark?: string | null;
+  /** Whether an entry of an earlier AgenC Desktop still starts the bridge until it is renewed. */
+  readonly earlierEntriesStart?: boolean;
   readonly baseEnv: () => NodeJS.ProcessEnv;
   readonly marketOnlyBinding: (options: { label: string; market: MarketToolHost }) => MarketOnlyBindingHandle;
   /** The agent's own wallet agent (made on first use, budget 0). */
@@ -108,6 +118,8 @@ export class MarketConnections {
   readonly #lastWritten = new Map<ConnectAgentId, number>();
   readonly #challenges = new Map<string, number>();
   readonly #generations = new Map<string, symbol>();
+  /** Agents whose earlier entry could not be renewed in this run. */
+  readonly #notRenewed = new Set<ConnectAgentId>();
   #busy: Promise<unknown> = Promise.resolve();
   /** Which agents are installed, asked at most once a minute (the list is read again on every use). */
   readonly #detected = new Map<ConnectAgentId, { at: number; detection: Promise<ConnectAgentDetection> }>();
@@ -138,9 +150,10 @@ export class MarketConnections {
       for (const [id, value] of Object.entries(parsed.agents ?? {})) {
         if (!isConnectAgentId(id) || value === null || typeof value !== "object") continue;
         const { connectedAt, lastUsedAt } = value as { connectedAt?: unknown; lastUsedAt?: unknown };
-        const { installation, publicKey, brokerNetwork } = value as Partial<StoredAgent>;
+        const { installation, publicKey, brokerNetwork, bridge } = value as Partial<StoredAgent>;
         if (typeof connectedAt !== "number" || typeof installation !== "string" || typeof publicKey !== "string") continue;
-        agents[id] = { connectedAt, installation, publicKey, brokerNetwork, lastUsedAt: typeof lastUsedAt === "number" ? lastUsedAt : null };
+        agents[id] = { connectedAt, installation, publicKey, brokerNetwork, lastUsedAt: typeof lastUsedAt === "number" ? lastUsedAt : null,
+          ...(typeof bridge === "string" ? { bridge } : {}) };
       }
       const undo: Partial<Record<ConnectAgentId, StoredUndo>> = {};
       for (const [id, value] of Object.entries(parsed.undo ?? {})) {
@@ -149,7 +162,8 @@ export class MarketConnections {
         if (typeof entry.file !== "string" || typeof entry.afterSha256 !== "string" || typeof entry.connectedAt !== "number"
           || (entry.backup !== null && typeof entry.backup !== "string")) continue;
         undo[id] = { file: entry.file, backup: entry.backup ?? null, afterSha256: entry.afterSha256, created: entry.created === true,
-          connectedAt: entry.connectedAt, installation: entry.installation, publicKey: entry.publicKey };
+          connectedAt: entry.connectedAt, installation: entry.installation, publicKey: entry.publicKey,
+          ...(typeof entry.bridge === "string" ? { bridge: entry.bridge } : {}) };
       }
       return { version: 1, agents, undo };
     } catch {
@@ -166,6 +180,7 @@ export class MarketConnections {
 
   /** Why this agent must be connected again, or null. */
   reconnectReason(agent: ConnectAgentId): string | null {
+    if (this.#ended(agent)) return RENEW_REASON;
     if (this.isConnected(agent)) return null;
     const undo = this.#stored.undo?.[agent];
     return this.#legacy.has(agent) || (undo !== undefined && (!undo.installation || !undo.publicKey)) ? RECONNECT_REASON : null;
@@ -176,6 +191,90 @@ export class MarketConnections {
     return this.#deps.pair(input);
   }
   isConnected(agent: ConnectAgentId): boolean { return this.#stored.agents[agent] !== undefined; }
+
+  /** Its entry starts no bridge any more: an earlier one that could not be renewed, or one taken out with no new one in its place. */
+  #ended(agent: ConnectAgentId): boolean {
+    return this.#notRenewed.has(agent) && (this.#deps.earlierEntriesStart !== true || this.#stored.agents[agent]?.bridge === RENEWING);
+  }
+
+  /** The mark for a connection this build makes. */
+  #bridgeMark(): { bridge?: string } { return this.#deps.bridgeMark ? { bridge: this.#deps.bridgeMark } : {}; }
+
+  /** The file a connection's entry names, which no other connection has: the pairing's invitation, or its own key. */
+  #entryFile(entry: StoredAgent): string {
+    return join(this.#deps.userDataPath, "market-installations", entry.installation + (entry.brokerNetwork ? ".pair.json" : ".json"));
+  }
+
+  /** Whether the agent's own settings hold this connection's entry, and with `text` whether they also name that. */
+  #holdsEntry(agent: ConnectAgentId, entry: StoredAgent, text = ""): boolean {
+    const { mcp } = CONNECT_AGENTS[agent];
+    const name = basename(this.#entryFile(entry));
+    return mcp.kind === "cli" && mcp.settings(cliCommandEnv(this.#deps.baseEnv())).some(file => {
+      try { const settings = readFileSync(file, "utf8"); return settings.includes(name) && settings.includes(text); } catch { return false; }
+    });
+  }
+
+  /**
+   * Up to 0.1.38 an entry started the bridge with the app's own binary, and an AppImage's starts the copy that version
+   * made. Put one that starts it as this build does in the place of each, with the agent's own commands and the same
+   * pairing, so nobody has to connect again. What cannot be renewed now is tried again at the next start.
+   */
+  async renewEntries(): Promise<void> {
+    for (const agent of CONNECT_AGENT_IDS) {
+      const entry = this.#stored.agents[agent];
+      if (!this.#deps.bridgeMark || entry === undefined || entry.bridge === this.#deps.bridgeMark) continue;
+      await this.#serial(() => this.#renew(agent));
+      this.#deps.onChange?.();
+    }
+  }
+
+  /** Renew this agent's entry. False: it could not be done now (`#ended` says whether the old one still starts). */
+  async #renew(agent: ConnectAgentId): Promise<boolean> {
+    const spec = CONNECT_AGENTS[agent];
+    let why = "its program or its pairing is not there";
+    try {
+      const entry = this.#stored.agents[agent];
+      if (!this.#deps.bridgeMark || entry === undefined || entry.bridge === this.#deps.bridgeMark) return true;
+      const there = this.#holdsEntry(agent, entry);
+      // The person took it out by hand, or another AgenC profile's entry stands there now: not this connection's to change.
+      if (!there && entry.bridge !== RENEWING) return true;
+      const detection = await this.#detect(agent, true);
+      if (detection.path !== null && existsSync(this.#entryFile(entry))) {
+        const bridge = this.#deps.bridge();
+        // Another version's copy with the same files is the same copy: the entry is right as it is.
+        if (this.#holdsEntry(agent, entry, bridge.command)) { this.#setBridge(agent, this.#deps.bridgeMark); this.#notRenewed.delete(agent); return true; }
+        const own = externalBridgeCommand(bridge, agent, this.#deps.userDataPath);
+        const next = entry.brokerNetwork ? { ...bridge, args: [...bridge.args, "--paired", this.#entryFile(entry)] }
+          : { ...own, args: [...own.args, "--credential", this.#entryFile(entry)] };
+        this.#setBridge(agent, RENEWING);
+        if (there) await this.#removeStaleEntry(agent, detection.path);
+        if (there && this.#holdsEntry(agent, entry)) {
+          this.#setBridge(agent, undefined);
+          why = "its earlier entry stayed";
+        } else {
+          const result = await (this.#deps.run ?? runCliCommand)(connectCommand(agent, detection.path, next), cliCommandEnv(this.#deps.baseEnv()));
+          if (result.ok && this.#holdsEntry(agent, entry)) {
+            this.#setBridge(agent, this.#deps.bridgeMark);
+            this.#notRenewed.delete(agent);
+            this.#deps.log?.(`market-connect: renewed ${spec.label}'s entry`);
+            return true;
+          }
+          why = commandFailure(spec.label, result.output);
+        }
+      }
+    } catch (error) { why = error instanceof Error ? error.message : "unknown"; }
+    this.#notRenewed.add(agent);
+    this.#deps.log?.(`market-connect: could not renew ${spec.label}'s entry (${why})`);
+    return false;
+  }
+
+  #setBridge(agent: ConnectAgentId, bridge: string | undefined): void {
+    const entry = this.#stored.agents[agent];
+    if (entry === undefined) return;
+    const { bridge: _before, ...rest } = entry;
+    this.#withAgents({ ...this.#stored.agents, [agent]: { ...rest, ...(bridge === undefined ? {} : { bridge }) } });
+    this.#write();
+  }
 
   lastUsedAt(agent: ConnectAgentId): number | null { return this.#stored.agents[agent]?.lastUsedAt ?? null; }
 
@@ -213,7 +312,7 @@ export class MarketConnections {
       return {
         id, label: CONNECT_AGENTS[id].label, installed: detection.installed, version: detection.version,
         cannotConnect: detection.installed ? cannotConnect(CONNECT_AGENTS[id], detection.version) : null,
-        connected: this.isConnected(id), lastUsedAt: this.lastUsedAt(id),
+        connected: this.isConnected(id) && !this.#ended(id), lastUsedAt: this.lastUsedAt(id),
         connectSentence: connectSentence(id), disconnectSentence: disconnectSentence(id),
         note: CONNECT_AGENTS[id].note ?? null,
         undoSentence: undo === undefined || this.isConnected(id) || !undo.installation || !undo.publicKey
@@ -221,7 +320,21 @@ export class MarketConnections {
         reconnectReason: this.reconnectReason(id),
       };
     }));
-    return { enabled: true, agents };
+    const earlierPairs = this.#earlierPairs();
+    return { enabled: true, agents, ...(earlierPairs.length > 0 ? { earlierPairs } : {}) };
+  }
+
+  /** Pairings of clients the person set up by hand with an earlier AgenC Desktop, where an earlier entry no longer starts by itself. */
+  #earlierPairs(): string[] {
+    if (!this.#deps.bridgeMark || this.#deps.earlierEntriesStart === true) return [];
+    const folder = join(this.#deps.userDataPath, "market-installations");
+    const own = new Set(Object.values(this.#stored.agents).map(entry => entry.installation));
+    try {
+      return readdirSync(folder).filter(name => name.endsWith(".pair.json")).map(name => name.slice(0, -".pair.json".length)).filter(id => {
+        if (own.has(id)) return false;
+        try { return (JSON.parse(readFileSync(join(folder, `${id}.pair.json`), "utf8")) as { bridge?: unknown }).bridge === undefined; } catch { return false; }
+      });
+    } catch { return []; }
   }
 
   /** One change at a time: two clicks never run two `mcp add`s. */
@@ -249,6 +362,13 @@ export class MarketConnections {
       if (!detection.installed || detection.path === null) return { ok: false, message: `${spec.label} is not installed on this computer.` };
       const cannot = cannotConnect(spec, detection.version);
       if (cannot !== null) return { ok: false, message: cannot };
+      if (this.#ended(agent)) {
+        if (await this.#renew(agent)) {
+          this.#deps.onChange?.();
+          return { ok: true, state: await this.state() };
+        }
+        await this.#forgetEarlier(agent, detection.path);
+      }
       if (!this.isConnected(agent) && this.reconnectReason(agent) !== null) await this.#removeStaleEntry(agent, detection.path);
       if (!this.isConnected(agent) && this.#deps.pair && this.#deps.revokePaired) {
         const pair = await this.#deps.pair(choice ?? {label:spec.label,project:spec.label+" workspace",access:"read"});
@@ -258,7 +378,7 @@ export class MarketConnections {
           if (!result.ok || (spec.mcp.kind === "cli" && spec.mcp.addedWhen && !spec.mcp.addedWhen.test(result.output))) {
             return {ok:false,message:"The client did not install its Market connection."};
           }
-          this.#withAgents({...this.#stored.agents,[agent]:{installation:pair.id,publicKey:"broker",brokerNetwork:pair.network,connectedAt:this.#now(),lastUsedAt:null}},this.#withoutUndo(agent));
+          this.#withAgents({...this.#stored.agents,[agent]:{installation:pair.id,publicKey:"broker",brokerNetwork:pair.network,connectedAt:this.#now(),lastUsedAt:null,...this.#bridgeMark()}},this.#withoutUndo(agent));
           this.#legacy.delete(agent);
           this.#write();
           saved = true;
@@ -281,7 +401,7 @@ export class MarketConnections {
         const added = result.ok && (spec.mcp.kind !== "cli" || spec.mcp.addedWhen === undefined || spec.mcp.addedWhen.test(result.output));
         if (!added) { rmSync(credential, { force: true }); return { ok: false, message: commandFailure(spec.label, result.output) }; }
         // A new Connect replaces what an undo would have put back.
-        this.#withAgents({ ...this.#stored.agents, [agent]: { installation, publicKey, connectedAt: this.#now(), lastUsedAt: null } }, this.#withoutUndo(agent));
+        this.#withAgents({ ...this.#stored.agents, [agent]: { installation, publicKey, connectedAt: this.#now(), lastUsedAt: null, ...this.#bridgeMark() } }, this.#withoutUndo(agent));
         this.#legacy.delete(agent);
         this.#write();
       }
@@ -308,6 +428,7 @@ export class MarketConnections {
       }
       const { [agent]: _gone, ...rest } = this.#stored.agents;
       this.#withAgents(rest);
+      this.#notRenewed.delete(agent);
       const wasLegacy = this.#legacy.delete(agent);
       if (before !== undefined || wasLegacy) this.#write();
       let message: string | null = null;
@@ -316,7 +437,8 @@ export class MarketConnections {
         try {
           const change = this.#removeFromFile(spec.mcp.remove);
           if (change !== null && !before?.brokerNetwork) {
-            this.#withAgents(this.#stored.agents, { ...this.#stored.undo, [agent]: { ...change, installation: before?.installation, publicKey: before?.publicKey, connectedAt: before?.connectedAt ?? this.#now() } });
+            this.#withAgents(this.#stored.agents, { ...this.#stored.undo, [agent]: { ...change, installation: before?.installation, publicKey: before?.publicKey, connectedAt: before?.connectedAt ?? this.#now(),
+              ...(before?.bridge === undefined ? {} : { bridge: before.bridge }) } });
             this.#write();
           }
         } catch (error) {
@@ -347,6 +469,21 @@ export class MarketConnections {
       }
     }
     return null;
+  }
+
+  /** A connection that cannot be renewed ends before a new one is made: its pairing, its entry and its record. */
+  async #forgetEarlier(agent: ConnectAgentId, path: string): Promise<void> {
+    const entry = this.#stored.agents[agent];
+    if (entry?.brokerNetwork && this.#deps.revokePaired) {
+      try { await this.#deps.revokePaired(entry.installation, entry.brokerNetwork); } catch (error) {
+        this.#deps.log?.(`market-connect: could not close ${CONNECT_AGENTS[agent].label}'s earlier pairing (${error instanceof Error ? error.message : "unknown"})`);
+      }
+    }
+    await this.#removeStaleEntry(agent, path);
+    const { [agent]: _gone, ...rest } = this.#stored.agents;
+    this.#withAgents(rest);
+    this.#notRenewed.delete(agent);
+    this.#write();
   }
 
   /**
@@ -382,8 +519,11 @@ export class MarketConnections {
         this.#deps.onChange?.();
         return { ok: false, message: `${result.message} Use Connect again instead.` };
       }
-      this.#withAgents({ ...this.#stored.agents, [agent]: { installation: change.installation, publicKey: change.publicKey, connectedAt: change.connectedAt, lastUsedAt: null } }, this.#withoutUndo(agent));
+      this.#withAgents({ ...this.#stored.agents, [agent]: { installation: change.installation, publicKey: change.publicKey, connectedAt: change.connectedAt, lastUsedAt: null,
+        ...(change.bridge === undefined ? {} : { bridge: change.bridge }) } }, this.#withoutUndo(agent));
       this.#write();
+      // The settings that are back can hold an entry of an earlier AgenC Desktop.
+      await this.#renew(agent);
       this.#deps.onChange?.();
       return { ok: true, state: await this.state() };
     });

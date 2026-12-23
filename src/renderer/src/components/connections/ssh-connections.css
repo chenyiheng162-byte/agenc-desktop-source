@@ -20,7 +20,7 @@ html:root .ssh-connections :is(button,input,textarea):focus-visible { outline: 1
 .ssh-transcript article { min-width: 0; padding: 10px; border-radius: 7px; background: var(--ui-surface-1, var(--wrapper)); overflow-wrap: anywhere; }
 .ssh-transcript article > strong { font-size: 11px; color: var(--text-muted, #aaa); }
 .ssh-approval { border: 1px solid var(--border, #555); border-radius: 8px; padding: 12px; }
-.ssh-approval pre { max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; }
+.ssh-approval-input { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/16px var(--mono); margin: 8px 0; }
 .ssh-connections .ssh-error { color: var(--ui-text-muted, var(--text-secondary)); font-size: 12px; }
 .ssh-session-picker { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ssh-session-picker legend { font-size: 12px; margin-bottom: 6px; }

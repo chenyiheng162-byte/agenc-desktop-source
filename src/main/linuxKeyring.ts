@@ -13,7 +13,7 @@ const SECRET_TOOL_PATHS = [
   "/run/current-system/sw/bin/secret-tool",
 ] as const;
 const COMMAND_TIMEOUT_MS = 15_000;
-/** The tool exits with this, and prints nothing, when no item matches. */
+/** The tool exits with this, and prints nothing, when no item matches, and also when the keyring stayed locked. */
 const NO_MATCH_STATUS = 1;
 
 export interface SecretToolResult {
@@ -98,7 +98,7 @@ function succeeded(result: SecretToolResult): boolean {
   return result.error === undefined && result.status === 0;
 }
 
-/** A real failure always comes with a message; "no such item" comes with none. */
+/** No message: there is no such item, or it is in a keyring that nobody unlocked (`#listed` tells). Other failures come with one. */
 function matchedNothing(result: SecretToolResult): boolean {
   return (
     result.error === undefined &&
@@ -148,14 +148,25 @@ export class LinuxKeyring {
   get(service: string, account: string): string | undefined {
     const result = this.run(["lookup", "service", service, "account", account]);
     if (succeeded(result)) return withoutFinalNewline(result.stdout);
-    if (matchedNothing(result)) return undefined;
+    if (matchedNothing(result) && !this.#listed(service, account)) return undefined;
     throw new Error("The keyring could not be read");
+  }
+
+  /**
+   * Whether the keyring has the item, open or locked: the tool's search names both and asks for no password. Without it a
+   * locked keyring read as an empty one, so the wallet's key counted as gone and a deleted key stayed where it was
+   * (measured with libsecret-tools 0.21.7 and GNOME Keyring 50).
+   */
+  #listed(service: string, account: string): boolean {
+    const found = this.run(["search", "service", service, "account", account]);
+    if (!succeeded(found)) throw new Error("The keyring could not be read");
+    return found.stdout.trim().length > 0;
   }
 
   delete(service: string, account: string): void {
     const result = this.run(["clear", "service", service, "account", account]);
-    // Clearing an item that is already gone is not a failure.
-    if (!succeeded(result) && !matchedNothing(result)) {
+    // Clearing an item that is already gone is not a failure. One that is still there was not cleared.
+    if (!succeeded(result) && (!matchedNothing(result) || this.#listed(service, account))) {
       throw new Error("The keyring could not delete the secret");
     }
   }

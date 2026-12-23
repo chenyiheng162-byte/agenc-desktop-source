@@ -9,12 +9,13 @@ import { delegationHost, setCheckpointObserver, tapEvent } from "./delegation/ev
 import { registerPictureViewerIpc } from "./pictureViewerIpc.js";
 import { MAX_OUTSIDE_TEXT_BYTES, isOutsideTextFile } from "../shared/outsideAttachments.js";
 import { outsideInput, type OutsideInput } from "./outsideAgents/chat/attachments.js";
-import { markPrivateChatFolders, privateChatFolders, privateChatsRoot } from "./outsideAgents/privateChats.js";
+import { markPrivateChatFolders, outsideWorktreesFolder, privateChatFolders, privateChatsRoot } from "./outsideAgents/privateChats.js";
 import { searchComposerFiles } from "./composerFiles.js";
 import { composerProjectCwd, loadComposerSkills } from "./composerCatalog.js";
 import type { ComposerProject } from "../shared/composerCatalog.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { devNull } from "node:os";
 import {
   copyFile,
   mkdir,
@@ -26,7 +27,6 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { httpsLink } from "../shared/httpsLink.js";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   BrowserWindow,
@@ -38,14 +38,13 @@ import {
   nativeTheme,
   net,
   shell,
-  type OpenDialogOptions,
 } from "electron";
 
 import { KIMI_PROVIDER_ID } from "../shared/kimiProvider.js";
 import { downloadImageAttachment, manualRedirectFetch } from "./image-download.js";
 import { decodeEntities, linkPreview } from "./linkPreview.js";
 import { isProviderAuthPreference, isSelectableAuthProvider } from "../shared/providerAuth.js";
-import { parseProviderBalanceId } from "../shared/providerBalance.js";
+import { parseProviderBalanceId, SAVED_KEY_CLOSED } from "../shared/providerBalance.js";
 import {
   META_PROVIDER_ID,
   parseMetaChatModelListing,
@@ -61,7 +60,9 @@ import {
   parseZaiChatModelListing,
 } from "../shared/zaiProvider.js";
 import { resolveAgencHome } from "../vendor/agenc-sdk/index.js";
-import { chatFileToShow, isTextToShow, messageFileAction, resolveMessagePaths, verifiedFileAction } from "./generatedMedia.js";
+import { chatFileToShow, isTextToShow, messageFileAction, readTextToShow, resolveMessagePaths, verifiedFileAction } from "./generatedMedia.js";
+import { openDialog } from "./openDialog.js";
+import { localPage, markdownFile, showPlace } from "./openTargets.js";
 import { DisplayArtifactFiles } from "./displayArtifactFile.js";
 import {
   MAX_RECORDING_BYTES,
@@ -106,18 +107,24 @@ import { safeConfigError } from "./configDiagnostics.js";
 import { isMissingGitConfigValue, parseGitIdentity } from "./gitConfig.js";
 import { validGoalContextRunId, withGoalChatContext } from "./goalChatContext.js";
 import { applyGoalRun, goalRunApplyState } from "./goalApply.js";
-import { gitIn } from "./goalGit.js";
+import { guardedGitCallerEnvironment } from "./gitConfigGuard.js";
+import { gitIn, settingsIn } from "./goalGit.js";
 import { initializeGoalRepository } from "./goalInitRepo.js";
 import {
   decryptProviderKeys,
   deleteProviderKey,
   getProviderKey,
   listProviderKeys,
+  lockedKeyHints,
+  lockedProviderKeys,
   setProviderKey,
 } from "./keystore.js";
+import { earlierKeyOffered } from "./earlierKey.js";
+import type { LockedProviderKeys } from "../shared/market.js";
 import { createProviderBalanceService } from "./providerBalance.js";
 import { readProjectTrust, recordProjectTrust } from "./projectTrust.js";
-import { publicEndpointHold, withheldProviderKeys } from "./providerEnvOverrides.js";
+import { configuredElsewhere, configuredPlace } from "./configuredEndpoints.js";
+import { publicEndpointHold, withheldProviderKeys, withoutAiKeys } from "./providerEnvOverrides.js";
 import {
   parseBoolean,
   parseMarketplaceName,
@@ -189,7 +196,10 @@ import { createGitPanelService, type GitPanelService } from "./gitPanel.js";
 import { gitPanelEnabled, registerGitPanelIpc } from "./gitPanelIpc.js";
 import { createCheckpointService } from "./checkpoints.js";
 import { createRollbackService, type RollbackService } from "./rollback.js";
+import { MessageWait } from "./messageWait.js";
+import type { WorktreeSetupQuestion } from "./worktreeSetup.js";
 import { registerRollbackIpc, rollbackConversation } from "./rollbackIpc.js";
+import { mediaFiles } from "./mediaFiles.js";
 import type { TrustedConnectionsSender } from "./trustedSender.js";
 
 // One set of display attachment copies for the app run, removed at exit.
@@ -233,9 +243,13 @@ export function registerIpc(
   isTrustedConnectionsSender?: TrustedConnectionsSender,
   outside: OutsideSessionRoute | null = null,
   openTerminalFolders?: () => readonly string[],
+  askWorktreeSetup?: (question: WorktreeSetupQuestion, signal: AbortSignal) => Promise<boolean | null>,
 ): void {
   // Checkpoints and rollback, behind AGENC_DESKTOP_TIMELINE=1 (null with the switch off).
   let rollback: RollbackService | null = null;
+  const conversation = rollbackConversation(bridge, outside);
+  /** The setup of a chat's new worktree while its first message has to wait for it (null with the switch off). */
+  let worktreeSetup: GitPanelService["setupEnded"] | null = null;
   // Remote-management handlers require an explicit native-window authority.
   if (isTrustedConnectionsSender) registerConnectionsIpc(bridge, isTrustedConnectionsSender);
   if (isTrustedConnectionsSender) registerWhisperIpc(bridge.whisper, isTrustedConnectionsSender);
@@ -244,7 +258,7 @@ export function registerIpc(
     // switch off nothing is created or registered and the workflow is as before.
     let gitPanel: GitPanelService | null = null;
     // Outside agents cannot enter the app profile. Keep their checkouts beside it.
-    const outsideWorktreesDirectory = gitPanelEnabled() ? join(app.getPath("appData"), "AgenC Worktrees") : undefined;
+    const outsideWorktreesDirectory = gitPanelEnabled() ? outsideWorktreesFolder(app.getPath("appData")) : undefined;
     const gitWorkflow = createGitWorkflowService(join(app.getPath("userData"), "git-workflow"),
       gitPanelEnabled() ? { outsideWorktreesDirectory, onWorktreeCreated: created => gitPanel?.worktreeCreated(created) } : {});
     if (gitPanelEnabled()) {
@@ -252,19 +266,22 @@ export function registerIpc(
         worktreesDirectory: join(app.getPath("userData"), "git-workflow", "worktrees"),
         storageDirectory: join(app.getPath("userData"), "git-panel"),
         outsideWorktreesDirectory,
-        env: spawnPathEnv(),
+        env: withoutAiKeys(spawnPathEnv()),
         ...(openTerminalFolders ? { openTerminalFolders } : {}),
+        ...(askWorktreeSetup ? { askSetup: askWorktreeSetup } : {}),
         githubStatus: () => bridge.githubStatus(),
         writeMessage: diff => bridge.draftGitMessage(diff),
         baseRef: cwd => gitWorkflow.baseRef(cwd),
         prMode: async cwd => (await gitWorkflow.getProject(cwd)).preferences.prMode,
       });
       registerGitPanelIpc(gitPanel, isTrustedConnectionsSender);
+      worktreeSetup = gitPanel.setupEnded;
+      bridge.worktreeSetup = worktreeSetup;
     }
     if (gitPanelEnabled()) {
       rollback = createRollbackService({
-        checkpoints: createCheckpointService({ storageDirectory: join(app.getPath("userData"), "checkpoints"), env: spawnPathEnv() }),
-        conversation: rollbackConversation(bridge, outside),
+        checkpoints: createCheckpointService({ storageDirectory: join(app.getPath("userData"), "checkpoints"), env: withoutAiKeys(spawnPathEnv()) }),
+        conversation,
         log: line => console.warn(line),
       });
       bridge.useMessageAliasFile(join(app.getPath("userData"), "checkpoints", "core-message-ids.json"));
@@ -283,7 +300,10 @@ export function registerIpc(
   const providerBalances = createProviderBalanceService({
     readKey: getProviderKey,
     // Balance checks send only the saved key, so judge that one.
-    endpointOverride: keyName => publicEndpointHold(keyName, process.env, [...listProviderKeys(), keyName])?.variable,
+    endpointOverride: (keyName, provider, url) => {
+      const place = publicEndpointHold(keyName, process.env, [...listProviderKeys(), keyName]) ? "elsewhere" : configuredPlace(provider, url);
+      return place === "public" ? undefined : place === "unknown" ? "config_unreadable" : "custom_endpoint";
+    },
   });
   ipcMain.handle("agenc:routineCapabilities", () => bridge.routineCapabilities());
   ipcMain.handle("agenc:routineList", () => bridge.routineList());
@@ -318,6 +338,7 @@ export function registerIpc(
     identity: ApprovedFileIdentity,
   ): void => {
     approvedAttachmentPaths.set(path, identity);
+    mediaFiles.addFile(path);
     while (approvedAttachmentPaths.size > 128) {
       const oldest = approvedAttachmentPaths.keys().next().value as
         | string
@@ -360,9 +381,7 @@ export function registerIpc(
   // ── Browser panel menu ───────────────────────────────────────────────
   ipcMain.handle("agenc:browserOpenFile", async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender);
-    const result = await (window === null
-      ? dialog.showOpenDialog({ properties: ["openFile"] })
-      : dialog.showOpenDialog(window, { properties: ["openFile"] }));
+    const result = await openDialog(window, { properties: ["openFile"] });
     const file = result.filePaths[0];
     if (result.canceled || file === undefined) return null;
     await browserPane.navigate(file, false, undefined, "any", textView());
@@ -424,14 +443,12 @@ export function registerIpc(
               {
                 label: "Open file…",
                 click: () => {
-                  void dialog
-                    .showOpenDialog(window, { properties: ["openFile"] })
-                    .then((result) => {
-                      const file = result.filePaths[0];
-                      if (!result.canceled && file !== undefined) {
-                        void browserPane.navigate(file, false, undefined, "any", textView()).catch(() => {});
-                      }
-                    });
+                  void openDialog(window, { properties: ["openFile"] }).then((result) => {
+                    const file = result.filePaths[0];
+                    if (!result.canceled && file !== undefined) {
+                      void browserPane.navigate(file, false, undefined, "any", textView()).catch(() => {});
+                    }
+                  });
                 },
               },
               {
@@ -537,9 +554,19 @@ export function registerIpc(
   // A chat that works in the private folder Desktop made for a chat with no project says so (privateChats.ts): an
   // outside agent's, and AgenC's after the chat moved to it.
   const holdsPrivateChat = privateChatFolders(privateChatsRoot(app.getPath("userData")));
-  const listed = (sessions: readonly SessionInfo[]): SessionInfo[] => markPrivateChatFolders(sessions, holdsPrivateChat);
+  const listed = (sessions: readonly SessionInfo[]): SessionInfo[] => {
+    mediaFiles.addChats(sessions);
+    return markPrivateChatFolders(sessions, holdsPrivateChat);
+  };
+  const openMedia = (sessionId: unknown): void => {
+    const sessions = [...bridge.snapshot?.sessions ?? [], ...outside?.sessions() ?? []];
+    mediaFiles.addChats(sessions);
+    mediaFiles.openChat(sessions.find(session => session.sessionId === sessionId)?.cwd);
+  };
   // The daemon's session list never holds the outside chats: they are added to every listing.
   function broadcast(event: IpcEvent): void {
+    if (event.kind === "turn-event") mediaFiles.addTurnEvent(event.event);
+    if (event.kind === "transcript-updated") mediaFiles.addTranscript(event.snapshot);
     send(event.kind === "sessions-updated"
       ? { ...event, sessions: listed([...event.sessions, ...outside?.sessions() ?? []]) }
       : event);
@@ -589,35 +616,27 @@ export function registerIpc(
    * the user has asked for it.
    */
   ipcMain.handle("agenc:linkTitle", async (_event, target: string) => {
-    if (/^https?:\/\//i.test(target)) return null;
-    try {
-      const path = target.startsWith("file://")
-        ? fileURLToPath(target)
-        : resolve(target);
-      if (!/\.x?html?$/i.test(path)) return null;
-      const html = await readFile(path, "utf8");
-      const match = /<title[^>]*>([\s\S]{1,300}?)<\/title>/i.exec(html);
-      // As a browser shows it: "Tide &amp; Grind" is "Tide & Grind". Plain text; the card never reads it as markup.
-      const title = decodeEntities(match?.[1] ?? "").replace(/\s+/g, " ").trim();
-      return title.length > 0 ? title : null;
-    } catch {
-      return null;
-    }
+    const page = await localPage(target);
+    const html = page === null ? null : await readTextToShow(page);
+    const match = /<title[^>]*>([\s\S]{1,300}?)<\/title>/i.exec(html ?? "");
+    // As a browser shows it: "Tide &amp; Grind" is "Tide & Grind". Plain text; the card never reads it as markup.
+    const title = decodeEntities(match?.[1] ?? "").replace(/\s+/g, " ").trim();
+    return title.length > 0 ? title : null;
   });
   ipcMain.handle("agenc:linkPreview", (_event, url: unknown) => linkPreview(url));
   ipcMain.handle("agenc:linkPreviewsEnabled", (_event, enabled: unknown) => {
     if (typeof enabled === "boolean") linkPreview.setEnabled(enabled);
   });
 
+  // An https address opens in the person's browser, and so does a page on this computer (a link card). Nothing else opens.
   ipcMain.handle("agenc:openExternal", async (_event, target: string) => {
     const link = httpsLink(target);
     if (link) {
       await shell.openExternal(link);
       return;
     }
-    if (/^[A-Za-z][\w+.-]*:/.test(target) && !target.startsWith("file://") && !/^[A-Za-z]:[\\/]/.test(target)) return;
-    const path = target.startsWith("file://") ? fileURLToPath(target) : resolve(target);
-    await shell.openPath(path);
+    const page = await localPage(target);
+    if (page !== null) await shell.openPath(page);
   });
 
   ipcMain.handle("agenc:goalContext", async (_event, cwd: string) => {
@@ -747,9 +766,15 @@ export function registerIpc(
   const transfers = process.env.AGENC_DESKTOP_TIMELINE === "1" && outside && isTrustedConnectionsSender
     ? new ChatTransfers(join(app.getPath("userData"), "chat-transfers")) : null;
   if (transfers) {
+    // The person's messages in the earlier parts of a chat name files too.
+    const withMedia = async (segments: ReturnType<ChatTransfers["read"]>): Promise<Awaited<ReturnType<ChatTransfers["read"]>>> => {
+      const read = await segments;
+      for (const { snapshot } of read) mediaFiles.addTranscript(snapshot);
+      return read;
+    };
     ipcMain.handle("agenc:chatHistory", (event, id: string) => {
       if (!isTrustedConnectionsSender?.(event)) throw new Error("Unavailable here.");
-      return transfers.read(id);
+      return withMedia(transfers.read(id));
     });
     ipcMain.handle("agenc:continueChat", async (event, source: string, target: string) => {
       if (!isTrustedConnectionsSender?.(event) || source === target) throw new Error("Unavailable here.");
@@ -759,9 +784,13 @@ export function registerIpc(
     });
   }
 
-  ipcMain.handle("agenc:transcript", (event, sessionId: string, expectedLightMode?: boolean) =>
-    outside?.owns(sessionId) ? outside.transcript(sessionId) : bridge.transcript(sessionId, expectedLightMode, isTrustedConnectionsSender?.(event)),
-  );
+  ipcMain.handle("agenc:transcript", async (event, sessionId: string, expectedLightMode?: boolean) => {
+    const trusted = isTrustedConnectionsSender?.(event);
+    openMedia(sessionId);
+    const snapshot = outside?.owns(sessionId) ? outside.transcript(sessionId) : await bridge.transcript(sessionId, expectedLightMode, trusted);
+    mediaFiles.addTranscript(snapshot);
+    return snapshot;
+  });
   ipcMain.handle("agenc:displayArtifactRead", (_event, sessionId: string, request: DisplayArtifactRequest) =>
     bridge.readDisplayArtifact(sessionId, request),
   );
@@ -797,7 +826,16 @@ export function registerIpc(
     }
     return route.prompt(request, undefined, context);
   };
+  const messages = new MessageWait();
   ipcMain.handle("agenc:prompt", async (_event, request: PromptRequest) => {
+    openMedia(request?.sessionId);
+    mediaFiles.addMessage(request?.content);
+    // A worktree's setup starts files of the project: no agent works on them until it has ended.
+    const setup = worktreeSetup?.(conversation.cwd(request?.sessionId) ?? "") ?? null;
+    if (setup !== null) {
+      const unsent = await messages.until(setup, request);
+      if (unsent !== null) return unsent;
+    }
     // After an agent switch: the earlier messages, fitted to the window of the new engine's model.
     const context = transfers && request?.includePreviousChat ? await handoverContext(transfers, request.sessionId,
       async () => outside?.owns(request.sessionId) ? outside.contextWindow?.(request.sessionId) ?? null
@@ -907,7 +945,7 @@ export function registerIpc(
   );
 
   ipcMain.handle("agenc:cancelTurn", (_event, request: CancelTurnRequest) =>
-    outside?.owns(request?.sessionId) ? outside.cancel(request) : bridge.cancelTurn(request),
+    messages.stop(request) ?? (outside?.owns(request?.sessionId) ? outside.cancel(request) : bridge.cancelTurn(request)),
   );
 
   // The model and the permission mode of an outside chat are the person's own CLI settings.
@@ -1000,9 +1038,11 @@ export function registerIpc(
   ipcMain.handle("agenc:skillMarkdown", (_event, path: unknown) =>
     typeof path === "string" ? bridge.skillMarkdown(path) : Promise.reject(new Error("invalid path")),
   );
-  ipcMain.handle("agenc:skillOpen", (_event, path: unknown) => {
+  ipcMain.handle("agenc:skillOpen", async (_event, path: unknown) => {
     if (typeof path !== "string") throw new Error("invalid path");
-    return shell.openPath(bridge.skillMarkdownPath(path));
+    const file = await markdownFile(bridge.skillMarkdownPath(path));
+    if (file === null) throw new Error("This skill's file cannot be opened.");
+    return shell.openPath(file);
   });
   ipcMain.handle("agenc:skillReveal", (_event, path: unknown) => {
     if (typeof path !== "string") throw new Error("invalid path");
@@ -1126,6 +1166,12 @@ export function registerIpc(
     withheldProviderKeys(process.env, listProviderKeys()),
   );
 
+  // Saved keys that do not open now, and whether an earlier keychain entry can be tried for them. Names only.
+  ipcMain.handle("agenc:lockedProviderKeys", (): LockedProviderKeys => {
+    const names = lockedProviderKeys();
+    return { names, earlierKey: names.length > 0 && earlierKeyOffered(), hints: lockedKeyHints(names) };
+  });
+
   // A key changes what Core reports for its provider: the next read asks Core.
   ipcMain.handle(
     "agenc:setProviderKey",
@@ -1190,18 +1236,23 @@ export function registerIpc(
   /*
    * The chat's Apply button for a finished Goal: brings the run's commit into
    * the branch the project folder has checked out, when that cannot lose or
-   * tangle the user's own work (see goalApply.ts).
+   * tangle the user's own work (see goalApply.ts). The project's own hooks run
+   * on that merge as they do in a terminal, in a project the person trusts.
    */
   ipcMain.handle(
     "agenc:goalApply",
     async (_event, request: { readonly cwd?: unknown; readonly runId?: unknown; readonly commit?: unknown }) => {
       const dir = resolve(typeof request?.cwd === "string" ? request.cwd : "");
+      const hooks = await readProjectTrust(bridge, dir).then(state => state.trusted, () => false);
+      // The Apply itself refuses a project whose settings it cannot read.
+      const { remote, without } = await settingsIn(gitIn(dir, run, process.env, { offline: true })).catch(() => ({ remote: "unread", without: [] }));
       return applyGoalRun(
         {
+          cwd: dir,
           runId: typeof request?.runId === "string" ? request.runId : "",
           commit: typeof request?.commit === "string" ? request.commit : null,
         },
-        gitIn(dir, run),
+        gitIn(dir, run, process.env, { hooks, offline: remote !== null, without }),
       );
     },
   );
@@ -1215,7 +1266,7 @@ export function registerIpc(
           runId: typeof request?.runId === "string" ? request.runId : "",
           commit: typeof request?.commit === "string" ? request.commit : null,
         },
-        gitIn(dir, run),
+        gitIn(dir, run, process.env, { offline: true }),
       );
     },
   );
@@ -1284,11 +1335,15 @@ export function registerIpc(
     }
   >();
   const ghEnv = (): NodeJS.ProcessEnv => ({
-    ...spawnPathEnv(),
+    // gh runs git in the project itself, with the same guard.
+    ...guardedGitCallerEnvironment(withoutAiKeys(spawnPathEnv()), devNull),
     // Plain output regardless of the user's gh config; no editor prompts.
     GH_PROMPT_DISABLED: "1",
     GH_NO_UPDATE_NOTIFIER: "1",
   });
+  /** git for the rows, which are read every minute: guarded, and with no transport. */
+  const readGit = (cwd: string) => gitIn(cwd, (file, args, options) =>
+    run(file, [...args], { ...options, timeout: 8_000, maxBuffer: 4 * 1024 * 1024 }), process.env, { offline: true });
   ipcMain.handle(
     "agenc:gitPrs",
     async (
@@ -1299,11 +1354,7 @@ export function registerIpc(
       const none = { repo: null, prs: [] as GitPrRow[] };
       let root: string;
       try {
-        const { stdout } = await run(
-          "git",
-          ["-C", cwd, "rev-parse", "--show-toplevel"],
-          { timeout: 8_000 },
-        );
+        const { stdout } = await readGit(cwd)(["rev-parse", "--show-toplevel"]);
         root = stdout.trim();
         if (root.length === 0) return none;
       } catch {
@@ -1336,23 +1387,25 @@ export function registerIpc(
         return cached.data;
       }
       // The repo's local life, PRs or not: a freshly made repo has no
-      // remote and no pull requests, and still deserves a row.
+      // remote and no pull requests, and still deserves a row. Counting the
+      // changes would run a program the project's own settings name, so
+      // there is no such row then (the git panel says why). gh reads only
+      // remotes and branches there.
       let local: GitLocal | undefined;
       try {
-        const [branchOut, statusOut] = await Promise.all([
-          run("git", ["-C", root, "branch", "--show-current"], {
-            timeout: 8_000,
-          }),
-          run("git", ["-C", root, "status", "--porcelain"], {
-            timeout: 8_000,
-            maxBuffer: 4 * 1024 * 1024,
-          }),
+        const git = readGit(root);
+        const [{ program, without }, branchOut] = await Promise.all([
+          settingsIn(git),
+          git(["branch", "--show-current"]),
         ]);
         const branch = branchOut.stdout.trim();
-        const dirty = statusOut.stdout
-          .split("\n")
-          .filter((line) => line.trim().length > 0).length;
-        if (branch.length > 0) local = { branch, dirty };
+        if (program === null && branch.length > 0) {
+          const statusOut = await git([...without, "status", "--porcelain", "--ignore-submodules=dirty"]);
+          const dirty = statusOut.stdout
+            .split("\n")
+            .filter((line) => line.trim().length > 0).length;
+          local = { branch, dirty };
+        }
       } catch {
         /* detached head or odd repo: PRs may still resolve below */
       }
@@ -1523,8 +1576,10 @@ export function registerIpc(
       const hold = target.authEnvVar === null
         ? undefined
         : publicEndpointHold(target.authEnvVar, process.env, listProviderKeys());
+      // Core's config.toml can do the same.
+      const inConfig = target.authEnvVar === null ? undefined : configuredElsewhere(target.provider, target.baseUrl);
       const pointedElsewhere = hold === undefined
-        ? undefined
+        ? inConfig === undefined ? undefined : `Models are not listed while ${inConfig}.`
         : hold.withheld !== undefined && hold.withheld.reason !== "saved"
           ? `Models are not listed because ${hold.withheld.key} is not used.`
           : `Models are not listed while ${hold.variable} points this provider to another server.`;
@@ -1560,7 +1615,7 @@ export function registerIpc(
           return getProviderKey(target.authEnvVar) ??
             process.env[target.authEnvVar] ?? null;
         } catch {
-          throw new Error("The saved provider key could not be read from secure storage");
+          throw new Error(SAVED_KEY_CLOSED);
         }
       };
       try {
@@ -1571,7 +1626,7 @@ export function registerIpc(
         return {
           ok: false,
           models: [],
-          error: "The saved provider key could not be read from secure storage",
+          error: SAVED_KEY_CLOSED,
         };
       }
       if (target.provider === "ollama-cloud") return discoverOllamaCloudModels(apiKey);
@@ -1833,19 +1888,24 @@ export function registerIpc(
     },
   );
 
-  /** Flip GitHub's native auto-merge for one PR (merges when checks pass). */
+  /**
+   * Flip GitHub's native auto-merge for one PR (merges when checks pass). The
+   * row's own address names it: with a number alone gh would take the
+   * repository the project's remote names at this moment.
+   */
   ipcMain.handle(
     "agenc:gitAutoMerge",
     async (
       _event,
       cwd: string,
-      number: number,
+      url: string,
       enable: boolean,
     ): Promise<{ ok: boolean; error?: string }> => {
       try {
+        if (typeof url !== "string" || !/^https:\/\/[^\s?#]+\/pull\/\d+$/.test(url)) return { ok: false, error: "This is not a pull request's address." };
         const args = enable
-          ? ["pr", "merge", String(number), "--auto", "--squash"]
-          : ["pr", "merge", String(number), "--disable-auto"];
+          ? ["pr", "merge", url, "--auto", "--squash"]
+          : ["pr", "merge", url, "--disable-auto"];
         await run("gh", args, { cwd, env: ghEnv(), timeout: 25_000 });
         return { ok: true };
       } catch (error) {
@@ -1887,8 +1947,6 @@ export function registerIpc(
     return win?.isFullScreen() ?? false;
   });
 
-  // Reveal a session's working directory in the OS file manager. Only
-  // absolute paths (the daemon already validated them at session create).
   // Frameless-window controls (Linux draws its own titlebar buttons).
   ipcMain.handle(
     "agenc:windowControl",
@@ -1902,9 +1960,8 @@ export function registerIpc(
     },
   );
 
-  ipcMain.handle("agenc:revealFolder", (_event, path: string) => {
-    return openSettingsPath(path, (folder) => shell.openPath(folder));
-  });
+  // Show a session's working directory, or a file attached to a message, in the OS file manager. Nothing is started.
+  ipcMain.handle("agenc:revealFolder", (_event, path: unknown) => showPlace(path, shell));
 
   ipcMain.handle("agenc:resolveMessagePaths", (_event, cwd: string, candidates: readonly string[]) =>
     resolveMessagePaths(cwd, candidates));
@@ -1918,18 +1975,19 @@ export function registerIpc(
   // Save a copy of a chat media file wherever the user picks (defaults to
   // ~/Downloads). Returns the saved path, or null when cancelled.
   ipcMain.handle("agenc:downloadFile", async (_event, source: string) => {
-    if (typeof source !== "string" || !source.startsWith("/")) return null;
+    const file = await mediaFiles.find(source, 0);
+    if (file === null) return null;
     const result = await dialog.showSaveDialog({
       title: "Save file",
       defaultPath: join(app.getPath("downloads"), basename(source)),
     });
     if (result.canceled || result.filePath === undefined) return null;
-    await copyFile(source, result.filePath);
+    await copyFile(file, result.filePath);
     return result.filePath;
   });
 
   ipcMain.handle("agenc:pickFile", async (_event, kind: "any" | "image") => {
-    const result = await dialog.showOpenDialog({
+    const result = await openDialog(null, {
       properties: ["openFile"],
       title: kind === "image" ? "Attach an image" : "Attach a file",
       ...(kind === "image"
@@ -1946,13 +2004,10 @@ export function registerIpc(
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
 
-  // The renderer's navigator.clipboard is activation-gated and quietly
-  // rejects; Electron's own clipboard never does.
   registerPictureViewerIpc();
 
-  ipcMain.handle("agenc:clipboardWrite", (_event, text: string) => {
-    clipboard.writeText(text);
-  });
+  // Forward the native promise so Copy reports success only once the write completes.
+  ipcMain.handle("agenc:clipboardWrite", (_event, text: string) => clipboard.writeText(text));
 
   ipcMain.handle("agenc:savePastedText", async (event, name: string, bytes: Uint8Array) => {
     if (process.env.AGENC_DESKTOP_TIMELINE !== "1" || process.env.AGENC_DESKTOP_OUTSIDE_AGENTS !== "1"
@@ -2158,14 +2213,10 @@ export function registerIpc(
 
   ipcMain.handle("agenc:pickDirectory", async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
-    const options: OpenDialogOptions = {
+    const result = await openDialog(owner, {
       properties: ["openDirectory", "createDirectory"],
       title: "Choose a working directory for the new session",
-    };
-    const result =
-      owner !== null
-        ? await dialog.showOpenDialog(owner, options)
-        : await dialog.showOpenDialog(options);
+    });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
 
@@ -2181,7 +2232,7 @@ export function registerIpc(
   const AVATAR_MAX_BYTES = 3 * 1024 * 1024;
 
   ipcMain.handle("agenc:pickImage", async () => {
-    const result = await dialog.showOpenDialog({
+    const result = await openDialog(null, {
       properties: ["openFile"],
       title: "Choose a profile picture",
       filters: [

@@ -137,12 +137,17 @@ function flag(argv, name) {
   return true;
 }
 
+/** AgenC Market for Grok Bot updates itself from its own channel file, beside the app's (src/main/headless/bot/package/release.ts). */
+export const BOT_CHANNEL_FILE = "latest-grok-linux.yml";
+export const botArchiveName = (version) => `AgenC-Grok-${version}.tar.gz`;
+
 /**
  * Which target a channel file serves, from the channel naming convention: the
  * Mac channels end in their architecture, the deb's in "-deb" (latest-deb-linux.yml),
  * so a file can only vouch for that target's archives.
  */
 export function targetForChannelFile(name) {
+  if (name === BOT_CHANNEL_FILE) return "linux-grok";
   if (/^[a-z0-9][a-z0-9-]*-arm64-mac\.yml$/.test(name)) return "darwin-arm64";
   if (/^[a-z0-9][a-z0-9-]*-x64-mac\.yml$/.test(name)) return "darwin-x64";
   if (/^[a-z0-9][a-z0-9-]*-deb-linux\.yml$/.test(name)) return "linux-x64-deb";
@@ -152,6 +157,15 @@ export function targetForChannelFile(name) {
 }
 
 export async function validateReleaseManifest(manifest, bytes, version) {
+  return validateArtifactManifest(manifest, bytes, version, false);
+}
+
+// Only for local Linux packaging. Signing always calls validateReleaseManifest.
+export async function validateLinuxTestManifest(manifest, bytes, version) {
+  return validateArtifactManifest(manifest, bytes, version, true);
+}
+
+async function validateArtifactManifest(manifest, bytes, version, linuxTest) {
   const name = basename(manifest);
   const target = targetForChannelFile(name);
   let parsed;
@@ -170,9 +184,13 @@ export async function validateReleaseManifest(manifest, bytes, version) {
     const file = entry?.url;
     const validName = typeof file === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(file);
     const releaseName = `AgenC-${version}`;
-    const validTarget = validName && (target === "linux-x64"
+    const validTarget = validName && (linuxTest
+      ? (target === "linux-x64" && file === `${releaseName}-linux-x86_64-test.AppImage`) ||
+        (target === "linux-x64-deb" && file === `${releaseName}-linux-amd64-test.deb`)
+      : target === "linux-x64"
       ? ["x64", "x86_64"].some(arch => file === `${releaseName}-linux-${arch}.AppImage`)
       : target === "linux-x64-deb" ? file === `${releaseName}-linux-amd64.deb`
+      : target === "linux-grok" ? file === botArchiveName(version)
       : target === "win32-x64" ? file === `${releaseName}-win-x64.exe`
         : file === `${releaseName}-mac-${target.slice(7)}.zip` ||
           file === `${releaseName}-mac-${target.slice(7)}.dmg` ||

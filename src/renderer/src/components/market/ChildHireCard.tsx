@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { useRef, useState } from "react";
 import type {
   ChildEscrow,
@@ -89,7 +90,7 @@ export function ChildShareConsent({
       <p>
         {supplier} · {request.listing}
       </p>
-      <p>Public brief: {request.brief}</p>
+      <p>Public brief: {shownWords(request.brief)}</p>
       <p>Files to share: {files.join(", ")}</p>
       <p>Required outputs: {request.outputs.join(", ")}</p>
       <button
@@ -239,7 +240,7 @@ export function ChildHireCard({
       <p>
         {q.service?.name ?? view.request.listing} · {view.supplierAuthority}
       </p>
-      <p>{view.request.brief}</p>
+      <p>{shownWords(view.request.brief)}</p>
       <p>Required outputs: {view.request.outputs.join(", ")}</p>
       <dl>
         {[

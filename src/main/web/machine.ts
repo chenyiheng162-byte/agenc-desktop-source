@@ -2,11 +2,13 @@ import type { PrivateCoreLaunchContract } from "../privateCoreRuntime.js";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, mkdirSync, lstatSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { createServer, connect } from "node:net";
+import { mkdtemp, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { hostName, secret } from "./access.js";
-import { configured, providerEnvOverrides, PROVIDER_ENV_GROUPS, PROVIDER_SECRET_ENV_NAMES } from "../providerEnvOverrides.js";
+import { configured, providerEnvOverrides, PROVIDER_ENV_GROUPS, PROVIDER_KEY_SLOTS } from "../providerEnvOverrides.js";
 import { modelsForProvider } from "../../renderer/src/modelCatalog.js";
 import { NO_MODEL, type Model } from "../../shared/web.js";
 
@@ -17,26 +19,46 @@ agenc-desktop --no-window [options]
   --allow-host NAME  Allow this exact HTTPS preview name (repeatable)
   --terminal         Chat in this terminal
   --ask TEXT         Answer one question and exit
+  --list-agents      Find CLI programs without starting them
+  --agent NAME       codex, claude-code, grok or host (a bot on standard input/output)
+  --model ID         Request a specific CLI model
+  --effort LEVEL     Request an effort supported by that model
   --check            Check what this computer allows
   --version          Print the version
   --help             Show these options
 
 Press Enter or send SIGUSR2 for a fresh address.`;
 
+export const botNames = ["codex", "claude-code", "grok", "host"] as const;
+export type BotName = typeof botNames[number];
+function isBot(value: string): value is BotName {
+  return (botNames as readonly string[]).includes(value);
+}
+
 export function options(args: string[]) {
   const { values: v } = parseArgs({ args, options: {
     folder: { type: "string" }, port: { type: "string" },
     "allow-host": { type: "string", multiple: true },
+    "list-agents": { type: "boolean" },
+    agent: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
     terminal: { type: "boolean" }, ask: { type: "string" },
     check: { type: "boolean" }, help: { type: "boolean" }, version: { type: "boolean" },
   } });
+  const single = (name: string) => args.filter(arg => arg === name || arg.startsWith(name + "=")).length <= 1;
+  if (!["--agent", "--model", "--effort"].every(single) ||
+      (v.agent !== undefined && !isBot(v.agent)) ||
+      (v.agent === "host" && (v.terminal || v.ask !== undefined || v.model !== undefined)) ||
+      (v.model !== undefined && (!v.agent || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(v.model))) ||
+      (v.effort !== undefined && (!v.model || !/^(minimal|low|medium|high|xhigh|max)$/.test(v.effort)))) {
+    throw new Error("Invalid agent options");
+  }
   const hosts = (v["allow-host"] ?? []).map(name => name.toLowerCase());
   if (hosts.some(name => !hostName(name)) || v.folder === "" ||
       (v.port !== undefined && (!/^\d{1,5}$/.test(v.port) || Number(v.port) > 65535)) ||
       (v.ask !== undefined && (!v.ask.trim() || v.terminal))) throw new Error("Invalid options");
-  return { ...v, hosts, port: Number(v.port ?? 0), folder: resolve(v.folder ?? ".") };
+  return { ...v, agent: v.agent as BotName | undefined, hosts, port: Number(v.port ?? 0), folder: resolve(v.folder ?? ".") };
 }
-type Options = ReturnType<typeof options>;
+export type Options = ReturnType<typeof options>;
 
 export function terminalArgs(opts: Options, portAvailable: boolean): string[] | null {
   if (opts.ask !== undefined) return opts.ask.startsWith("-") ? ["-p", "--", opts.ask] : ["-p", opts.ask];
@@ -137,7 +159,7 @@ export function lockState(path: string) {
 
 export function providerSecrets(env: NodeJS.ProcessEnv): string[] {
   // Local providers accept placeholders such as "ollama" as configured keys.
-  return PROVIDER_SECRET_ENV_NAMES.map(name => env[name]?.trim() ?? "").filter(value => value.length >= 16);
+  return [...PROVIDER_KEY_SLOTS].map(name => env[name]?.trim() ?? "").filter(value => value.length >= 16);
 }
 
 export function models(env: NodeJS.ProcessEnv): Model[] {
@@ -155,6 +177,21 @@ export function canUsePipes(libraries?: string): boolean {
   const child = spawnSync(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"],
     { input: "ok", timeout: 5000, env: libraries ? { LD_LIBRARY_PATH: libraries } : {} });
   return child.status === 0 && child.stdout?.toString() === "ok";
+}
+
+// Linux supports abstract sockets. macOS needs a real socket path in a
+// private directory. The server unlinks its own socket when it closes.
+async function localSocketAvailable(): Promise<boolean> {
+  if (process.platform !== "darwin") return (await probe("\0agenc-check-" + secret())) === true;
+  let dir: string | undefined;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "ac-"));
+    return (await probe(join(dir, "s"))) === true;
+  } catch {
+    return false;
+  } finally {
+    if (dir) await rmdir(dir).catch(() => {});
+  }
 }
 
 async function probe(address: number | string): Promise<boolean | "busy"> {
@@ -277,14 +314,14 @@ export function commandNotice(isolation: Isolation, args: string[] | null = null
 }
 
 export async function check(opts: Options, runtime?: PrivateCoreLaunchContract): Promise<number> {
-  const pipes = canUsePipes(runtime?.nodeLibraryPath);
+  const pipes = canUsePipes(opts.agent ? process.env.LD_LIBRARY_PATH : runtime?.nodeLibraryPath);
   const folder = projectFolder(opts.folder);
   const isolation = runtime && folder ? commandIsolation(runtime.agencCommand, folder) : undefined;
   let problem: string | undefined;
   try { lockState(webState(process.env)).close(); }
   catch (error) { problem = stateProblem(error); }
   const [unix, tcp, https] = await Promise.all([
-    probe("\0agenc-check-" + secret()), probe(opts.port), httpsAvailable(),
+    localSocketAvailable(), probe(opts.port), httpsAvailable(),
   ]);
   const yes = (value: unknown) => value ? "available" : "unavailable";
   const providers = [...new Set(models(process.env).map(m => m.provider))];
@@ -294,6 +331,16 @@ export async function check(opts: Options, runtime?: PrivateCoreLaunchContract):
   console.log("Port: " + (tcp === "busy" ? "in use" : yes(tcp)));
   console.log("Outgoing HTTPS: " + yes(https));
   console.log("State folder: " + yes(!problem));
+  if (opts.agent) {
+    const relay = opts.agent === "host";
+    const reason = problem ?? (!folder ? noProject : undefined) ??
+      (!relay && !pipes ? noPipes : !terminal && tcp === "busy" ? "That port is in use. Choose a different port." :
+        relay && !tcp ? "The bot relay needs a private browser port." : undefined);
+    if (reason) { console.log(reason); return 1; }
+    console.log(relay ? "Connect your bot on standard input and output. The private page address goes to stderr." :
+      "CLI found. Isolation, sign-in and model access still need a chat test.");
+    return 0;
+  }
   console.log("Model key: " + (providers.join(", ") || NO_MODEL));
   if (!isolation) console.log(runtime ? "Commands: project folder unavailable." : "Commands: Core missing.");
   else if (isolation === "bubblewrap") console.log("Commands: bubblewrap available.");

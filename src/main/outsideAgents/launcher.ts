@@ -22,14 +22,14 @@ import { codexMarketToolApprovals } from "./chat/marketToolAsk.js";
 import { readCliPlanWindows, type PlanCommandAgent } from "./cliPlanWindows.js";
 import { privateHermesEnv, type PrivateHermes } from "./privateHermes.js";
 import { readSignInState, type CheckedAgent, type SignInState } from "./signInState.js";
-import { spawn as spawnChild } from "node:child_process";
-import { OWN_SESSION, signalStarted } from "./ownSession.js";
-import { createInterface } from "node:readline";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnPiped } from "./pipedProcess.js";
+export { spawnPiped } from "./pipedProcess.js";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import type { MarketToolHost } from "../market/marketTools.js";
 import type { MarketOnlyBindingHandle, PermissionPromptHandler } from "../browserMcp.js";
 import type { AgentProcess } from "./chat/engine.js";
+import type { ClaudeProjectSettings } from "./projectSettings.js";
 import type { TerminalLogin } from "./signIn.js";
 import type { TerminalInfo, TerminalProgram } from "../terminal.js";
 import {
@@ -38,8 +38,8 @@ import {
 } from "./harnesses.js";
 import { antigravityKeyEnv, antigravityUnavailable, type GeminiKeySource } from "./antigravityKey.js";
 import {
-  assertProjectAllowed, canonicalPath, deniedPaths, dshHomePath, bubblewrapCommand, confinementAvailable, outsideAgentEnv, seatbeltCommand,
-  type ConfinementPlan,
+  assertProjectAllowed, canonicalPath, deniedPaths, dshHomePath, bubblewrapCommand, confinementAvailable, makeDesktopFolders, makeStartFolders, movedPlaces, outsideAgentEnv,
+  ownChatFolder, seatbeltCommand, type ConfinementPlan,
 } from "./confinement.js";
 
 export interface OutsideAgentLauncherDeps {
@@ -58,15 +58,19 @@ export interface OutsideAgentLauncherDeps {
   /** Ends a program tab started by `startProgram` (its `onEnd` runs). */
   readonly killProgram?: (terminalId: string) => void;
   readonly detect: (harness: HarnessId) => Promise<HarnessDetection>;
-  /** How the bridge script is run (the app's binary as Node, or a Node on PATH). */
+  /** How the bridge script is run (bridgeRuntime.ts). */
   readonly bridge: () => BridgeCommand;
   readonly instructions: string;
   /** The environment the CLI starts from (PATH and the like), before scrubbing. */
   readonly baseEnv: (chat?: HarnessId) => NodeJS.ProcessEnv;
+  /** Where the person's variables put their own places, their login shell's among them. Default: `baseEnv`. */
+  readonly placeEnv?: () => NodeJS.ProcessEnv;
   readonly home: string;
   readonly userDataPath: string;
   readonly walletSocketDir: string;
   readonly extraDenied?: readonly string[];
+  /** Where outside chats' worktrees go, one folder per chat (`outsideWorktreesFolder`). */
+  readonly worktreesRoot?: string;
   readonly tmpRoot: string;
   /** Tests: the server names a Claude Code chat launch gets. Default: new random ones (`chatServerNames`). */
   readonly chatServerNames?: () => ChatServerNames;
@@ -76,6 +80,8 @@ export interface OutsideAgentLauncherDeps {
   readonly privateHermes?: Pick<PrivateHermes, "readiness" | "keyEnv" | "prepareHome" | "wall" | "endRun" | "gatewayReady" | "removeHome">;
   /** Antigravity CLI's Gemini API key (antigravityKey.ts). Absent: Antigravity does not start here. */
   readonly geminiKey?: GeminiKeySource;
+  /** What a project brings for Claude Code, and whether the person said yes to it (projectSettings.ts). */
+  readonly projectSettings?: Pick<ClaudeProjectSettings, "read" | "allow" | "adopt">;
   /** How long a Hermes Agent gateway may take to open its socket. */
   readonly hermesGatewayTimeoutMs?: number;
   /** Testing only: run without confinement. Never set by the app. */
@@ -110,6 +116,9 @@ export class OutsideAgentLauncher {
   readonly #hermesRuns = new Map<string, { gatewayEnded: Promise<void>; removeHome: boolean }>();
   constructor(private readonly deps: OutsideAgentLauncherDeps) {}
 
+  /** The person's answers about what projects bring for Claude Code. Absent: nothing is asked and nothing left out. */
+  get projectSettings(): OutsideAgentLauncherDeps["projectSettings"] { return this.deps.projectSettings; }
+
   /** Why this agent cannot start a chat here, in words for the person, or undefined when it can. */
   unavailable(harness: HarnessId): string | undefined {
     if (harness === "antigravity") return antigravityUnavailable(this.deps.geminiKey);
@@ -138,7 +147,10 @@ export class OutsideAgentLauncher {
   checkWorktreePath(harness: HarnessId, folder: string): void {
     const real = canonicalPath(folder);
     const dshHome = dshHomePath(this.deps.home, this.deps.baseEnv().DSH_HOME);
-    for (const denied of deniedPaths({ ...this.deps, harness, dshHome })) {
+    const own = ownChatFolder({ ...this.deps, cwd: real });
+    for (const denied of deniedPaths({ ...this.deps, harness, dshHome, moved: this.#moved(harness, real) })) {
+      // A folder of its own for one chat, where those are kept: the wall opens that one only.
+      if (denied === own?.place) continue;
       if (real === denied || real.startsWith(denied + sep) || denied.startsWith(real.endsWith(sep) ? real : real + sep)) {
         throw new Error("Pick a project outside the private agent folders.");
       }
@@ -146,6 +158,11 @@ export class OutsideAgentLauncher {
   }
 
   get liveCount(): number { return this.#live.size; }
+
+  /** Places the wall closes, where the person's variables put them (confinement.ts). */
+  #moved(harness: HarnessId, cwd: string): readonly string[] {
+    return movedPlaces((this.deps.placeEnv ?? this.deps.baseEnv)(), harness, { home: this.deps.home, cwd });
+  }
 
   /** A launch on this computer runs inside Desktop's wall (as `launch` and `spawnChat` decide it). */
   #walled(): boolean {
@@ -173,7 +190,7 @@ export class OutsideAgentLauncher {
     const spec = HARNESSES[request.harness];
     if (spec === undefined) throw new Error("Unknown agent.");
     if (!isAbsolute(request.cwd) || !statSync(request.cwd).isDirectory()) throw new Error("Pick a project folder first.");
-    const cwd = realpathSync(request.cwd);
+    const cwd = canonicalPath(request.cwd);
     const detection = await this.deps.detect(request.harness);
     if (!detection.installed || detection.path === null) throw new Error(`${spec.label} is not installed on this computer.`);
     const confine = this.deps.unconfinedForTests === true ? null
@@ -200,9 +217,12 @@ export class OutsideAgentLauncher {
         dshHome: dshHomePath(this.deps.home, this.deps.baseEnv().DSH_HOME),
         ...(binding ? { controlSocketDir: dirname(binding.socketPath) } : {}), walletSocketDir: this.deps.walletSocketDir, configDir,
         ...(this.deps.extraDenied ? { extraDenied: this.deps.extraDenied } : {}),
+        ...(this.deps.worktreesRoot ? { worktreesRoot: this.deps.worktreesRoot } : {}),
+        moved: this.#moved(request.harness, cwd),
         uid: this.deps.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0),
       };
       assertProjectAllowed(plan);
+      if (platform === "linux") { makeDesktopFolders(plan); makeStartFolders(plan); }
       const bridge = platform === "win32" && !login ? stageWindowsBridge(configDir,this.deps.bridge()) : this.deps.bridge();
       const launch = login ? { file: detection.path, files: [],
         args: [...(spec.id.startsWith("acp:") ? spec.acpArgs ?? [] : []), ...login.args] }
@@ -269,6 +289,8 @@ export class OutsideAgentLauncher {
     process: AgentProcess; confinement: OutsideAgentLaunch["confinement"];
     /** Claude Code: the name this launch gave Desktop's Market server, the only one its asks are answered for. */
     marketServerName?: string;
+    /** Claude Code: the project's own settings are left out of this run (projectSettings.ts). */
+    projectSettingsOff?: true;
     /** ACP agents: the Market bridge, to hand on in session/new (its bearer dies with this process). */
     mcpServers: ReturnType<typeof acpMcpServers>;
   }> {
@@ -276,7 +298,7 @@ export class OutsideAgentLauncher {
     const spec = HARNESSES[request.harness];
     if (spec === undefined) throw new Error("Unknown agent.");
     if (!isAbsolute(request.cwd) || !statSync(request.cwd).isDirectory()) throw new Error("Pick a project folder first.");
-    const cwd = realpathSync(request.cwd);
+    const cwd = canonicalPath(request.cwd);
     const detection = await this.deps.detect(request.harness);
     if (!detection.installed || detection.path === null) throw new Error(`${spec.label} is not installed on this computer.`);
     const confine = this.deps.unconfinedForTests === true ? null
@@ -307,15 +329,20 @@ export class OutsideAgentLauncher {
         harness: request.harness, home: this.deps.home, cwd, userDataPath: this.deps.userDataPath,
         dshHome, controlSocketDir: dirname(binding.socketPath), walletSocketDir: this.deps.walletSocketDir, configDir,
         ...(this.deps.extraDenied ? { extraDenied: this.deps.extraDenied } : {}),
+        ...(this.deps.worktreesRoot ? { worktreesRoot: this.deps.worktreesRoot } : {}),
+        moved: this.#moved(request.harness, cwd),
         ...(asksNoOne ? { writes: "project" as const } : {}),
         ...(hermes !== null ? { privateHome: hermes.wall } : {}),
         uid: this.deps.uid ?? (typeof process.getuid === "function" ? process.getuid() : 0),
       };
       assertProjectAllowed(plan);
+      if (platform === "linux") { makeDesktopFolders(plan); makeStartFolders(plan); }
       // Linux can bind only existing folders. An environment-only login may not have run dsh yet.
       // Use its normal home, never a Desktop profile. Only dsh opens the credential store.
       if (request.harness === "dsh" && platform === "linux") mkdirSync(dshHome, { recursive: true, mode: 0o700 });
       const bridge = platform === "win32" ? stageWindowsBridge(configDir,this.deps.bridge()) : this.deps.bridge();
+      const project = request.harness === "claude-code" ? this.deps.projectSettings?.read(cwd) : undefined;
+      const withoutProject = project === undefined || !project.own || project.trusted ? null : project.servers ? "servers" as const : "settings" as const;
       // A Claude Code chat answers its Market tools' asks by server name: new names for every launch (harnesses.ts).
       const serverNames = request.harness === "claude-code" ? (this.deps.chatServerNames ?? chatServerNames)() : undefined;
       const launch = buildHarnessLaunch(request.harness, { cliPath: detection.path, bridge,
@@ -326,7 +353,8 @@ export class OutsideAgentLauncher {
         ...(request.harness === "codex" ? { marketToolApprovals: codexMarketToolApprovals() } : {}) });
       let program: { file: string; args: readonly string[] } = { file: launch.file,
         args: [...launch.args, ...chatArgs(request.harness, { ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}), resume: request.resume ?? null, resumeAt: request.resumeAt ?? null, model: request.model ?? null, effort: request.effort ?? null, ...(request.fast === true ? { fast: true } : {}), version: detection.version,
-          walled: confine !== null && confine.ok })] };
+          walled: confine !== null && confine.ok,
+          ...(withoutProject !== null ? { withoutProject } : {}) })] };
       // Pi asks through Desktop's own extension for every choice but Full access (agentPermissions.ts).
       const piAsks = request.harness === "pi" ? piPermissionLaunch(request.permissionMode, configDir, join) : { files: [], args: [] };
       program = { file: program.file, args: [...program.args, ...piAsks.args] };
@@ -383,6 +411,7 @@ export class OutsideAgentLauncher {
       child.onExit(() => this.#end(live));
       this.deps.log?.(`outside agent: chat started ${spec.id} (${confinement})`);
       return { process: child, confinement, ...(serverNames !== undefined ? { marketServerName: serverNames.market } : {}),
+        ...(withoutProject !== null ? { projectSettingsOff: true as const } : {}),
         mcpServers: isAcpHarness(request.harness) ? acpMcpServers(bridge, proxy?.socketPath ?? binding.socketPath, binding.token) : [] };
     } catch (error) {
       proxy?.stop();
@@ -469,12 +498,11 @@ export class OutsideAgentLauncher {
 }
 
 /**
-/**
- * The agent's own tmux and screen keep their servers in the launch's private folder (0700, as screen wants it): the
+ * The agent's own tmux, screen and pm2 keep their servers in the launch's private folder (0700, as screen wants it): the
  * wall refuses their default folders, where the person's own servers run whatever they are sent.
  */
-function ownTerminalServers(configDir: string): { TMUX_TMPDIR: string; SCREENDIR: string } {
-  return { TMUX_TMPDIR: configDir, SCREENDIR: configDir };
+function ownTerminalServers(configDir: string): { TMUX_TMPDIR: string; SCREENDIR: string; PM2_HOME: string } {
+  return { TMUX_TMPDIR: configDir, SCREENDIR: configDir, PM2_HOME: join(configDir, "pm2") };
 }
 
 /** A file only this user can read, created fresh (never through a link). */
@@ -482,37 +510,4 @@ export function writePrivate(path: string, content: string): void {
   writeFileSync(path, content, { mode: 0o600, flag: "wx" });
   const stat = lstatSync(path);
   if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o777) !== 0o600)) throw new Error("Could not write a private file.");
-}
-
-/**
- * Starts a program with pipes, one line per message, and a bounded stderr tail. On macOS it gets a session of its own
- * (ownSession.ts): no terminal of Desktop's, and a stop reaches every process it left in its group.
- */
-export function spawnPiped(file: string, args: readonly string[], options: { cwd: string; env: Record<string, string> }): AgentProcess {
-  const child = spawnChild(file, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], detached: OWN_SESSION });
-  let stderr = "";
-  child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString("utf8")).slice(-8000); });
-  const lines = createInterface({ input: child.stdout! });
-  const lineListeners: Array<(line: string) => void> = [];
-  const exitListeners: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
-  let exited: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  lines.on("line", line => { for (const listener of lineListeners) listener(line); });
-  const finish = (code: number | null, signal: NodeJS.Signals | null) => {
-    if (exited !== null) return;
-    exited = { code, signal };
-    // What it left running in its group goes with it, even what ignored the stop's SIGTERM.
-    if (OWN_SESSION) signalStarted(child, "SIGKILL");
-    for (const listener of exitListeners) listener(code, signal);
-  };
-  child.on("exit", (code, signal) => finish(code, signal));
-  child.on("error", (error) => { stderr += `\n${error.message}`; finish(null, null); });
-  child.stdin?.on("error", () => { /* the process is gone: its exit is reported */ });
-  return {
-    write: line => { if (exited === null && child.stdin?.writable) child.stdin.write(`${line}\n`); },
-    closeInput: () => { child.stdin?.end(); },
-    onLine: listener => { lineListeners.push(listener); },
-    onExit: listener => { if (exited !== null) listener(exited.code, exited.signal); else exitListeners.push(listener); },
-    stderrTail: () => stderr,
-    kill: signal => { if (exited === null) signalStarted(child, signal ?? "SIGTERM"); },
-  };
 }

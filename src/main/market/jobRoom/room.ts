@@ -86,12 +86,22 @@ export interface PinnedManifest {
   readonly rootfs: ManifestFile;
 }
 
+/**
+ * The Node that runs the room's own small scripts on this computer. The job program is such a Node itself, so it names
+ * none. Desktop is not one, and names the bundled Core's (peerControls.ts).
+ */
+export interface RoomNode {
+  readonly command: string;
+  readonly env: NodeJS.ProcessEnv;
+}
+
 /** Linux: KVM through QEMU, inside bubblewrap. */
 export interface KvmHost {
   readonly kind: "kvm";
   readonly qemu: string;
   /** The second wall around the virtual machine. */
   readonly bwrap: string;
+  readonly node?: RoomNode;
 }
 
 /** What starts a room's virtual machines on this computer. */
@@ -248,10 +258,10 @@ export function findRoomHost(
  * This computer's room host, ready to use: found as `findRoomHost` finds it
  * and, on a Mac, with vfkit checked byte for byte against its pin.
  */
-export async function readyRoomHost(places: { readonly vfkit?: string } = {}): Promise<RoomHost> {
+export async function readyRoomHost(places: { readonly vfkit?: string; readonly node?: RoomNode } = {}): Promise<RoomHost> {
   const host = findRoomHost(process.platform, process.arch, places);
   if (host.kind === "vz") await checkVzHost(host);
-  return host;
+  return places.node === undefined ? host : { ...host, node: places.node };
 }
 
 function sha256File(file: string): Promise<string> {

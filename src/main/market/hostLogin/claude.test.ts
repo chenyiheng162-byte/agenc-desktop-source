@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { findOnPath } from "../../../shared/commandLaunch.js";
 import { claudeKeychainItem, claudeLogin, parseClaudeStore } from "./claude.js";
 import { LoginRefused, RenewalNotRun } from "./types.js";
@@ -287,19 +287,26 @@ describe("incomplete Claude Code renewals", () => {
   it.each(["renewed", "unreadable"])("includes the final login read in the renewal deadline (%s)", async status => {
     const who = seller(-60_000);
     const binary = script(who, "signed-in", `echo '{"loggedIn":true}'`);
+    // A cold launch of the fixture can take longer than the entire deadline
+    // on macOS. Expire the same deadline while the final read is in flight.
+    const deadline = new AbortController();
     let stopped = false;
     const login = claudeLogin({ platform: "darwin", home: who.home, env: { CLAUDE_CONFIG_DIR: who.config },
       renewTimeoutMs: 200, binary: async () => binary, security: async (_, signal) => {
-        await new Promise<void>(resolve => {
-          const timer = setTimeout(resolve, 600);
-          signal.addEventListener("abort", () => { stopped = true; clearTimeout(timer); resolve(); }, { once: true });
-        });
+        signal.addEventListener("abort", () => { stopped = true; }, { once: true });
+        deadline.abort();
         return { code: 0, out: JSON.stringify(status === "renewed"
           ? { claudeAiOauth: { ...store(who), expiresAt: Date.now() + 60_000 } }
           : { keychainOverflow: {} }) };
       } });
-    await expect(login.renew()).rejects.toBeInstanceOf(RenewalNotRun);
-    expect(stopped).toBe(true);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    try {
+      await expect(login.renew()).rejects.toBeInstanceOf(RenewalNotRun);
+      expect(timeout).toHaveBeenCalledWith(200);
+      expect(stopped).toBe(true);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("leaves a signed-in but still expired login for the next check", async () => {

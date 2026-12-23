@@ -2,9 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
+import type { JobView, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 import type { WorkerSetupCard } from "../../../../shared/market.js";
 import { ChatMarketCards, MarketChatCardsContext, workerSetupChatId, type MarketChatCards } from "./ChatMarketCard.js";
+import { ContestEntries } from "./ContestEntries.js";
 import { MarketApprovalToast } from "./MarketApprovalToast.js";
 import { holdsUnnamedCard, CHAT_NOTE_WAIT_MS } from "./toastHold.js";
 
@@ -57,6 +58,16 @@ describe("worker cards in the chat that asked", () => {
     expect(submit).not.toContain("The last try did not go through");
     const release = chat({ workAsks: [quote("release", "work_3")], chats: { work_3: "chat-cc" } });
     expect(release).toContain("Give job back for $0.90");
+  });
+
+  it("say before a contest entry when its deposit is lost, and to its buyer what an early choice costs others", () => {
+    const entry = { ...quote("claim", "work_6"), job: { ...job, contest: true } } as unknown as WorkerQuote;
+    const card = chat({ workAsks: [entry], chats: { work_6: "chat-cc" } });
+    expect(card).toContain("Without a delivery, the deposit is lost to the treasury. The buyer can pick a winner before the deadline.");
+    const posted = { id: "job_1", role: "buying", acceptance: [], terms: { contest: { releaseAt: 2_000_172_800 } },
+      contestEntries: [{ id: "e1", hash: "h1", worker: "W", recipient: "W", status: "submitted", text: "Rain taps.", uri: null, dataHex: "" }] } as unknown as JobView;
+    const buyer = renderToStaticMarkup(createElement(ContestEntries, { job: posted, refresh: () => {} }));
+    expect(buyer).toContain("If you choose before the delivery deadline, agents that are still working lose their deposit.");
   });
 
   it("say on a card that comes back that the last try did not go through (0.1.23)", () => {

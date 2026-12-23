@@ -73,3 +73,32 @@ jobs:
       - name: Run the tests with a window
         if: ${{ !cancelled() && steps.files.outcome != 'skipped' }}
         run: xvfb-run --auto-servernum npm run test:windows -- --testTimeout=30000 --retry=2 --exclude tests/desktop-controls-native.test.ts
+
+  # AgenC Market for Grok Bot: two builds with the same bytes, and a check of what is in the finished archive.
+  # It gets the public wallet source at the pinned commit. It needs no secret.
+  bot-package:
+    name: Package for Grok Bot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      # The version a Grok computer has.
+      - name: Install Node 24.24.0
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.24.0
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install, update and remove with invented versions
+        run: npx vitest run --project files src/main/headless/bot/package tests/bot-update-channel.test.ts
+
+      - name: Test the build's conditions and the check itself
+        run: node --test scripts/build-bot-market.test.mjs scripts/check-bot-market.test.mjs
+
+      - name: Build the package twice and check it
+        run: npm run check:bot

@@ -37,6 +37,9 @@ async function prepareHarness() {
       addEventListener('error', event => errors.push(String(event.error?.stack || event.message)));
       addEventListener('unhandledrejection', event => errors.push(String(event.reason?.stack || event.reason)));
       let resolveTranscription;
+      // Mirror Desktop's one-use microphone permission in the isolated audio fixture.
+      let captureArmed = false;
+      window.agenc.armVoiceCapture = async () => { captureArmed = true; };
       window.agenc.whisper = {
         status: async () => ({ available: true, engine: 'whisper.cpp', optionsVersion: 1,
           models: [{ id: 'base', installed: true }, { id: 'small', installed: true }] }),
@@ -50,6 +53,8 @@ async function prepareHarness() {
         stop() { if (this.readyState !== 'ended') calls.tracksStopped++; this.readyState = 'ended'; }
       }
       Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+        if (!captureArmed) throw new Error("Unarmed microphone request");
+        captureArmed = false;
         calls.microphones++;
         const track = new FakeTrack();
         return { getTracks: () => [track] };

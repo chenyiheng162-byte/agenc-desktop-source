@@ -5,6 +5,7 @@ import { connectionErrorMessage } from "../../../../shared/connections.js";
 import { useBrowserSuspension } from "../../useBrowserSuspension.js";
 import { Select } from "../Select.js";
 import { PROVIDER_CATALOG } from "../../providerCatalog.js";
+import { spellOutHidden } from "../../../../shared/exactText.js";
 import { modelsForProvider } from "../../modelCatalog.js";
 import closeAsset from "./assets/telegram-close.svg";
 import telegramMark from "./assets/telegram-mark.svg";
@@ -261,7 +262,7 @@ export function TelegramAgentsDialog({ projectCwd, onClose, onOpenSettings }: {
           : pairing ? <section className="telegram-account-setup"><span className="telegram-eyebrow">Step 2 of 2 · Link account</span>
             <h3>{expired ? "This account link expired" : pairing.candidate ? "Is this your Telegram account?" : "Link your Telegram account"}</h3>
             {expired ? <p>Create a new one-time link to continue. The previous link can no longer be confirmed.</p>
-              : pairing.candidate ? <><p>Only confirm an account you recognize. It will be the only private account with access.</p><div className="telegram-candidate"><strong>{pairing.candidate.displayName}</strong><p>{pairing.candidate.username ? `@${pairing.candidate.username} · ` : ""}Account ID {pairing.candidate.userId}</p></div></>
+              : pairing.candidate ? <><p>Only confirm an account you recognize. It will be the only private account with access.</p><div className="telegram-candidate"><strong>{spellOutHidden(pairing.candidate.displayName)}</strong><p>{pairing.candidate.username ? `@${pairing.candidate.username} · ` : ""}Account ID {pairing.candidate.userId}</p></div></>
               : <><p>Open your agent in Telegram and tap Start, then confirm the account here.</p><div className="telegram-pairing">{pairedQr && <img src={pairedQr} width="120" height="120" alt="Scan to open this one-time Telegram account link" />}<div><strong>Waiting for your account…</strong><small>Expires in {Math.max(0, Math.ceil((Date.parse(pairing.expiresAt) - now) / 1000))} seconds</small><div className="telegram-actions"><button type="button" disabled={busy || !pairedUrl} onClick={() => open(pairedUrl)}>Open Telegram</button><button type="button" disabled={busy || !pairedUrl} onClick={() => void act(async () => { if (pairedUrl) await window.agenc.clipboardWrite(pairedUrl); }, "Account link copied.")}>Copy link</button></div></div></div></>}
             <div className="telegram-actions"><button type="button" disabled={busy} onClick={() => void act(async () => { accept(await window.agenc.telegramAgentsPairCancel({ agentId: selected.agentId, challengeId: pairing.challengeId })); }, "Account link cancelled.")}>{pairing.candidate && !expired ? "Reject account" : "Cancel link"}</button>
               {expired ? <button type="button" disabled={busy} onClick={() => void act(() => beginPair(selected))}>Create new link</button>

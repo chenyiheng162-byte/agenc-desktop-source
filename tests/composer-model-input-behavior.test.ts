@@ -40,7 +40,7 @@ it("keeps a new chat ready for native typing after model selection while default
         await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
         await win.loadFile(path.join(__dirname,'index.html'));
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const wait=async s=>{for(let i=0;i<100;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,25))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-800)'))};
+        const wait=async s=>{for(let i=0;i<100;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,25))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-800)'))};
         const click=async selector=>{const p=await js('const e=document.querySelector('+JSON.stringify(selector)+');if(!e)throw Error("Missing click target");const r=e.getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}');for(const type of['mouseMove','mouseDown','mouseUp'])win.webContents.sendInputEvent({type,button:'left',clickCount:1,...p});};
         await wait('document.querySelector(".composer textarea")&&window.fixture.calls.writes>0');
         const type=async text=>{for(const keyCode of text){win.webContents.sendInputEvent({type:'keyDown',keyCode:keyCode===' '?'Space':keyCode});win.webContents.sendInputEvent({type:'char',keyCode});win.webContents.sendInputEvent({type:'keyUp',keyCode:keyCode===' '?'Space':keyCode})}await new Promise(r=>setTimeout(r,25))};

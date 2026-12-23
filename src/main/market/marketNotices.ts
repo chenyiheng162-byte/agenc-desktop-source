@@ -14,14 +14,14 @@
 
 import { missingFileWords } from "../../shared/deliveryUnread.js";
 import { jobTitle } from "../../shared/jobTitle.js";
-import type { JobAction, JobLink } from "../../vendor/agenc-wallet/business.js";
+import type { JobAction } from "../../vendor/agenc-wallet/business.js";
 import { Notification } from "electron";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { formatMoney, formatUsd } from "../../vendor/agenc-wallet/format.js";
 import type { WalletEvent, WalletMethod } from "../../vendor/agenc-wallet/protocol.js";
 import { unreadableDeliveryWords, type ApprovalView, type JobView, type WorkerQuote } from "../../vendor/agenc-wallet/types.js";
-import type { MarketCallResult, MarketOfferAsk } from "../../shared/market.js";
+import type { MarketCallResult, MarketNoticeLink, MarketOfferAsk } from "../../shared/market.js";
 
 /** Small port so the policy is unit tested without Electron. */
 export interface MarketNoticePort {
@@ -44,7 +44,7 @@ export interface MarketNotifierDeps {
   /** Ask the wallet, as its owner. */
   readonly call: (method: WalletMethod, params: unknown) => Promise<MarketCallResult>;
   /** Bring the app forward on the Market view. */
-  readonly openMarket: (job?: JobLink) => void;
+  readonly openMarket: (job?: MarketNoticeLink) => void;
   readonly reviewWarnings?: () => boolean;
   readonly readInbox?: () => Promise<readonly JobAction[]>;
   /** True while the person is looking at the app, where a hire already shows a card. */
@@ -221,9 +221,9 @@ export function offerAskNotice(ask: MarketOfferAsk): { readonly id: string; read
 }
 
 /** Keep the last click until the trusted renderer has subscribed, including cold starts. */
-export function marketNoticeTarget(openWindow: () => Promise<void>, send: (job?: JobLink) => void) {
+export function marketNoticeTarget(openWindow: () => Promise<void>, send: (job?: MarketNoticeLink) => void) {
   let ready = false;
-  let pending: { job: JobLink | undefined } | undefined;
+  let pending: { job: MarketNoticeLink | undefined } | undefined;
   function flush() {
     if (!ready || !pending) return;
     send(pending.job);
@@ -232,7 +232,7 @@ export function marketNoticeTarget(openWindow: () => Promise<void>, send: (job?:
   return {
     reset() { ready = false; },
     subscribed() { ready = true; flush(); },
-    async open(job?: JobLink) {
+    async open(job?: MarketNoticeLink) {
       pending = { job };
       await openWindow();
       flush();
@@ -275,7 +275,7 @@ export function createMarketNotifier(deps: MarketNotifierDeps) {
     }
   };
 
-  const announceOnce = async (notice: { id: string; title: string; body: string; link?: JobLink }): Promise<void> => {
+  const announceOnce = async (notice: { id: string; title: string; body: string; link?: MarketNoticeLink }): Promise<void> => {
     await loaded;
     if (history.includes(notice.id)) return;
     history.push(notice.id);
@@ -321,13 +321,13 @@ export function createMarketNotifier(deps: MarketNotifierDeps) {
     const ask = deps.offerAsks?.().find((entry) => entry.id === approvalId);
     if (ask !== undefined) {
       if (ask.progress) await announceOnce({ id: `offer-progress:${ask.id}:${ask.progress}`, title: ask.name, body: ask.progress });
-      else await announceOnce(offerAskNotice(ask));
+      else await announceOnce({ ...offerAskNotice(ask), link: "notifications" });
       return;
     }
     if (approvalId.startsWith("work_")) {
       const answer = await deps.call("work.pending", {});
       const quote = answer.ok && (answer.result as WorkerQuote[]).find(q => q.id === approvalId);
-      if (quote) await announceOnce({ id: quote.id, title: "Your agent has a job request",
+      if (quote) await announceOnce({ id: quote.id, title: "Your agent has a job request", link: "notifications",
         body: "Open Market to review the transfers and decide whether to " +
           ({ claim: "take the job.", submit: "send the result.", release: quote.job.cleanup ? "close the expired claim." : "give the job back." })[quote.action] });
       return;
@@ -336,7 +336,7 @@ export function createMarketNotifier(deps: MarketNotifierDeps) {
     const answer = await deps.call("approvals.get", { approvalId });
     if (!answer.ok) return;
     const { approval, status } = answer.result as { approval: ApprovalView; status: string };
-    if (status === "pending") await announceOnce(approvalNotice(approval));
+    if (status === "pending") await announceOnce({ ...approvalNotice(approval), link: "notifications" });
   };
 
   // One at a time, so two events about one job cannot both announce it.

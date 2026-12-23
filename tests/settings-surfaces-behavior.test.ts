@@ -126,7 +126,9 @@ it("keeps all Settings cards rectangular without clipping menus or changing roun
           await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
           await win.loadFile(process.env.SETTINGS_SURFACES_HTML);await pause();const appearances=[],menus=[];
           for(const width of [1100,700])for(const theme of ['','theme-dark','theme-glass','theme-dark theme-glass']){
-            win.setContentSize(width,1000);await js('document.documentElement.className='+JSON.stringify(theme+' platform-mac')+';window.fixture.reset();');await pause();
+            win.setContentSize(width,1000);await js('document.documentElement.className='+JSON.stringify(theme+' platform-mac')+';window.fixture.reset();');
+            // Reset remounts the app. Its entrance scales the bounds returned by getBoundingClientRect.
+            await js('return Promise.all(document.querySelector(".app").getAnimations().filter(a=>a.animationName==="view-in").map(a=>a.finished)).then(()=>true);');
             for(const section of ['General','Profile','Providers','Appearance','Shortcuts','Git','Market','Advanced','About']){
               await click('.settings-nav button',section);
               const state=await js('return window.fixture.snap();');appearances.push({width,theme,section,state});

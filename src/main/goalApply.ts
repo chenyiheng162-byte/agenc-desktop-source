@@ -14,9 +14,12 @@
  *
  * A merge commit is the person's when their git settings name them, and
  * AgenC's otherwise, as a Goal's first commit is (goalGit.ts). The app runs
- * this git with none of its own GIT_* variables (`gitIn`).
+ * this git guarded and with none of its own GIT_* variables (`gitIn`), and
+ * not at all while the project's own settings name a program for it to run or
+ * place the project's files in another folder.
  */
-import { AGENC_IDENTITY, CONFIGURED_IDENTITY_ONLY } from "./goalGit.js";
+import { checkoutRefusal } from "./gitConfigGuard.js";
+import { AGENC_IDENTITY, CONFIGURED_IDENTITY_ONLY, settingsIn } from "./goalGit.js";
 
 export type GoalGit = (args: readonly string[]) => Promise<{ readonly stdout: string }>;
 
@@ -63,19 +66,38 @@ function listFiles(files: readonly string[]): string {
 }
 
 export async function applyGoalRun(
-  input: { readonly runId: string; readonly commit?: string | null },
+  input: { readonly runId: string; readonly commit?: string | null; readonly cwd: string },
   git: GoalGit,
 ): Promise<GoalApplyResult> {
   if (!RUN_ID.test(input.runId)) {
     return { ok: false, reason: "invalid-run", message: "This is not a Goal run the app can apply." };
   }
+  let top: string;
+  let gitDir: string;
   try {
-    await git(["rev-parse", "--show-toplevel"]);
+    [top = "", gitDir = ""] = (await git(["rev-parse", "--show-toplevel", "--absolute-git-dir"])).stdout.split(/\r?\n/);
   } catch {
     return {
       ok: false,
       reason: "not-a-repository",
       message: "The project folder is no longer a git repository, so the change cannot be applied here.",
+    };
+  }
+  const elsewhere = await checkoutRefusal(input.cwd, top, gitDir);
+  if (elsewhere !== null) {
+    return { ok: false, reason: "failed", message: `${elsewhere}, so AgenC did not apply the change.` };
+  }
+
+  // From here on git reads and writes what the project holds, which can run its filters and merge drivers.
+  const refusal = await settingsIn(git).then(
+    ({ program }) => program === null ? null : `name a program for git to run (${program})`,
+    () => "could not be read",
+  );
+  if (refusal !== null) {
+    return {
+      ok: false,
+      reason: "failed",
+      message: `This project's own git settings ${refusal}, so AgenC did not apply the change. Merge it yourself with git merge refs/agenc/runs/${input.runId}.`,
     };
   }
 
@@ -114,7 +136,8 @@ export async function applyGoalRun(
 
   // Porcelain lines are "XY path": two status columns (either may be a
   // space) and a space, so the path starts at column 3. Never trim first.
-  const status = await git(["status", "--porcelain", "--untracked-files=no"]);
+  // A submodule counts when its commit moved; git does not look inside it.
+  const status = await git(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"]);
   const changed = status.stdout
     .split(/\r?\n/)
     .filter((line) => line.length > 3)

@@ -315,6 +315,7 @@ export interface RunStartParams extends JsonObject {
   readonly envOverrides?: { readonly [key: string]: string };
   /** The engineering goal / issue text driving the change. */
   readonly goal: string;
+  readonly lightMode?: boolean;
   /** Absolute directory inside the target git repository (daemon cwd default). */
   readonly cwd?: string;
   readonly model?: string;

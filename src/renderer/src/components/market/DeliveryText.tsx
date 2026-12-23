@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { TextWithLinks } from "./parts.js";
 
 /** Provider text is selectable as delivered, including addresses and markup characters. */
@@ -35,9 +36,9 @@ export function DeliveryAddresses({ addresses }: { readonly addresses: readonly 
       <summary>Details</summary>
       {addresses.map((address) => (
         <div key={address}>
-          <p className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {address}</p>
+          <p className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {shownWords(address)}</p>
           <div className="market-actions">
-            <button type="button" className="market-button" aria-label={`Copy address ${address}`}
+            <button type="button" className="market-button" aria-label={`Copy address ${shownWords(address)}`}
               onClick={() => void copy(address)}>Copy address</button>
             <span className="market-muted" role="status">
               {outcome?.address !== address ? "" : outcome.copied ? "Address copied" : "Could not copy the address"}

@@ -10,8 +10,9 @@ const errors: Readonly<Record<ProviderBalanceError, string>> = {
   timeout: "The balance check timed out. Try again later.",
   network: "The balance service could not be reached. Try again later.",
   invalid_response: "The balance response was not recognized. Check the provider's billing page.",
-  secure_storage: "The saved key could not be read. Unlock your keychain or save it again.",
+  secure_storage: "The saved key does not open. Nothing was deleted. Save it again with Update key.",
   custom_endpoint: "This provider points to another server, so its key is not sent for a balance check.",
+  config_unreadable: "config.toml cannot be read, so AgenC does not know which server this key is for. It is not sent for a balance check.",
 };
 
 const errorLabels: Readonly<Record<ProviderBalanceError, string>> = {
@@ -20,8 +21,9 @@ const errorLabels: Readonly<Record<ProviderBalanceError, string>> = {
   timeout: "Check timed out · try again",
   network: "Balance service unreachable",
   invalid_response: "Balance response not recognized",
-  secure_storage: "Saved key could not be read",
+  secure_storage: "Saved key does not open",
   custom_endpoint: "Not checked · custom endpoint",
+  config_unreadable: "Not checked · config.toml unreadable",
 };
 
 function balanceLabel(snapshot: ProviderBalanceSnapshot): string {

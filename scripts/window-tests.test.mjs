@@ -48,3 +48,9 @@ test("this project's window tests are known, and the two groups are what the com
   assert.match(scripts["test:files"], /--project files --fileParallelism/);
   assert.match(scripts["test:windows"], /--project windows$/);
 });
+
+test("the page without a window and the headless Market have their tests in a command", () => {
+  const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const file of ["web", "headless-market", "headless-chat"]) assert.ok(scripts["test:web"]?.includes(`scripts/${file}.test.mjs`), file);
+  assert.ok(scripts["test:packaging"].includes("src/main/headless/chat-cards/index.test.mjs"));
+});

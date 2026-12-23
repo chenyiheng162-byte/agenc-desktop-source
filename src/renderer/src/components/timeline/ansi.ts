@@ -10,14 +10,40 @@ function indexedColor(n: number): string | undefined {
   const c = n - 16;
   return `rgb(${cube[Math.floor(c / 36)]}, ${cube[Math.floor(c / 6) % 6]}, ${cube[c % 6]})`;
 }
+// An unfinished command in a log can be followed by ordinary output. Keep
+// complete control strings opaque, including their line breaks. Recover at a
+// new line only when another command or the end of the buffer cuts one short.
+function withoutControlStrings(text: string): string {
+  const parts: string[] = [];
+  let cursor = 0;
+  let open = "";
+  const tokens = /\x1b[\]PX^_\\]|[\x07\x90\x98\x9c-\x9f]/g;
+  const append = (end: number) => {
+    const chunk = text.slice(cursor, end);
+    // A broken closing quote can leave a lone U+009D without an OSC command.
+    const stray = open === "\x9d" && !/^\d*;/.test(chunk);
+    const from = open && !stray ? chunk.search(/[\r\n]/) : 0;
+    if (from >= 0) parts.push(chunk.slice(from));
+  };
+  for (const token of text.matchAll(tokens)) {
+    const at = token.index!;
+    const code = token[0];
+    const closes = code === "\x07" || code === "\x9c" || code === "\x1b\\";
+    if (!open || !closes) append(at);
+    cursor = at + code.length;
+    open = closes ? "" : code;
+  }
+  append(text.length);
+  return parts.join("");
+}
+
 /** SGR only. OSC links, terminal commands and other control bytes never become
  * markup or actions. This is a text viewer, not an interactive PTY. */
 export function ansiSpans(text: string): AnsiSpan[] {
   const spans: AnsiSpan[] = [];
   let style: CSSProperties = {};
-  // Strip complete or unfinished OSC strings, including OSC 8 hyperlinks.
-  const safe = text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, "");
-  const escapes = /\x1b\[([0-?]*)([ -/]*)([@-~])|\x1b\[[0-?]*$|\x1b[^[]?/g;
+  const safe = withoutControlStrings(text);
+  const escapes = /(?:\x1b\[|\x9b)([0-?]*)([ -/]*)([@-~])|(?:\x1b\[|\x9b)[0-?]*[ -/]*$|\x1b[ -/]*[0-~]?/g;
   let cursor = 0;
   const append = (value: string) => {
     const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "");

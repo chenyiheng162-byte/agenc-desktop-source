@@ -431,7 +431,7 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
       await settle(2_000);
       expect(view.text()).toContain("Someone else took this job.");
       expect(buttonNamed(dom, "Get a new price")).toBeUndefined();
-      expect(dom.document.querySelector(".market-count")?.textContent).toBe("0");
+      expect(dom.document.querySelector(".market-waiting")?.querySelector(".market-count")?.textContent).toBe("0");
       await press("Dismiss");
       expect(dom.document.querySelector(".market-wait-row")).toBeNull();
       expect(attempts).toBe(2);
@@ -449,6 +449,23 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
       await settle(1_000);
       expect(view.text()).toContain("hand it in again");
       expect(buttonNamed(dom, "Get a new price")).toBeUndefined();
+    } finally { await view.unmount(); }
+  });
+
+  it("shows one count on the tab and over the list after a card ran out", async () => {
+    const { state, emit } = wallet();
+    const old = state.pending[0]!;
+    old.job = { ...old.job, proposal: true, ownDeliveryText: "Proposal" };
+    old.expiresAt = Date.now() + 4_000;
+    const view = await mount();
+    const count = (id: string) => Number(dom.document.querySelector(`[id="${id}"]`)!.querySelector(".market-count")!.textContent || 0);
+    try {
+      expect([count("market-tab-notifications"), count("market-needs-title")]).toEqual([1, 1]);
+      // Only the agent can hand it in again: the row stays, but it asks nothing of the person.
+      await settle(5_000);
+      emit("work_1");
+      await settle(500);
+      expect([count("market-tab-notifications"), count("market-needs-title")]).toEqual([0, 0]);
     } finally { await view.unmount(); }
   });
 
@@ -491,37 +508,92 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
     } finally { await act(async () => root.unmount()); }
   });
 
-  it("keeps the changing queue below Hire and the same jump button above the focused request", async () => {
+  it("keeps Notifications above Hire without moving the draft or losing an open review", async () => {
     const { state, emit } = wallet();
     state.pending = [];
     const view = await mount();
-    await press("Hire");
-    await press("Post a request");
-    const field = dom.document.querySelector(".market-post")!.querySelector("textarea")!;
-    field.focus();
-    const jump = dom.document.querySelector(".market-wait-jump")!;
-    expect(jump.hasAttribute("disabled")).toBe(true);
-    for (const count of [1, 2, 0, 1]) {
-      state.pending = Array.from({ length: count }, (_, i) => submitQuote("work_" + i));
-      emit("work_0");
-      await settle(2_000);
-      expect(dom.document.activeElement).toBe(field);
+    const tab = dom.document.querySelector('[id="market-tab-notifications"]')!;
+    const inbox = dom.document.querySelector('[id="market-place-notifications"]')!;
+    const openInbox = () => act(async () => { tab.dispatchEvent(new MiniEvent("click")); });
+    try {
+      expect(dom.document.querySelector(".market-nav")!.querySelectorAll("button").map(button =>
+        button.querySelector(".market-nav-label")?.textContent)).toEqual(["Home", "Hire", "Jobs", "Notifications"]);
+      expect(tab.getAttribute("aria-controls")).toBe(inbox.getAttribute("id"));
+      expect(inbox.getAttribute("aria-labelledby")).toBe(tab.getAttribute("id"));
+      expect(tab.hasAttribute("disabled")).toBe(false);
+      await openInbox();
+      expect(inbox.hasAttribute("hidden")).toBe(false);
+      expect(inbox.textContent).toContain("all caught up");
+      await press("Hire");
+      await press("Post a request");
+      const field = dom.document.querySelector(".market-post")!.querySelector("textarea")!;
+      field.focus();
+      for (const count of [1, 2, 0, 1]) {
+        state.pending = Array.from({ length: count }, (_, i) => submitQuote("work_" + i));
+        emit("work_0");
+        await settle(2_000);
+        expect(dom.document.activeElement).toBe(field);
+        expect(dom.document.querySelector(".market-post")!.querySelector("textarea")).toBe(field);
+        expect(dom.document.querySelector('[id="market-tab-notifications"]')).toBe(tab);
+        expect(tab.querySelector(".market-count")?.textContent).toBe(count ? String(count) : "");
+        expect(inbox.hasAttribute("hidden")).toBe(true);
+        expect(inbox.querySelectorAll(".market-wait-row")).toHaveLength(count);
+        expect(dom.document.querySelectorAll(".market-nav,.market-subtitle,.market-post,.market-waiting")
+          .map(el => el.getAttribute("class"))).toEqual([
+            "market-nav", "market-subtitle", "market-post", ...(count ? ["market-needs market-waiting"] : []),
+          ]);
+      }
+      await openInbox();
+      expect(tab.getAttribute("aria-selected")).toBe("true");
+      await press("Review");
+      await press("Home");
+      expect(inbox.hasAttribute("hidden")).toBe(true);
+      await openInbox();
+      expect(inbox.querySelector(".market-wait-details")!.hasAttribute("hidden")).toBe(false);
+      expect(dom.document.querySelectorAll(".market-waiting")).toHaveLength(1);
+      await press("Hire");
       expect(dom.document.querySelector(".market-post")!.querySelector("textarea")).toBe(field);
-      expect(dom.document.querySelector(".market-wait-jump")).toBe(jump);
-      expect(jump.textContent).toContain(String(count));
-      const order = dom.document.querySelectorAll(".market-wait-jump,.market-post,.market-waiting");
-      expect(order.map(el => el.getAttribute("class"))).toEqual([
-        "market-link market-wait-jump", "market-post", ...(count ? ["market-needs market-waiting"] : []),
-      ]);
-    }
-    await act(async () => { jump.dispatchEvent(new MiniEvent("click")); });
-    expect(dom.document.activeElement).toBe(dom.document.querySelector('[id="market-needs-title"]'));
-    await press("Review");
-    await press("Home");
-    expect(dom.document.querySelector(".market-wait-details")!.hasAttribute("hidden")).toBe(false);
-    expect(dom.document.querySelectorAll(".market-waiting")).toHaveLength(1);
-    expect(state.decides).toEqual([]);
-    await view.unmount();
+      expect(state.decides).toEqual([]);
+    } finally { await view.unmount(); }
+  });
+
+  it("goes to the card that Review submission makes, but not after the person left Jobs", async () => {
+    // The DOM of this test delivers its own events only.
+    vi.stubGlobal("Event", MiniEvent);
+    const { state } = wallet();
+    state.pending = [];
+    const bridge = dom.window.agenc as { marketCall: (method: string, params: Record<string, unknown>) => Promise<unknown> };
+    const call = bridge.marketCall;
+    let made = 0;
+    let checked: () => void = () => {};
+    bridge.marketCall = async (method, params) => {
+      if (method === "work.list") return { ok: true, result: { held: submitQuote("held").job, jobs: [], next: null } };
+      if (method !== "work.quote") return call(method, params);
+      await new Promise<void>(resolve => { checked = resolve; });
+      state.pending = [submitQuote(`work_${++made}`)];
+      return { ok: true, result: state.pending[0] };
+    };
+    const view = await mount();
+    const selected = () => dom.document.querySelectorAll('[role="tab"]').filter(tab => tab.getAttribute("aria-selected") === "true").map(tab => tab.getAttribute("id"));
+    const inbox = dom.document.querySelector('[id="market-place-notifications"]')!;
+    try {
+      await press("Browse open jobs");
+      await press("Review submission");
+      expect(selected()).toContain("market-tab-jobs");
+      await act(async () => { checked(); });
+      await settle(300);
+      expect(selected()).toContain("market-tab-notifications");
+      expect(inbox.querySelectorAll(".market-wait-row")).toHaveLength(1);
+      expect(dom.document.activeElement.getAttribute("id")).toBe("market-tab-notifications");
+      // Back on Jobs, asked once more, and gone to Home while the wallet still checks.
+      await act(async () => { dom.document.querySelector('[id="market-tab-jobs"]')!.dispatchEvent(new MiniEvent("click")); });
+      await press("Review submission");
+      await press("Home");
+      await act(async () => { checked(); });
+      await settle(300);
+      expect(made).toBe(2);
+      expect(selected()).toContain("market-tab-home");
+    } finally { await view.unmount(); }
   });
 
   it("expires only the confirmed submission banner, including across trips away from Market", async () => {

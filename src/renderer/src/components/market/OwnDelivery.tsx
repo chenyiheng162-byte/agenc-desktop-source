@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { MarketError, marketCall } from "../../market.js";
+import { MarketError, marketCall, showMadeCard } from "../../market.js";
 import { readHeldPart } from "./HeldResult.js";
 import { verifyFileBytes } from "./readDeliveryPart.js";
 import { ActionError, useAction } from "./parts.js";
@@ -45,12 +45,12 @@ export function OwnDelivery({ agentId, task, claimId, previousTextHash, refresh,
             } catch (error) {
               refresh();
               if (!(error instanceof MarketError) || ["NETWORK", "BUSY", "INTERNAL"].includes(error.code))
-                throw new Error("Saved. Market could not verify the submission card. Check Jobs and Waiting for you before trying again.");
+                throw new Error("Saved. Market could not verify the submission card. Check Jobs and Notifications before trying again.");
               const next = error.code === "PRICE_CHANGED" ? error.message : `Review the saved result in Jobs. ${error.message}`;
               throw new Error(`Saved. No submission card was created. ${next}`);
             }
             onClose();
-          })}>
+          }).then(showMadeCard)}>
           Review submission
         </button>
         {previousTextHash && <button type="button" className="market-button" disabled={stale || action.busy}

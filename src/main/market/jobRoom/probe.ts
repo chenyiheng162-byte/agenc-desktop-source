@@ -170,7 +170,9 @@ async function checkRoom(host: RoomHost, assets: RoomAssets, scratchDir: string,
   // The folder the rooms are kept in sits in the app's own data.
   const hostData = dirname(scratchDir);
   // A program on the real computer that the room must not be able to see.
-  const marked = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)", token], { stdio: "ignore" });
+  const marked = spawn(host.node?.command ?? process.execPath, ["-e", "setTimeout(() => {}, 120000)", token],
+    { stdio: "ignore", env: host.node?.env ?? process.env });
+  marked.once("error", error => { failure ??= error.message; });
   // A secret in this program's own environment, as a key would be.
   const hadSecret = process.env[PROBE_SECRET_NAME];
   process.env[PROBE_SECRET_NAME] = secret;
