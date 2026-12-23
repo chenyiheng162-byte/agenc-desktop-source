@@ -2,6 +2,7 @@
 
 import { stageWindowsSandbox } from "./stage-windows-sandbox.mjs";
 import { assertPinnedCoreSource } from "./private-core-source-identity.mjs";
+import { replacePrivateNode } from "./private-core-node.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -631,6 +632,7 @@ export async function stagePrivateCoreRuntime({
   sourceRuntimePath,
   sourcePinPath,
   sourceAttestationPath,
+  privateNode,
 }) {
   const archive = requireRegularFile(resolve(artifactPath), "runtime archive");
   const metadata = readMetadata(resolve(metadataPath));
@@ -710,6 +712,7 @@ export async function stagePrivateCoreRuntime({
     ) {
       throw new Error("private Node identity does not match runtime artifact metadata");
     }
+    const nodeProgram = privateNode === undefined ? undefined : replacePrivateNode({ staging, metadata, ...privateNode });
 
     if (metadata.bins.nodeLibrary !== undefined) {
       const nodeLibrary = safeDestination(staging, metadata.bins.nodeLibrary, "Node library path");
@@ -763,6 +766,7 @@ export async function stagePrivateCoreRuntime({
             },
           }
         : {}),
+      ...(nodeProgram === undefined ? {} : { nodeProgram }),
       bins: metadata.bins,
       integrity,
     };

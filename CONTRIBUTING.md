@@ -30,7 +30,7 @@ This repository gets one commit per release, made from our private development r
 
 ## Set up and check
 
-You need Node 26.5.0 and npm 11.
+You need Node 26.15.1 and npm 11.
 
 ```sh
 npm ci --strict-allow-scripts

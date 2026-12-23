@@ -104,6 +104,7 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
   console.log(`[desktop-update] ${target}: ${updateChannel.summary}`);
   const runtime = await import("./stage-private-core-runtime.mjs");
   const release = await import("./fetch-private-core-runtime.mjs");
+  const node = await import("./private-core-node.mjs");
   const releasePinPath = join(projectRoot, "packaging", "private-core-release.json");
   const sourcePinPath = join(projectRoot, "packaging", "private-core-source.json");
   const sourceAttestationPath = resolve(
@@ -155,6 +156,7 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
   ) {
     throw new Error("private Core artifact is not the release-pinned selection");
   }
+  const nodePin = node.readNodePin(join(projectRoot, node.NODE_PIN));
   const destination = join(resourcesDirectory(context), runtime.PRIVATE_CORE_DIRECTORY);
   const staged = await runtime.stagePrivateCoreRuntime({
     artifactPath: selected.artifactPath,
@@ -165,10 +167,14 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
     sourceRuntimePath: process.env.AGENC_CORE_RUNTIME_SOURCE_DIR,
     sourcePinPath,
     sourceAttestationPath,
+    privateNode: {
+      pin: nodePin,
+      archivePath: join(artifactsDirectory, node.nodeDistribution(nodePin, release.platformSlug(platform), arch).file),
+    },
   });
   console.log(
     `[private-core] staged ${staged.manifest?.runtimeVersion ?? staged.metadata.runtimeVersion} ` +
-      `${staged.metadata.platform}-${staged.metadata.arch} at ${destination}`,
+      `${staged.metadata.platform}-${staged.metadata.arch} with Node ${staged.manifest.nodeProgram.nodeVersion} at ${destination}`,
   );
   for (const { path, from, to, integrity } of staged.manifest?.sourceOverlay?.exchangedPackages ?? []) {
     console.log(`[private-core] ${path}: ${from ?? "new"} -> ${to ?? "removed"}${integrity === null ? "" : ` ${integrity}`}`);

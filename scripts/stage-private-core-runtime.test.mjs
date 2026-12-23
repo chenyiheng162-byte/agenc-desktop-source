@@ -13,6 +13,7 @@ import {
   selectRuntimeArtifact,
   stagePrivateCoreRuntime,
 } from "./stage-private-core-runtime.mjs";
+import { NODE_PIN, nodeDistribution, readNodePin, validateNodePin } from "./private-core-node.mjs";
 import { coreSourceTreeSha256 } from "./private-core-source-identity.mjs";
 import { createPrivateCoreBuildAttestation } from "./attest-private-core-build.mjs";
 
@@ -204,6 +205,99 @@ test("selects and stages the exact platform artifact with integrity metadata", a
       "node_modules/.agenc-node/identity.json",
     ],
   );
+});
+
+const NEW_NODE = "v26.15.1";
+
+/** A folder as in the official Node archive, packed, and the pin that names it. */
+function pinnedNode(root, { version = NEW_NODE, abi = "147", program = "official-node\n" } = {}) {
+  const folder = `node-${version}-darwin-arm64`;
+  mkdirSync(join(root, folder, "bin"), { recursive: true });
+  writeFileSync(join(root, folder, "bin", "node"), program, { mode: 0o755 });
+  writeFileSync(join(root, folder, "LICENSE"), "official license\n");
+  writeFileSync(join(root, folder, "CHANGELOG.md"), "not for the app\n");
+  const archivePath = join(root, `${folder}.tar.gz`);
+  const packed = spawnSync("/usr/bin/tar", ["-czf", archivePath, "-C", root, folder], { encoding: "utf8" });
+  assert.equal(packed.status, 0, packed.stderr);
+  return {
+    archivePath,
+    pin: {
+      schemaVersion: 1, nodeVersion: version, nodeMajor: 26, nodeModuleAbi: abi, nodeApiVersion: "10",
+      distributions: { "darwin-arm64": { sha256: sha256(archivePath), bytes: statSync(archivePath).size } },
+    },
+  };
+}
+
+const withNodeFiles = (payload) => {
+  const node = join(payload, "node_modules", ".agenc-node");
+  mkdirSync(join(node, "lib"));
+  writeFileSync(join(node, "lib", "libatomic.so.1"), "library\n");
+  writeFileSync(join(node, "LICENSE"), "older license\n");
+  writeFileSync(join(node, "identity.json"), `${JSON.stringify({
+    schemaVersion: 1, nodeVersion: "v26.5.0", nodeMajor: 26, nodeModuleAbi: "147", nodeApiVersion: "10",
+    executable: "bin/node", executableSha256: "0".repeat(64), executableBytes: 1,
+    license: "LICENSE", licenseSha256: "0".repeat(64), licenseBytes: 1,
+    libatomic: "lib/libatomic.so.1", libatomicSha256: "1".repeat(64), libatomicBytes: 8,
+  })}\n`);
+};
+
+test("the app gets the pinned Node program with its license and identity", async (context) => {
+  const value = fixture({ prepare: withNodeFiles });
+  context.after(() => rmSync(value.root, { recursive: true, force: true }));
+  const destination = join(value.root, "staged");
+  const { pin, archivePath } = pinnedNode(value.root);
+  await stagePrivateCoreRuntime({
+    artifactPath: value.artifactPath, metadataPath: value.metadataPath, destination,
+    expectedPlatform: "darwin", expectedArch: "arm64", privateNode: { pin, archivePath },
+  });
+  const node = join(destination, "node_modules", ".agenc-node");
+  assert.equal(readFileSync(join(node, "bin", "node"), "utf8"), "official-node\n");
+  assert.equal(statSync(join(node, "bin", "node")).mode & 0o777, 0o755);
+  assert.equal(readFileSync(join(node, "LICENSE"), "utf8"), "official license\n");
+  assert.equal(readFileSync(join(node, "lib", "libatomic.so.1"), "utf8"), "library\n");
+  assert.deepEqual(readdirSync(node).sort(), ["LICENSE", "bin", "identity.json", "lib"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(node, "identity.json"), "utf8")), {
+    schemaVersion: 1, nodeVersion: NEW_NODE, nodeMajor: 26, nodeModuleAbi: "147", nodeApiVersion: "10",
+    executable: "bin/node", executableSha256: sha256(join(node, "bin", "node")), executableBytes: 14,
+    license: "LICENSE", licenseSha256: sha256(join(node, "LICENSE")), licenseBytes: 17,
+    libatomic: "lib/libatomic.so.1", libatomicSha256: "1".repeat(64), libatomicBytes: 8,
+  });
+  const manifest = JSON.parse(readFileSync(join(destination, "runtime-manifest.json"), "utf8"));
+  assert.deepEqual(manifest.nodeProgram, {
+    nodeVersion: NEW_NODE, archiveSha256: pin.distributions["darwin-arm64"].sha256, replacedVersion: "v26.5.0",
+  });
+  assert.equal(manifest.integrity.find(({ path }) => path.endsWith("identity.json")).sha256, sha256(join(node, "identity.json")));
+});
+
+for (const [name, change, expected] of [
+  ["an archive with other bytes", ({ archivePath }) => writeFileSync(archivePath, "x", { flag: "a" }), /not the pinned official archive/],
+  ["a Node with another module interface", ({ pin }) => { pin.nodeModuleAbi = "148"; }, /module version 147, the pinned Node has 148/],
+  ["a target without a pin", ({ pin }) => { pin.distributions = {}; }, /no Node v26\.15\.1 for darwin-arm64/],
+  ["a pin older than the archive", ({ pin }) => { pin.nodeVersion = "v26.4.9"; }, /already has Node v26\.5\.0, newer than the pinned v26\.4\.9/],
+]) {
+  test(`does not stage ${name}`, async (context) => {
+    const value = fixture({ prepare: withNodeFiles });
+    context.after(() => rmSync(value.root, { recursive: true, force: true }));
+    const privateNode = pinnedNode(value.root);
+    change(privateNode);
+    const destination = join(value.root, "staged");
+    await assert.rejects(stagePrivateCoreRuntime({
+      artifactPath: value.artifactPath, metadataPath: value.metadataPath, destination,
+      expectedPlatform: "darwin", expectedArch: "arm64", privateNode,
+    }), expected);
+    assert.equal(existsSync(destination), false);
+  });
+}
+
+test("the checked-in Node pin names the official archives of the apps we build", () => {
+  const pin = readNodePin(fileURLToPath(new URL(`../${NODE_PIN}`, import.meta.url)));
+  for (const [platform, arch] of [["linux", "x64"], ["darwin", "arm64"]]) {
+    const { file, url } = nodeDistribution(pin, platform, arch);
+    assert.equal(url, `https://nodejs.org/dist/${pin.nodeVersion}/node-${pin.nodeVersion}-${platform}-${arch}.tar.gz`);
+    assert.equal(url.endsWith(file), true);
+  }
+  assert.throws(() => nodeDistribution(pin, "win", "x64"), /for win-x64/);
+  assert.throws(() => validateNodePin({ ...pin, nodeMajor: 24 }), /pin of Core's Node program is invalid/);
 });
 
 test("rejects an archive whose bytes do not match signed metadata", async (context) => {
