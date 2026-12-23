@@ -144,7 +144,7 @@ export function checkPost(scope: string, shown: SavedPosts) {
       const row = list.rows.find(item => item.revision === pending.revision);
       if (!matches(pending, row, result.job)) throw new ListError(UNCERTAIN);
       if (result.job.status === "needs_approval" && (result.status === "expired" || result.status === "declined"))
-        throw new ListError("This job still needs approval. Check Waiting for you.");
+        throw new ListError("This job still needs approval. Check Notifications.");
       if (approved && result.job.status === "failed")
         throw new ListError("Market reports a failure. Check Jobs before repeating this request.");
       if (approved && result.job.status === "refunded")
@@ -265,7 +265,7 @@ export function postAll(scope: string, shown: SavedPosts, current: () => boolean
           if (matches(purchase, row, job) && confirmed(job)) result = { ...row, posted: true };
         } catch (error) {
           if (error instanceof MarketError && error.code === "NOT_ENOUGH_MONEY" && await hasSavedPurchase(purchase.jobId))
-            return "The balance is too low. Check Waiting for you and Jobs before posting again.";
+            return "The balance is too low. Check Notifications and Jobs before posting again.";
           const reason = refusal(error);
           if (reason) result = { ...row, problem: reason };
         }

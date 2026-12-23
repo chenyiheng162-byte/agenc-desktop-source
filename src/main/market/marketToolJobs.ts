@@ -25,6 +25,7 @@ import type { WalletClient } from "../../vendor/agenc-wallet/socket-client.js";
 import type { JobStatus, JobView } from "../../vendor/agenc-wallet/types.js";
 import { decidedUnread, unreadChatWords } from "../../shared/deliveryUnread.js";
 import { listAllJobs } from "../../shared/marketJobs.js";
+import { ENTRY_TEXTS, JOB_TEXTS } from "./marketWorkAdvice.js";
 
 /** The most of a delivery's text a chat is handed whole: more is the start, and a note. */
 export const CHAT_DELIVERY_MAX_CHARS = 50_000;
@@ -108,8 +109,9 @@ export function readJobsForChat(client: WalletClient): JobReading {
     return {
       ...entry,
       ...(job.previewTruncated === true ? { shortened_in_list: true, list_note: SHORTENED_IN_LIST_NOTE } : {}),
-      // The checks the delivery has to pass, as written when it was asked for.
-      ...(checks.length > 0 ? { acceptance: checks } : {}),
+      // The checks the delivery has to pass, as written when it was asked for. On a job this agent works on, somebody else
+      // wrote them: they stay under `untrusted_request`, where the tool puts them.
+      ...(checks.length > 0 && job.role === "buying" ? { acceptance: checks } : {}),
       ...(partial.has(job.id) && delivery !== null && typeof delivery === "object"
         ? { delivery: { ...(delivery as Record<string, unknown>), untrusted_content_is_partial: true, note: PARTIAL_DELIVERY_NOTE } }
         : {}),
@@ -131,6 +133,12 @@ export function readJobsForChat(client: WalletClient): JobReading {
           next.message = `Your ${listed.recent} most recent jobs, and ${listed.older} older ${listed.older === 1 ? "one that is" : "ones that are"} not finished.`;
         }
       }
+      // A job the agent works on carries its buyer's request and checks.
+      const told = [answer.job, ...(Array.isArray(answer.jobs) ? answer.jobs : [])] as ({ job_id?: unknown } | null | undefined)[];
+      if (told.some((job) => typeof job?.job_id === "string" && seen.get(job.job_id)?.role === "working")) next.job_texts = JOB_TEXTS;
+      // The entries of a contest: on its job, on a page of them, or one read whole.
+      const entries = (part: unknown): boolean => Array.isArray((part as { submissions?: unknown } | null | undefined)?.submissions);
+      if (entries(answer) || told.some(entries) || "entry_id" in answer) next.entry_texts = ENTRY_TEXTS;
       return next as T;
     },
   };

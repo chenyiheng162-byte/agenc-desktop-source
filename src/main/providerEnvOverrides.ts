@@ -115,6 +115,18 @@ export const PROVIDER_SECRET_ENV_NAMES: readonly string[] = Object.freeze([
   ),
 ]);
 
+/**
+ * The names a key is saved under in the app (keystore.ts): every credential
+ * above, and those of two providers Core lists that are not paired here yet
+ * (Venice AI and abliteration.ai). Settings offers no other name.
+ */
+export const PROVIDER_KEY_SLOTS: ReadonlySet<string> = new Set([
+  ...PROVIDER_SECRET_ENV_NAMES,
+  "VENICE_API_KEY",
+  "ABLIT_KEY",
+  "ABLITERATION_API_KEY",
+]);
+
 /** Endpoint settings that travel only with a key from the same environment. */
 export const PROVIDER_ENDPOINT_ENV_NAMES: readonly string[] = Object.freeze([
   ...new Set(
@@ -375,6 +387,23 @@ export function scrubProviderSecrets(
   for (const name of PROVIDER_SECRET_ENV_NAMES) delete scrubbed[name];
   for (const name of additionalSecretNames) delete scrubbed[name];
   return scrubbed;
+}
+
+/** Credentials above that git, GitHub's CLI and Amazon's tools read as well: a push or a pull request can need them. */
+const TOOL_CREDENTIALS: ReadonlySet<string> = new Set([
+  "GITHUB_TOKEN", "GH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+]);
+
+/**
+ * The environment for a program that asks no AI provider anything: git, gh, an installer, a model server, a version
+ * check. It is the person's own without their AI keys. `keep` names one that the program reads itself.
+ */
+export function withoutAiKeys(environment: NodeJS.ProcessEnv, keep: readonly string[] = []): NodeJS.ProcessEnv {
+  const env = { ...environment };
+  for (const name of ["AGENC_XAI_API_KEY", ...PROVIDER_KEY_SLOTS]) {
+    if (!TOOL_CREDENTIALS.has(name) && !keep.includes(name)) delete env[name];
+  }
+  return env;
 }
 
 /** Restrict the validated Desktop snapshot to the provider selected for a Goal. */

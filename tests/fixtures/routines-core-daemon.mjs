@@ -27,10 +27,22 @@ const routines = new RoutineService({ home: join(root, "home"), executor: {
 } });
 routines.start();
 const cookie = (await readFile(join(root, "cookie"), "utf8")).trim();
+// Model only the native fixture's single attached chat and currently
+// executing tool. The dispatcher and RoutineService enforce the actual grant.
+const fixtureSession = "mock-session-1";
+let turn;
 const dispatcher = new AgenCDaemonJsonRpcDispatcher({
-  // Routine lifecycle uses the injected executor. No agent/account subsystem is
-  // instantiated or exposed by this test server.
-  agentManager: {}, routines,
+  agentManager: {
+    getLiveSessionPermission: async id => id === fixtureSession && turn
+      ? { sessionId: id, mode: "default" } : undefined,
+    isLiveSessionToolCallExecuting: async (id, tool) => id === fixtureSession && !!tool &&
+      tool === await readFile(join(root, "active-tool"), "utf8"),
+  },
+  clientMultiplexer: {
+    deliveryHoldsSession: async (key, id) => !!turn && key === turn.cancellationScope &&
+      (id === undefined || id === fixtureSession),
+  },
+  routines,
   initializeAuthenticator: params => params.authCookie === cookie,
 });
 const connections = new Map();
@@ -42,11 +54,15 @@ const server = new AgenCUnixSocketServer({
       connection = dispatcher.createConnection({ sendNotification: event => context.send(event) });
       connections.set(context.connectionId, connection);
     }
-    await context.send(await connection.dispatch(message));
+    const reply = await connection.dispatch(message);
+    if (message.method === "initialize" && message.params?.clientName === "native-desktop-routine-chat" &&
+        connection.initializeState && !turn) turn = connection;
+    await context.send(reply);
   },
   onConnectionClosed: id => {
     const connection = connections.get(id);
     connections.delete(id);
+    if (connection === turn) turn = undefined;
     if (connection) void dispatcher.closeConnection(connection);
   },
 });

@@ -69,7 +69,9 @@ An installer is four things assembled by electron-builder:
 3. A Core source overlay. The published runtime lags the Core commit the
    Desktop is written against, so `packaging/private-core-source.json` pins a
    Core commit whose built `runtime/` (`bin`, `dist`, `plugins`, package
-   metadata) is laid over the release archive. The native Node binary and the
+   metadata) is laid over the release archive. A plain JavaScript package that
+   the pinned lockfile changed comes from the same checkout's `node_modules`,
+   where npm checked it against its sha512. The native Node binary and the
    addons always come from the signed release archive, never from the overlay.
 4. The bundled Whisper engine, built from pinned whisper.cpp sources.
 
@@ -172,7 +174,8 @@ npm run private-core:attest
 
 `private-core:attest` writes `build/private-core-source-attestation.json`.
 `AGENC_CORE_RUNTIME_SOURCE_DIR` must stay set for every packaging command that
-follows; staging recomputes the inventory and rejects any later change.
+follows; staging recomputes the inventory and rejects any later change. Leave
+the checkout's `node_modules` in place until packaging is done.
 
 ## macOS
 
@@ -319,9 +322,15 @@ predates the Whisper and skills RPCs, which is exactly what the source overlay
 replaces, so a Windows installer built this way has the same feature set as the
 other two.
 
-Windows sessions run in bypass mode: Core has no Windows sandbox yet and
-refuses the sandboxed modes, so the composer offers only bypass there. Core
-also needs Git for Windows for `bash.exe`, or `AGENC_SHELL` pointing at it.
+Windows x64 Core sessions require the matching AppContainer backend and
+helper. They offer Ask, Plan and Edits. Old Bypass defaults become Ask.
+Each command starts in a new temporary profile with no network capability
+or project ACL grant. Use Core file tools for project operations. Shell
+changes are disposable. Commands that need direct project access or a
+network connection may fail. This isolation applies to Core commands only.
+A failed probe stops execution. The native test is documented in
+[the release runbook](installer-release-runbook.md).
+Core still needs Git for Windows for `bash.exe`, or `AGENC_SHELL` pointing at it.
 
 ## Checking what a build actually contains
 
@@ -335,13 +344,16 @@ python3 - <<'PY'
 import json
 m = json.load(open('<unpacked>/resources/agenc-core/runtime-manifest.json'))
 print(m['runtimeVersion'], m['platform'], m['arch'], m.get('sourceCommit'))
+for p in m.get('sourceOverlay', {}).get('exchangedPackages', []):
+    print(p['path'], p['from'] or 'new', '->', p['to'] or 'removed', p['integrity'] or '')
 PY
 ls <unpacked>/resources/agenc-whisper/bin
 ```
 
 `sourceCommit` must equal the pin in `packaging/private-core-source.json`. If it
 is absent, the overlay did not run and the app carries the older published
-runtime.
+runtime. The lines below it name the packages that differ from the release
+archive's: changed, new, or removed because nothing needs them any more.
 
 ## Signatures
 
@@ -367,6 +379,38 @@ manual installer command supports both ad-hoc and Developer ID builds explicitly
 Ad-hoc seals establish file integrity, not a named publisher or notarization.
 0.1.7 also has a custom macOS bundle updater; it does not require Squirrel
 for the ad-hoc bundle replacement path. See [update-releases.md](update-releases.md).
+
+## Electron fuses
+
+A fuse is one byte in the Electron binary that switches a part of Electron on or off for good. The after-pack hook sets
+all of them in the packed app before anything is signed, since a Mac signature covers the framework they live in. The
+values are in `scripts/electron-fuses.mjs`:
+
+| Fuse | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| RunAsNode | off | off | on, for the Market bridge |
+| EnableCookieEncryption | off | off | off |
+| EnableNodeOptionsEnvironmentVariable | off | off | off |
+| EnableNodeCliInspectArguments | off | off | off |
+| EnableEmbeddedAsarIntegrityValidation | on | off, Electron has no such check there | off |
+| OnlyLoadAppFromAsar | on | on | off |
+
+A CDP test build keeps the inspector. The rest stay as Electron ships them.
+
+The build reads the fuses back right after setting them and again before each installer is made from the app.
+`verify-macos-distribution.mjs` reads them from the finished Mac app and compares `app.asar` with the hash in
+`Info.plist`, without which the app opens no window. `scripts/release/linux-host/build.sh` reads them from the program
+in the finished .deb. A wrong fuse stops the build, and so does one that a newer Electron adds, until the script names
+it. To read any build:
+
+```bash
+node scripts/electron-fuses.mjs <the .app, or the Electron binary> [darwin|linux|win32]
+```
+
+With RunAsNode off, nothing can start the app's program with `ELECTRON_RUN_AS_NODE`. The Market bridge, the wallet and
+the update helpers run on the bundled Core's Node.
+Electron then also refuses `child_process.fork` in the main process, whatever program it names. Use `spawn` with an `ipc`
+channel. A run from the source has the fuse on, so only an installed app shows this (`tests/no-fork.test.ts`).
 
 ## Where the files go
 

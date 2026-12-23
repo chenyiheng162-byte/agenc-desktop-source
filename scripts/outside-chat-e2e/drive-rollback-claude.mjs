@@ -24,7 +24,7 @@ writeFileSync(join(root, "userdata", "first-run.json"), JSON.stringify({ schemaV
 const project = join(process.env.E2E_PROJECT_ROOT ?? join(repo, "tmp"), `e2e-rollback-${Date.now().toString(36)}`);
 mkdirSync(project, { recursive: true });
 writeFileSync(join(project, "README.md"), "# A test project\n");
-copyFileSync(join(repo, "build", "icons", "icon_128.png"), join(project, "logo.png"));
+copyFileSync(join(repo, "build", "icons", "128x128.png"), join(project, "logo.png"));
 const stub = join(root, "agenc-stub");
 writeFileSync(stub, "#!/bin/sh\necho 'AgenC Core is not part of this test' >&2\nexit 1\n");
 chmodSync(stub, 0o755);

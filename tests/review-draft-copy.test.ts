@@ -126,3 +126,57 @@ it("drops the result once the comments or the chat change", async () => {
   await act(async () => view.review().add(third));
   expect(status(view.host)).toBe("");
 });
+
+async function type(host: MiniElement, value: string) {
+  const field = host.querySelector("textarea")!;
+  await act(async () => {
+    field.value = value;
+    field.dispatchEvent(new MiniEvent("input"));
+  });
+}
+
+async function openEdit(view: Awaited<ReturnType<typeof mount>>) {
+  // Minimal DOM has no browser reflection of textarea.defaultValue.
+  const create = dom.document.createElement.bind(dom.document);
+  dom.document.createElement = tag => {
+    const element = create(tag);
+    if (tag === "textarea") Object.defineProperty(element, "defaultValue", { get: () => element.value, set: value => { element.value = value; } });
+    return element;
+  };
+  await act(async () => {
+    view.host.querySelector('[aria-label="Edit comment 1"]')!.dispatchEvent(new MiniEvent("click"));
+  });
+}
+
+it("copies the words of an open edit, the same text Send comments sends, without saving it", async () => {
+  const view = await mount([first, second], async () => {});
+  await click("Copy review");
+  await openEdit(view);
+  await type(view.host, "  Cover the empty list too.  ");
+  expect(status(view.host)).toBe("");
+
+  await click("Copy review");
+  const edited = view.clipboardWrite.mock.calls[1]![0];
+  expect(edited).toContain("> +return a;\nCover the empty list too.\n\n");
+  expect(view.review().comments).toEqual([first, second]);
+  expect(view.host.querySelector("textarea")).not.toBeNull();
+
+  await click("Send comments");
+  expect(view.onSend.mock.calls).toEqual([[edited]]);
+});
+
+it("offers no copy while the open edit is blank", async () => {
+  const view = await mount([first], async () => {});
+  await openEdit(view);
+  await type(view.host, "   ");
+  expect(buttonNamed(dom, "Copy review")!.hasAttribute("disabled")).toBe(true);
+  expect(view.clipboardWrite).not.toHaveBeenCalled();
+});
+
+it("does not bring the result back after leaving the chat and returning", async () => {
+  const view = await mount([first], async () => {});
+  await click("Copy review");
+  await view.show(`${view.sessionId}-away`);
+  await view.show(view.sessionId);
+  expect(status(view.host)).toBe("");
+});

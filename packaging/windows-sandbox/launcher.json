@@ -1,0 +1,5 @@
+{
+  "helper": "node_modules/.agenc-node/agenc-windows-sandbox.exe",
+  "node": "node_modules/.agenc-node/node.exe",
+  "sha256": "dbc856fb4b585468916994ab5fe89faafd1dd508555f636328a62ec9f22fffbd"
+}

@@ -1,4 +1,5 @@
 import { build as bundle } from "esbuild";
+import { planPaidJobsOn } from "./plan-paid-jobs.mjs";
 import { build } from "vite";
 import { isBuiltin } from "node:module";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -18,7 +19,14 @@ const host = await bundle({
     },
   }],
 });
-for (const output of Object.values(host.metafile.outputs)) {
+// A different executable from the page host. No HTTP server or renderer imports.
+const market = await bundle({
+  entryPoints: ["src/main/headless/market.ts"], outfile: resolve(out, "market.mjs"),
+  format: "esm", platform: "node", target: "node26", bundle: true, metafile: true,
+  define: { __AGENC_CODEX_PLAN_PAID_JOBS__: JSON.stringify(planPaidJobsOn()) },
+  banner: { js: 'import { createRequire as nodeRequire } from "node:module"; const require = nodeRequire(import.meta.url);' },
+});
+for (const output of [...Object.values(host.metafile.outputs), ...Object.values(market.metafile.outputs)]) {
   if (output.imports.some(dep => !isBuiltin(dep.path))) throw new Error("Host must only import Node built-ins");
 }
 await build({

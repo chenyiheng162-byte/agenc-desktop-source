@@ -17,6 +17,21 @@ it("redacts terminal credentials before tool results reach the model", () => {
   expect(redactTerminalResult({ text: "c.def" }, "Bearer abc.def.ghi").text).toBe("[redacted]");
 });
 
+it("redacts the key shapes of other services, web tokens and the password in an address", () => {
+  const body = "1234567890abcdefghijkl";
+  for (const prefix of ["ghs_", "ghu_", "ghr_", "npm_", "hf_", "gsk_", "sk_live_", "sk_test_", "rk_live_", "dckr_pat_", "pypi-AgE", "xoxa-", "xoxs-"]) {
+    expect(redactTerminalText(`value ${prefix}${body} end`), prefix).toBe("value [redacted] end");
+  }
+  const session = "ASIA";
+  expect(redactTerminalText(`${session}1234567890ABCDEF`)).toBe("[redacted]");
+  expect(redactTerminalText("token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLWZpeHR1cmU end")).toBe("token [redacted] end");
+  expect(redactTerminalText("origin https://person:fixture-pass@host.example/r.git (fetch)")).toBe("origin https://person:[redacted]@host.example/r.git (fetch)");
+  expect(redactTerminalText("postgres://app:fixture-pass@localhost:5432/db")).toBe("postgres://app:[redacted]@localhost:5432/db");
+  for (const plain of ["https://host.example:8443/a@b", "git@github.com:o/r.git", "http://localhost:3000/", "npm_config_cache=/tmp/x", "npm_lifecycle_script", "hf_transfer", "pypi-publish", "eyJ.short.one", "asia-northeast1"]) {
+    expect(redactTerminalText(plain), plain).toBe(plain);
+  }
+});
+
 it("normalizes terminal controls and redacts structured secret values", () => {
   expect(redactTerminalText('{"OPENAI_API_KEY":"plainsecret"}')).toBe('{"OPENAI_API_KEY":[redacted]}');
   expect(redactTerminalText("$env:OPENAI_API_KEY='plainsecret'")).toBe("$env:OPENAI_API_KEY=[redacted]");

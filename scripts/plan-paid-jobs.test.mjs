@@ -14,7 +14,9 @@ import { dirname, join, resolve } from "node:path";
 import {
   APP_SWITCHES_FILE, APP_SWITCHES_PATH, appPlanPaidJobs, appSwitchesRecord, assertCatalogPlanSwitch, assertPackagedPlanSwitch,
   testCdpEnabled, buildSwitchesRecord, CATALOG_PATH, catalogPlanPaidJobs, packedAppPlanPaidJobs, planPaidJobsDefine, planPaidJobsOn, checkPackedPlanSwitch, PACKED_CATALOG_PATH,
+  packedAppTestCdp,
 } from "./plan-paid-jobs.mjs";
+import { fuseSettings, fuseTarget } from "./electron-fuses.mjs";
 
 const require = createRequire(import.meta.url);
 const { checkPlanSwitch } = require("./electron-builder-before-pack.cjs");
@@ -142,10 +144,13 @@ test("the configured Vite targets emit matching records and build the bridge cat
     // the config to verify that the generated catalog uses the captured compiler define.
     await withEnv({ AGENC_CODEX_PLAN_PAID_JOBS: on ? "0" : "1" }, async () => {
       for (const target of ["main", "renderer"]) {
+        // electron-vite 6 passes the main process options through rolldownOptions
+        // while Vite 7 takes rollupOptions for the renderer.
+        const entry = { input, output: { entryFileNames: "entry.js" } };
         await build({
           configFile: false, envFile: false, root, publicDir: false, logLevel: "silent",
           plugins: config[target].plugins, define: config[target].define,
-          build: { outDir: join(root, "out", target), minify: false, rollupOptions: { input, output: { entryFileNames: "entry.js" } } },
+          build: { outDir: join(root, "out", target), minify: false, rollupOptions: entry, rolldownOptions: entry },
         });
         assert.ok(readFileSync(join(root, "out", target, "entry.js"), "utf8").includes(`console.log(${on})`));
       }
@@ -164,6 +169,15 @@ test("the configured Vite targets emit matching records and build the bridge cat
       assert.deepEqual(readFileSync(join(root, bridge.from, file)), readFileSync(resolve("src/main/outsideAgents", file)));
     }
     await withEnv({ AGENC_ALLOW_NON_MAIN_BUILD: "1" }, () => checkPlanSwitch(root));
+  }
+});
+
+test("a packed app says itself whether it is a CDP test build, and a release refuses one", async (t) => {
+  for (const testCdp of [false, true]) {
+    const resources = project(t);
+    writeAppRecords(join(resources, "app"), appSwitchesRecord(true, testCdp));
+    await withEnv({ AGENC_ALLOW_NON_MAIN_BUILD: "1", AGENC_TEST_CDP: testCdp ? "0" : "1" }, async () => assert.equal(packedAppTestCdp(resources), testCdp));
+    if (testCdp) await withEnv({ AGENC_ALLOW_NON_MAIN_BUILD: "0" }, async () => assert.throws(() => packedAppTestCdp(resources), /cannot package a CDP test build/));
   }
 });
 
@@ -244,18 +258,34 @@ test("every installer target gets a distinct test filename in the resolved build
   }
 });
 
-test("prepackaged throwaway installers require matching app, catalog and checked room bytes", async (t) => {
+/** A stand-in for the packed Electron with `settings` as its fuses, named as `packager` names it, and on a Mac the app.asar hash. */
+function writePackedElectron(app, platform, packager, settings = fuseSettings({ platform })) {
+  Object.assign(packager, { executableName: "agenc-desktop", appInfo: { productFilename: "AgenC" } });
+  const target = fuseTarget(app, platform, packager);
+  const file = platform === "darwin" ? join(app, "Contents/Frameworks/Electron Framework.framework/Electron Framework") : target;
+  mkdirSync(dirname(file), { recursive: true });
+  const states = Object.values(settings).map(on => on ? "1" : "0").join("");
+  writeFileSync(file, Buffer.concat([Buffer.from("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX"), Buffer.from([1, states.length]), Buffer.from(states)]));
+  if (platform !== "darwin") return;
+  const { headerString } = require("@electron/asar").getRawHeader(join(app, "Contents/Resources/app.asar"));
+  writeFileSync(join(app, "Contents/Info.plist"), `<key>ElectronAsarIntegrity</key><dict><key>Resources/app.asar</key><dict><key>algorithm</key>
+    <string>SHA256</string><key>hash</key><string>${createHash("sha256").update(headerString).digest("hex")}</string></dict></dict>`);
+}
+
+test("prepackaged throwaway installers require matching app, catalog and checked room bytes, and the platform's fuses", async (t) => {
   const { Packager } = require("app-builder-lib");
   const { getConfig } = require("app-builder-lib/out/util/config/config.js");
   const config = await getConfig(process.cwd(), "electron-builder.yml");
   for (const platform of ["darwin", "linux", "win32"]) {
-    const root = project(t);
+    const root = platform === "darwin" ? join(project(t), "AgenC.app") : project(t);
     const resources = platform === "darwin" ? join(root, "Contents", "Resources") : join(root, "resources");
     writeAppRecords(join(resources, "app"), appSwitchesRecord(false));
     mkdirSync(dirname(join(resources, PACKED_CATALOG_PATH)), { recursive: true });
     const catalog = JSON.stringify({ codexPlanPaidJobs: false });
     writeFileSync(join(resources, PACKED_CATALOG_PATH), catalog);
     writeFileSync(join(resources, "app/out/main/market-tools.sha256"), createHash("sha256").update(catalog).digest("hex"));
+    await packAsar(join(resources, "app"), join(resources, "app.asar"));
+    rmSync(join(resources, "app"), { recursive: true });
     const directory = join(resources, "agenc-wallet");
     mkdirSync(directory);
     const bytes = Buffer.from("job room fixture");
@@ -264,13 +294,16 @@ test("prepackaged throwaway installers require matching app, catalog and checked
     const file = join(root, "installer");
     const packager = { platform: { nodeName: platform }, packagerOptions: { prepackaged: root } };
     let completed = 0;
-    const finish = () => Packager.prototype.callArtifactBuildCompleted.call({
-      appInfo: {}, config, dispatchArtifactCreated: () => { completed++; },
-    }, { packager, file });
+    const build = new Packager({ projectDir: process.cwd() });
+    Object.defineProperties(build, { config: { value: config }, appInfo: { value: {} } });
+    await build.addPackagerEventHandlers();
+    build.onArtifactCreated(() => { completed++; });
+    const finish = () => build.emitArtifactBuildCompleted({ packager, file });
     await withEnv({ AGENC_ALLOW_NON_MAIN_BUILD: "1" }, async () => {
       for (const [codexPlanPaidJobs, sha256, failure] of [
         [true, program.sha256, /different|build both again/], [false, "", /does not match/], [false, program.sha256, null],
       ]) {
+        writePackedElectron(root, platform, packager);
         writeFileSync(join(directory, "job-room.json"), JSON.stringify({ codexPlanPaidJobs, program: { ...program, sha256 } }));
         writeFileSync(file, "installer fixture");
         if (failure) {
@@ -283,6 +316,10 @@ test("prepackaged throwaway installers require matching app, catalog and checked
           assert.ok(statSync(file).isFile());
         }
       }
+      writePackedElectron(root, platform, packager, { ...fuseSettings({ platform }), EnableNodeOptionsEnvironmentVariable: true });
+      await assert.rejects(finish(), /EnableNodeOptionsEnvironmentVariable is on, not off/);
+      assert.equal(completed, 1);
+      assert.throws(() => statSync(file), /ENOENT/);
     });
   }
 });

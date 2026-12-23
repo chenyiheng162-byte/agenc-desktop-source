@@ -62,19 +62,41 @@ html:root .permission-request.effect-review-card {
   background: var(--ui-surface-0);
   color: var(--ui-text);
   font: 12px/18px var(--mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* What a yes is about is never clipped: it wraps, and a long one scrolls here. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(40vh, 288px);
+  overflow-y: auto;
 }
 
-.permission-request-reason {
+.permission-request-reason,
+.permission-request-term {
   margin: 8px 0 0;
   color: var(--ui-text-muted);
   font-size: 12px;
   line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.permission-request-reason { max-height: 108px; overflow-y: auto; }
+.permission-request-term { margin-top: 4px; color: var(--ui-text); }
+
+.approval-text-note {
+  margin: 4px 0 0;
+  color: var(--ui-text-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* An agent's words to other people: whole, in every layout. The card scrolls, so its answers come after them. */
+.permission-request-words {
+  margin: 8px 0 0;
+  color: var(--ui-text);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* What a Write or Edit would do to the existing file: always on screen, so
@@ -232,7 +254,9 @@ html:root .permission-request .perm-sheet-input {
 
 @container (max-width: 390px) {
   .permission-request-footer { gap: 8px; }
-  .permission-request-actions { width: 100%; }
+  .permission-request-actions { width: 100%; align-items: stretch; }
+  /* An answer's own words are not clipped either: the longest one takes a second line. */
+  .permission-request .permission-decision { flex-shrink: 1; white-space: normal; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -32,9 +32,35 @@ export function isDebugSwitch(arg: string): boolean {
   return /^(?:--?|\/)remote-debugging(?:[-=]|$)/i.test(arg);
 }
 
-export function rejectsDebugLaunch(packaged: boolean, args: readonly string[], hasSwitch: (name: string) => boolean): boolean {
-  return packaged && !testCdp && (args.some(isDebugSwitch) || hasSwitch("remote-debugging-port") || hasSwitch("remote-debugging-pipe"));
+/**
+ * What an installed app does not start with, besides the debug switches: another program in the place of one of Chromium's
+ * own or around it, a record of what its processes do or send, an extension.
+ */
+const REFUSED_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe",
+  "browser-subprocess-path", "gpu-launcher", "ppapi-plugin-launcher", "renderer-cmd-prefix", "utility-cmd-prefix", "zygote-cmd-prefix",
+  "log-net-log", "ssl-key-log-file", "trace-startup", "load-extension"];
+
+/** V8's own settings change what the program does. More memory is the one a person may ask for. */
+const memoryOnly = (arg: string): boolean => /^--?js-flags=\s*(?:--?max[-_](?:old|semi)[-_]space[-_]size=\d+\s*)+$/i.test(arg);
+
+/** The start switch an installed app refuses, without its dashes, or null. A CDP test build takes them all. */
+export function refusedSwitch(packaged: boolean, args: readonly string[], hasSwitch: (name: string) => boolean): string | null {
+  if (!packaged || testCdp) return null;
+  const given = args.find(arg => isDebugSwitch(arg) || (/^(?:--?|\/)js-flags(?:=|$)/i.test(arg) && !memoryOnly(arg)));
+  return given?.replace(/^(?:--?|\/)|=.*$/gs, "") ?? REFUSED_SWITCHES.find(hasSwitch) ?? null;
 }
+
+export function rejectsDebugLaunch(packaged: boolean, args: readonly string[], hasSwitch: (name: string) => boolean): boolean {
+  return refusedSwitch(packaged, args, hasSwitch) !== null;
+}
+
+/** Electron knows an installed app by the name of its program. One that runs from an app.asar is installed under any name. */
+export function runsUnderAnotherName(packaged: boolean, appPath: string): boolean {
+  return !packaged && /\.asar$/i.test(appPath);
+}
+
+/** Variables an installed app drops at start: Chromium would record its connections, and programs it opens would start as Node. */
+export const DROPPED_ENVIRONMENT: readonly string[] = ["SSLKEYLOGFILE", "ELECTRON_RUN_AS_NODE"];
 
 export function relaunchArgs(args: readonly string[]): string[] {
   if (testCdp) return [...args];

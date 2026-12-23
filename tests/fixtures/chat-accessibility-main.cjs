@@ -240,7 +240,9 @@ async function run() {
       await focusIs("button", /Market/);
       await key("Enter"); await until(() => exists("#market-tab-home"), "Practice Market ready");
       await tabTo("#market-tab-home"); await key("Right"); await focusIs("tab", /^Hire/);
-      await key("End"); await focusIs("tab", /^Jobs/);
+      await key("End"); await focusIs("tab", /^Notifications/);
+      assert.ok(await matches('[aria-selected=true]'));
+      await key("Left"); await focusIs("tab", /^Jobs/);
       assert.ok(await matches('[aria-selected=true]'));
       await key("Tab"); await focusIs("tab", /Paying for/);
       await key("Right"); await focusIs("tab", /Working on/);

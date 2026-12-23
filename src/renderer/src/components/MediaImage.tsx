@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-export const mediaSrc = (path: string): string =>
-  `agenc-media://${encodeURIComponent(path)}`;
+/** The address the main process serves a chat's media file at, with the key only this window has (main/mediaProtocol.ts). */
+export function mediaSrc(path: string): string {
+  const key = typeof window === "undefined" ? undefined : window.agenc?.mediaKey;
+  return `agenc-media://${typeof key === "string" && key.length > 0 ? `${key}/` : ""}${encodeURIComponent(path)}`;
+}
 
 const MEDIA_LOAD_RETRIES = 4;
 

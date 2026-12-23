@@ -6,6 +6,8 @@
 import { MOTION, motionEnabled } from "../motion.js";
 import { isCustomAgentId } from "../../../shared/outsideAgents.js";
 import { agentLabel, agentLogo, AgentMark } from "./AgentPicker.js";
+import { moveFocus } from "../chatKeyboard.js";
+import { visibleOverlay } from "../typeToComposer.js";
 import { timelineEnabled } from "../timeline.js";
 import {
   memo,
@@ -15,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
@@ -33,6 +36,7 @@ import { useSessionPrs } from "../useSessionPrs.js";
 import type { SessionMeta, SessionMetaMap } from "../sessionMeta.js";
 import {
   buildSidebarModel,
+  groupRecentSessions,
   sidebarWorkspaceLabel,
   type SidebarProject,
 } from "../sidebarModel.js";
@@ -51,6 +55,8 @@ import { SESSION_MENU_ID, SessionMenu, sessionRowTitle } from "./SessionMenu.js"
 import { SidebarProfileMenu } from "./SidebarProfileMenu.js";
 import { SidebarUpdateCard } from "./SidebarUpdateCard.js";
 
+// Disclosures leave their children mounted during the closing animation.
+const SIDEBAR_ROWS = '.project-toggle, .session-item-main:not([aria-hidden="true"] *, [inert] *)';
 const PROJECT_SESSION_LIMIT = 5;
 const RECENT_SESSION_LIMIT = 8;
 const EMPTY_ARCHIVED_SESSIONS: readonly SessionInfo[] = [];
@@ -444,6 +450,7 @@ function ActivityRow({
 }
 
 type MenuState = {
+  readonly rename: boolean;
   readonly session: SessionInfo;
   readonly top: number;
   readonly left: number;
@@ -507,6 +514,7 @@ export const Sidebar = memo(function Sidebar({
   attentionSessions,
   knownWorkspaces,
   archivedSessions = EMPTY_ARCHIVED_SESSIONS,
+  archiveNotice,
   onMetaChange,
   onForkSession,
   onOpenSettings,
@@ -557,6 +565,7 @@ export const Sidebar = memo(function Sidebar({
    * happily file one into Pinned, a project or Recents.
    */
   readonly archivedSessions?: readonly SessionInfo[];
+  readonly archiveNotice?: ReactNode;
   readonly onMetaChange: (sessionId: string, patch: SessionMeta) => void;
   readonly onForkSession: (session: SessionInfo) => void;
   readonly onOpenSettings: () => void;
@@ -617,6 +626,21 @@ export const Sidebar = memo(function Sidebar({
     () => new Set(),
   );
   const [showAllRecents, setShowAllRecents] = useState(false);
+  // Refresh an open list across midnight even if no chat activity occurs.
+  const [recentDay, setRecentDay] = useState(() => new Date());
+  useEffect(() => {
+    if (!recentsOpen) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = () => {
+      const now = new Date();
+      setRecentDay(day => day.toDateString() === now.toDateString() ? day : now);
+      const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      // A computer that sleeps through midnight does not count down meanwhile.
+      timer = setTimeout(refresh, Math.min(60_000, next.getTime() - now.getTime()));
+    };
+    refresh();
+    return () => clearTimeout(timer);
+  }, [recentsOpen]);
   const sessionPrs = useSessionPrs(
     sessions.map((session) => session.cwd ?? "").filter((cwd) => cwd.length > 0),
   );
@@ -999,7 +1023,7 @@ export const Sidebar = memo(function Sidebar({
   };
 
   // Stable: every memoized row receives this same function.
-  const openMenu = useCallback((session: SessionInfo, anchor: HTMLElement): void => {
+  const openMenu = useCallback((session: SessionInfo, anchor: HTMLElement, rename = false): void => {
     const rect = anchor.getBoundingClientRect();
     setProjectMenu(null);
     setMenu((current) =>
@@ -1007,12 +1031,42 @@ export const Sidebar = memo(function Sidebar({
         ? null
         : {
             session,
+            rename,
             top: rect.bottom + 4,
             left: rect.right + 6,
             trigger: anchor,
           },
     );
   }, []);
+
+  const onSessionListKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    const row = event.target;
+    if (!(row instanceof HTMLButtonElement) || !row.matches(SIDEBAR_ROWS) ||
+        event.defaultPrevented || event.nativeEvent.isComposing || event.altKey ||
+        event.ctrlKey || event.metaKey || event.shiftKey || menu || projectMenu) return;
+    if (!["ArrowUp", "ArrowDown", "Home", "End", "ArrowLeft", "ArrowRight", "F2"].includes(event.key) ||
+        visibleOverlay()) return;
+
+    if (event.key === "F2") {
+      const id = row.closest<HTMLElement>("[data-session-id]")?.dataset.sessionId;
+      if (!id) return;
+      const session = sessions.find(item => item.sessionId === id) ??
+        archivedSessions.find(item => item.sessionId === id);
+      if (session) {
+        event.preventDefault();
+        openMenu(session, row, true);
+      }
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (!row.matches(".project-toggle")) return;
+      event.preventDefault();
+      // Reuse the click path for persistence and project focus.
+      if ((row.getAttribute("aria-expanded") === "true") !== (event.key === "ArrowRight")) row.click();
+      return;
+    }
+    moveFocus(event, event.currentTarget, SIDEBAR_ROWS);
+  };
 
   const openProjectMenu = (
     project: SidebarProject,
@@ -1095,7 +1149,7 @@ export const Sidebar = memo(function Sidebar({
   );
 
   return (
-    <aside className="sidebar app-sidebar" aria-label="AgenC navigation" data-chat-sidebar={timelineEnabled() || undefined} inert={collapsed} aria-hidden={collapsed ? true : undefined}>
+    <aside className="sidebar app-sidebar" aria-label="AgenC navigation" tabIndex={-1} data-chat-sidebar={timelineEnabled() || undefined} inert={collapsed} aria-hidden={collapsed ? true : undefined}>
       {usesIntegratedWindowChrome && (
         <div className="side-window-chrome">
           {sidebarToggleButton}
@@ -1255,7 +1309,7 @@ export const Sidebar = memo(function Sidebar({
             </button>}
           </nav>
 
-          <nav ref={sideScrollRef} className="side-scroll" aria-label="Sessions">
+          <nav ref={sideScrollRef} className="side-scroll" aria-label="Sessions" onKeyDown={onSessionListKeyDown}>
         {model.pinned.length > 0 && (
           <section className="sidebar-section pinned-section" aria-labelledby="sidebar-pinned-label">
             <h2 className="sidebar-section-label" id="sidebar-pinned-label">
@@ -1391,10 +1445,16 @@ export const Sidebar = memo(function Sidebar({
             >
               <div className="disclosure-inner">
                 <div className="sidebar-session-list">
-                  {(showAllRecents
-                    ? model.recents
-                    : model.recents.slice(0, RECENT_SESSION_LIMIT)
-                  ).map(renderSession)}
+                  {groupRecentSessions(
+                    showAllRecents ? model.recents : model.recents.slice(0, RECENT_SESSION_LIMIT),
+                    sessionMeta,
+                    recentDay,
+                  ).flatMap(({ label, sessions }) => [
+                    <h3 className="recent-day-heading" key={`day-${sessions[0]!.sessionId}`}>
+                      {label}
+                    </h3>,
+                    ...sessions.map(renderSession),
+                  ])}
                   {model.recents.length > RECENT_SESSION_LIMIT && (
                     <button
                       className="sidebar-show-more"
@@ -1451,6 +1511,7 @@ export const Sidebar = memo(function Sidebar({
       )}
 
       <footer className="side-bottom">
+        {archiveNotice}
         {/* An update installing stops Core on purpose and the app refuses to
             reconnect until it is done: the update card says what is happening. */}
         {status !== "connected" && appUpdate?.status !== "installing" && (
@@ -1489,6 +1550,7 @@ export const Sidebar = memo(function Sidebar({
           meta={menuMeta}
           anchor={{ top: menu.top, left: menu.left }}
           trigger={menu.trigger}
+          startRenaming={menu.rename}
           onMetaChange={changeSessionMeta}
           onForkSession={onForkSession}
           onTerminateSession={onTerminateSession}

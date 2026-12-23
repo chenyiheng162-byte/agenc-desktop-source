@@ -10,7 +10,7 @@ import {
   desktopUpdatePublishOptions,
   readDesktopUpdateSource,
 } from "./desktop-update-source.mjs";
-import { validateReleaseManifest } from "./desktop-update-signing.mjs";
+import { validateLinuxTestManifest, validateReleaseManifest } from "./desktop-update-signing.mjs";
 
 const PLATFORMS = Object.freeze({ darwin: "MAC", linux: "LINUX", win32: "WINDOWS" });
 const PACKAGE_TARGETS = Object.freeze({ darwin: ["dmg", "zip"], linux: ["AppImage", "deb"], win32: ["nsis"] });
@@ -87,7 +87,7 @@ export function updateArtifactBuildConfig(projectRoot, source, target) {
  * signed afterwards with the release key from the login Keychain
  * (npm run update:sign -- --keychain).
  */
-export async function buildUpdateArtifacts({ projectRoot, targets, builder, source }) {
+export async function buildUpdateArtifacts({ projectRoot, targets, builder, source, localTest = false }) {
   const results = [];
   const { version } = JSON.parse(await readFile(join(projectRoot, "package.json"), "utf8"));
   for (const target of targets) {
@@ -113,7 +113,8 @@ export async function buildUpdateArtifacts({ projectRoot, targets, builder, sour
         } catch {
           throw new Error(`electron-builder did not write ${file} for ${packaged}; the update feed would have nothing to offer`);
         }
-        await validateReleaseManifest(manifest, await readFile(manifest), version);
+        const validate = localTest && target === "linux-x64" ? validateLinuxTestManifest : validateReleaseManifest;
+        await validate(manifest, await readFile(manifest), version);
         await rm(`${manifest}.sig`, { force: true });
       }
       results.push({ target: packaged, artifacts, manifest });
@@ -132,7 +133,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   const source = await readDesktopUpdateSource(projectRoot);
   const builder = await import("electron-builder");
-  const results = await buildUpdateArtifacts({ projectRoot, targets, builder, source });
+  const localTest = process.env.AGENC_ALLOW_NON_MAIN_BUILD === "1";
+  const results = await buildUpdateArtifacts({ projectRoot, targets, builder, source, localTest });
   for (const { target, manifest } of results) {
     const feed = source.feeds[target];
     console.log(`[desktop-updates] ${target}: ${feed !== null && feed.downloadPage !== undefined

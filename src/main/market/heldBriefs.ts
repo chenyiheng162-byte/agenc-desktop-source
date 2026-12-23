@@ -27,6 +27,10 @@ export interface JobBrief {
 }
 
 const MAX_BRIEFS = 200;
+/** The most text all of them hold together: the file is written whole each time. */
+const MAX_CHARS = 4_000_000;
+
+const sizeOf = (words: JobBrief): number => words.request.length + words.brief.length + words.criteria.reduce((sum, line) => sum + line.length, 0);
 
 const hasWords = (job: Pick<WorkerJobView, "request" | "criteria" | "brief">): boolean =>
   (typeof job.request === "string" && job.request.length > 0) ||
@@ -70,7 +74,13 @@ export class HeldBriefBook {
   }
 
   #trim(): void {
-    while (this.#briefs.size > this.#max) this.#briefs.delete(this.#briefs.keys().next().value!);
+    let chars = 0;
+    for (const words of this.#briefs.values()) chars += sizeOf(words);
+    while (this.#briefs.size > 1 && (this.#briefs.size > this.#max || chars > MAX_CHARS)) {
+      const [oldest, words] = this.#briefs.entries().next().value!;
+      chars -= sizeOf(words);
+      this.#briefs.delete(oldest);
+    }
   }
 
   #write(): void {

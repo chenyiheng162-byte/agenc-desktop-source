@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import type { JobTerms } from "../../../../vendor/agenc-wallet/types.js";
 
 type Inquiry = {
@@ -16,7 +17,7 @@ export function InquiryTermsRows({ terms }: { terms: JobTerms }) {
   if (!agreement) return null;
   return (
     <dl className="market-job-terms" aria-label="Agreed listing terms">
-      <div><dt>Agreed terms</dt><dd><ul>{agreement.terms.map((line, i) => <li key={i}>{line}</li>)}</ul></dd></div>
+      <div><dt>Agreed terms</dt><dd><ul>{agreement.terms.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul></dd></div>
       <div><dt>Listing</dt><dd>{agreement.listing}</dd></div>
       <div><dt>Listing version</dt><dd>{agreement.version}</dd></div>
       <div><dt>Asked by</dt><dd>{agreement.buyer}</dd></div>

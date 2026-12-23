@@ -1,20 +1,26 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { BridgeCommand } from "../harnesses.js";
 
 /** Paths inside an AppImage mount disappear on exit. The paired client's stdio
- * runtime stays in the owner's profile so the same config can reconnect. */
+ * runtime stays in the owner's profile so the same config can reconnect. The
+ * libraries Core ships beside its Node (libatomic) go with it: a computer may
+ * not have them, and nothing else tells the client where they are. */
 export function appImageBridge(
   userData: string,
   node: string,
   bridge: string,
+  /** The folder of those libraries (`nodeLibraryPath` of the Core runtime). */
+  libraries?: string,
 ): BridgeCommand {
   const names = [
     "market-bridge.mjs",
@@ -22,8 +28,19 @@ export function appImageBridge(
     "purchase-intent.mjs",
     "market-tools.json",
   ];
+  const shipped =
+    libraries === undefined
+      ? []
+      : readdirSync(libraries)
+          .filter((name) => statSync(join(libraries, name)).isFile())
+          .sort()
+          .map((name) => ({
+            name: join("lib", name),
+            bytes: readFileSync(join(libraries, name)),
+          }));
   const contents = [
     { name: "node", bytes: readFileSync(node) },
+    ...shipped,
     ...names.map((name) => ({
       name,
       bytes: readFileSync(join(dirname(bridge), name)),
@@ -38,6 +55,7 @@ export function appImageBridge(
   const temp = join(root, ".install-" + randomUUID());
   mkdirSync(temp, { mode: 0o700 });
   try {
+    if (shipped.length > 0) mkdirSync(join(temp, "lib"), { mode: 0o700 });
     for (const { name, bytes } of contents)
       writeFileSync(join(temp, name), bytes, {
         flag: "wx",
@@ -64,6 +82,7 @@ export function appImageBridge(
   return {
     command: join(destination, "node"),
     args: [join(destination, "market-bridge.mjs")],
-    env: {},
+    env:
+      shipped.length > 0 ? { LD_LIBRARY_PATH: join(destination, "lib") } : {},
   };
 }

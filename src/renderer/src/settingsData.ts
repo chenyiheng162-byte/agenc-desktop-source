@@ -10,6 +10,7 @@ import type {
   PluginStatusInfo,
   ProviderStatusEntry,
 } from "../../shared/types.js";
+import type { LockedProviderKeys } from "../../shared/market.js";
 import type { WithheldProviderKey } from "../../shared/withheldProviderKey.js";
 
 export interface GitHubStatus {
@@ -32,6 +33,8 @@ export const settingsCache: {
   storedKeys: readonly string[];
   /** Provider keys new sessions do not get, and why. Names only. */
   withheldKeys: readonly WithheldProviderKey[];
+  /** Saved provider keys that do not open now. Names only. */
+  lockedKeys: LockedProviderKeys;
   plugins: PluginStatusInfo | null;
   pluginsError: string | null;
   git: GitIdentity | null;
@@ -63,6 +66,7 @@ export const settingsCache: {
   localBaseUrls: {},
   storedKeys: [],
   withheldKeys: [],
+  lockedKeys: { names: [], earlierKey: false },
   plugins: null,
   pluginsError: null,
   git: null,
@@ -234,6 +238,7 @@ export async function refreshProvidersData(): Promise<void> {
   try {
     settingsCache.storedKeys = await window.agenc.providerKeys();
     settingsCache.withheldKeys = await window.agenc.withheldProviderKeys();
+    settingsCache.lockedKeys = await window.agenc.lockedProviderKeys();
   } catch {
     // keystore unavailable in browser preview
   }

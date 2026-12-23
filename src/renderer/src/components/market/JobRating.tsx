@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { useState } from "react";
 import type { RatingQuote } from "../../../../vendor/agenc-wallet/money-operations.js";
 import { Dollars, SolDetails } from "./DollarsFirst.js";
@@ -73,7 +74,7 @@ export function JobRating({ quote, actualStars, reputation, onQuote, onRate, onR
       <p>Quote expires {new Date(approved.expiresAt).toLocaleString()}.</p>
       <button type="button" className="market-button market-button-primary" disabled={loading || Date.now() >= approved.expiresAt} onClick={() => onRate(approved.id, approved.score)}>Confirm rating</button>
     </>}
-    {review ? <p>Verified creator review by {review.creator}: {review.stars} of 5. {review.text}</p> : onReview && (!writing
+    {review ? <p>Verified creator review by {review.creator}: {review.stars} of 5. {shownWords(review.text)}</p> : onReview && (!writing
       ? <button type="button" className="market-button" onClick={() => setWriting(true)}>Leave a review</button>
       : <form className="market-inquiry-form" onSubmit={e => { e.preventDefault(); onReview(stars, text.trim()); }}>
         <label className="market-field market-field-row">Review stars <MarketSelect ariaLabel="Review stars" value={String(stars)}

@@ -10,6 +10,10 @@ esac
 start_web() {
     runtime="$root/resources/agenc-core/node_modules/.agenc-node"
     host="$root/resources/agenc-web/host.mjs"
+    if [ "${1:-}" = "--grok-bot" ]; then
+        shift
+        host="$root/resources/agenc-web/market.mjs"
+    fi
     if [ ! -x "$runtime/bin/node" ] || [ ! -f "$host" ]; then
         printf '%s\n' 'AgenC Desktop is missing files. Run the installer again.' >&2
         exit 1
@@ -28,13 +32,12 @@ check_sandbox() {
         SBX_CHROME_API_RQ=1 /usr/bin/timeout --foreground -s KILL 1 /opt/AgenC/chrome-sandbox /bin/true 7</dev/null
 }
 
-# Preserve the updater's use of Electron as Node.
-if [ "$archive" = no ] && [ -n "$ELECTRON_RUN_AS_NODE" ]; then
-    exec /opt/AgenC/agenc-desktop "$@"
-fi
+# Agent calls always use a pipe, including in the full Debian package.
+if [ "${1:-}" = "--grok-bot" ]; then start_web "$@"; fi
+
 case "${1:-}" in
     --no-window) shift; start_web "$@" ;;
-    --check|--version|--help|--ask|--terminal|--folder|--allow-host|--port) start_web "$@" ;;
+    --check|--version|--help|--ask|--terminal|--folder|--allow-host|--port|--agent|--model|--effort|--list-agents) start_web "$@" ;;
 esac
 
 # Never forward a request to run Chromium without its sandbox.

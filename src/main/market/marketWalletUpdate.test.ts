@@ -251,6 +251,7 @@ const MONEY: Array<[string, Record<string, unknown>]> = [
   ["earn.offer", { agentId: "agent_1", offer: { name: "Logo ideas", summary: "Three logo ideas.", price: { usdCents: 150 } } }],
   ["jobs.confirmReview", { jobId: "pending", review: {} }],
   ["jobs.approve", { jobId: "pending" }],
+  ["jobs.acceptTurnDown", { jobId: "pending", id: "waive_0123456789ab", waiveDispute: true }],
   ["earn.quote", { agentId: "agent_1" }],
   ["earn.approveFunding", { quoteId: "fund_1" }],
   ["market.hire", { agentId: "agent_1", ...HIRE, idempotencyKey: "k1" }],
@@ -290,7 +291,7 @@ describe("a wallet an earlier build left running", () => {
     expect(movesMoney("earn.offer", { agentId: "agent_1", offerId: "offer_1", offer: null })).toBe(false);
     expect(movesMoney("approvals.decide", { approvalId: "ap_1", approve: false })).toBe(false);
     expect(movesMoney("jobs.decideContest", { approve: false })).toBe(false);
-    for (const read of ["jobs.quoteContest", "overview", "jobs.list", "jobs.get", "jobs.delivery", "activity.list", "market.find", "approvals.list"]) {
+    for (const read of ["jobs.quoteContest", "jobs.turnDownQuote", "overview", "jobs.list", "jobs.get", "jobs.delivery", "activity.list", "market.find", "approvals.list"]) {
       expect(movesMoney(read, {}), read).toBe(false);
     }
     const named = [{ capabilities: [EARN_FINISHING] }, { capabilities: ["other", EARN_FINISHING] }];

@@ -133,6 +133,8 @@ describe("on Linux", () => {
       ]),
     );
     expect(args.slice(args.indexOf("--") + 1)).toEqual(SPEC.command);
+    // The session's own Node settings stop here: the unit names each one empty.
+    expect(args).toEqual(expect.arrayContaining(["--setenv=NODE_OPTIONS=", "--setenv=NODE_COMPILE_CACHE=", "--setenv=OPENSSL_CONF="]));
     // Nothing is written into the person's start-up configuration.
     expect(args.join(" ")).not.toMatch(/enable|WantedBy|default\.target/);
   });
@@ -236,6 +238,7 @@ describe("on macOS", () => {
     expect(plist).toBe(launchdPlist(spec));
     expect(plist).toContain(`<string>${spec.name}</string>`);
     expect(plist).toContain("<key>SuccessfulExit</key>\n    <false/>");
+    for (const name of ["NODE_OPTIONS", "NODE_COMPILE_CACHE", "OPENSSL_CONF"]) expect(plist).toContain(`<key>${name}</key>\n    <string></string>`);
     expect(plist).toContain(`<string>${join(folder, `${spec.name}.log`)}</string>`);
     expect(await manager.running(spec)).toBe(true);
     await manager.stop(spec);

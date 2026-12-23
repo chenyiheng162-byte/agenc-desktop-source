@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ApprovalText } from "../approvalText.js";
 import type { ExchangeReceipt, PrivateFileView, RecipientGrantPreview } from "../../../../vendor/agenc-wallet/job-exchange.js";
 
 export interface PrivateInputsProps {
@@ -51,7 +52,7 @@ export function PrivateInputs({ brief, criteria, recipient, processing, supporte
   if (!supported && !grant) return <p className="market-muted" aria-label="Job inputs">{privateFilesElsewhere(posting)}</p>;
   return <section className="market-card" aria-label="Job inputs">
     <h4>Public brief</h4>
-    <p>Anyone can read this brief and its acceptance criteria.</p><blockquote className="market-request">{brief}</blockquote>
+    <p>Anyone can read this brief and its acceptance criteria.</p><ApprovalText prose className="market-request" text={brief} />
     {criteria.length > 0 && <ul>{criteria.map((c, i) => <li key={i}>{c}</li>)}</ul>}
     <h4>Private files</h4>
     <p>Recipient: {recipient ?? "Choose the worker after a confirmed claim."}</p>

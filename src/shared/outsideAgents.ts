@@ -433,6 +433,8 @@ export interface MarketConnectionView {
 export interface MarketConnectionsState {
   readonly enabled: boolean;
   readonly agents: readonly MarketConnectionView[];
+  /** Clients the person paired by hand with an earlier AgenC Desktop, by connection id, where those may no longer start (a Mac). */
+  readonly earlierPairs?: readonly string[];
 }
 
 export type MarketConnectResult =

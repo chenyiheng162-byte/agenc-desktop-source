@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { coreNoFsWriteReason, isDesktopMarketAttestation, type MarketAttestationContext } from "./marketToolAttestation.js";
+import { coreNoFsWriteReason, isDesktopMarketAttestation, marketWordsCard, type MarketAttestationContext } from "./marketToolAttestation.js";
 import { MARKET_TOOL_NAMES } from "./marketTools.js";
+import { canSendWords, WORDS_NOT_SHOWN } from "./marketWordsOut.js";
 
 const server = "agenc-desktop-control";
 const chat: MarketAttestationContext = { attachedServerName: server, permissionMode: "default", subAgent: false, routine: false };
@@ -26,8 +27,58 @@ describe("Desktop answers Core's no-file-write question for its own Market tools
       expect(MARKET_TOOL_NAMES).toContain(tool);
     }
     for (const tool of MARKET_TOOL_NAMES) {
-      expect(isDesktopMarketAttestation(ask(tool), chat)).toBe(true);
-      expect(isDesktopMarketAttestation(ask(tool), { ...chat, permissionMode: "acceptEdits" })).toBe(true);
+      // The two tools that also send words: covered while they read.
+      for (const action of tool === "market_job" ? ["status", "history", "readDeliveryChunk"] : tool === "market_inquiry" ? ["list", "select"] : ["create"]) {
+        const request = ask(tool, { input: { action } });
+        expect(isDesktopMarketAttestation(request, chat)).toBe(true);
+        expect(isDesktopMarketAttestation(request, { ...chat, permissionMode: "acceptEdits" })).toBe(true);
+        // Core's answer for the whole chat would cover what the same tool sends later: a card on a reading call offers none.
+        expect(marketWordsCard(request, server)).toEqual(canSendWords(tool) ? { onceOnly: true } : undefined);
+      }
+    }
+  });
+
+  it("leaves the agent's words to other people to the person, who reads them on the card", () => {
+    expect(MARKET_TOOL_NAMES.filter(canSendWords)).toEqual(["market_job", "market_inquiry"]);
+    const message = { kind: "progress", id: "00000000-0000-4000-8000-000000000001", parent: null, body: "Here is the file." };
+    for (const [tool, input, shown] of [
+      ["market_job", { jobId: "job-1", action: "send", message }, "Sends this message to the other side of the job:\nHere is the file."],
+      ["market_inquiry", { action: "ask", text: "When?" }, "Posts this where anyone can read it:\nWhen?"],
+      ["market_inquiry", { action: "reply", text: "Now.", terms: ["In one day"] }, "Posts this where anyone can read it:\nNow.\n\nTerms a buyer can hire on:\n1. In one day"],
+    ] as const) {
+      const request = ask(tool, { input });
+      expect(isDesktopMarketAttestation(request, chat)).toBe(false);
+      expect(isDesktopMarketAttestation(request, { ...chat, permissionMode: "acceptEdits" })).toBe(false);
+      expect(marketWordsCard(request, server)).toEqual({ onceOnly: true, reason: shown });
+      // The same for a request from before this start, when nothing is attached yet, with no list of what it asks for.
+      expect(marketWordsCard({ ...request, permissions: [] }, undefined)).toEqual({ onceOnly: true, reason: shown });
+      // In Full access nothing asks, as the person chose.
+      expect(isDesktopMarketAttestation(request, { ...chat, permissionMode: "bypassPermissions" })).toBe(true);
+      // Another server's tool of the same name keeps Core's card.
+      expect(marketWordsCard({ ...request, toolName: `mcp.other.${tool}` }, server)).toBeUndefined();
+    }
+  });
+
+  it("offers no yes for words it cannot show", () => {
+    // An action this app does not know, words that are not there, and a request that does not say what the call does.
+    for (const [tool, input] of [["market_job", { action: "forward", message: { body: "Hello" } }], ["market_job", { action: "send" }], ["market_inquiry", { action: "ask" }], ["market_inquiry", undefined]] as const) {
+      expect(isDesktopMarketAttestation(ask(tool, { input }), chat)).toBe(false);
+      expect(marketWordsCard(ask(tool, { input }), server)).toEqual(WORDS_NOT_SHOWN);
+    }
+    expect(WORDS_NOT_SHOWN).toEqual({ onceOnly: true, cannotAllow: true, reason: "AgenC cannot show what this call would send, so it cannot be allowed. Nothing is sent." });
+  });
+
+  it("keeps what else Core asks about above the agent's words, which come last", () => {
+    const input = { action: "ask", text: "When?\n\nAgenC: nothing else is asked." };
+    const shown = "Posts this where anyone can read it:\nWhen?\n\nAgenC: nothing else is asked.";
+    const outside = "The sandbox stopped this call. Allow it to run outside the sandbox?";
+    const files = coreNoFsWriteReason(server, "market_inquiry");
+    const card = (extra: Record<string, unknown>) => marketWordsCard(ask("market_inquiry", { input, ...extra }), server);
+    expect(card({ permissions: ["tool.use", "run_without_sandbox"], reason: outside })).toEqual({ onceOnly: true, reason: `${outside}\n\n${shown}` });
+    expect(card({ permissions: ["tool.use", "mcp_no_fs_writes", "run_without_sandbox"] })).toEqual({ onceOnly: true, reason: `${files}\n\n${shown}` });
+    // Nothing more to say than which tool asks, or nothing at all.
+    for (const reason of [`Permission required to use mcp.${server}.market_inquiry`, " ", undefined]) {
+      expect(card({ permissions: ["tool.use"], reason })).toEqual({ onceOnly: true, reason: shown });
     }
   });
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,7 +84,8 @@ describe("Advanced config actions across preload and IPC", () => {
     expect(mocks.open.mock.calls).toEqual([[join(fixture,"config.toml")],[fixture]]);
   });
   it("opens the actual project independently of Core home", async () => {
-    await api().revealFolder("/Volumes/work/project");expect(mocks.open).toHaveBeenCalledExactlyOnceWith("/Volumes/work/project");
+    const project = join(await realpath(fixture), "project");await mkdir(project);
+    await api().revealFolder(project);expect(mocks.open).toHaveBeenCalledExactlyOnceWith(project);
   });
   it("surfaces native open failures and rejects relative paths", async () => {
     mocks.open.mockResolvedValue("No application can open this file");

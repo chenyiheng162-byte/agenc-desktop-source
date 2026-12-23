@@ -30,7 +30,8 @@ export interface GitProjectIdentity {
 export interface GitWorkflowProject {
   readonly root: string;
   readonly branch: string;
-  readonly dirtyFiles: number;
+  /** Null when the project's own git settings name a program, which counting would run. */
+  readonly dirtyFiles: number | null;
   readonly branches: readonly string[];
   readonly remotes: readonly { readonly name: string; readonly url: string }[];
   readonly identity: GitProjectIdentity;

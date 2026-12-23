@@ -78,14 +78,14 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
       import{Client}from'@modelcontextprotocol/sdk/client/index.js';import{StreamableHTTPClientTransport}from'@modelcontextprotocol/sdk/client/streamableHttp.js';
       import{createUnixMcpFetch}from'./tests/helpers/unix-mcp-fetch.ts';
       import{connect as connectCore}from'./src/vendor/agenc-sdk/socket.ts';
-      import{RoutineBridge,parseRoutineNotification}from'./src/main/daemon/routines.ts';
+      import{ROUTINE_CONNECTION_CAPABILITIES,RoutineBridge,parseRoutineNotification}from'./src/main/daemon/routines.ts';
       import{BrowserPane}from'./src/main/browserPane.ts';import{TerminalHost}from'./src/main/terminal.ts';
       import{BrowserMcpServer}from'./src/main/browserMcp.ts';import{DesktopControl}from'./src/main/desktopControl.ts';
       const root=process.env.ROUTINE_TEST_ROOT,cwd=join(root,'workspace');
       if(process.env.AGENC_HOME!==join(root,'home')||process.env.HOME!==root)throw Error('An isolated home is required');
       app.setPath('userData',join(root,'profile'));app.commandLine.appendSwitch('disable-gpu');
       app.whenReady().then(async()=>{
-        Menu.setApplicationMenu(null);let win,bridge,routines,observer,control,terminal;const clients=[];
+        Menu.setApplicationMenu(null);let win,bridge,routines,observer,turn,control,terminal;const clients=[];
         const checks=[],events=[],mutations=[];
         const check=(condition,label)=>{if(!condition)throw Error(label);checks.push(label)};
         const pause=()=>new Promise(resolve=>setTimeout(resolve,25));
@@ -93,12 +93,15 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
           if(Date.now()>deadline)throw Error('Timed out: '+label);await pause();}};
         const cleanup=async()=>{
           control?.dispose();for(const client of clients)await client.close().catch(()=>{});
-          await bridge?.stop().catch(()=>{});terminal?.killAll();await routines?.disconnect();await observer?.close();
+          await bridge?.stop().catch(()=>{});terminal?.killAll();await routines?.disconnect();await turn?.close();await observer?.close();
           win?.destroy();
         };
         try{
           const options={socketPath:join(root,'daemon.sock'),cookiePath:join(root,'cookie'),autostart:false,requestTimeoutMs:5000};
-          routines=new RoutineBridge(()=>connectCore({...options,clientName:'native-desktop-routines'}));
+          // Like Desktop, send chat mutations on the turn connection. The
+          // Routines screen uses a distinct connection with no attached chat.
+          turn=await connectCore({...options,clientName:'native-desktop-routine-chat',capabilities:{'routine.permissionModes.v2':true}});
+          routines=new RoutineBridge(()=>connectCore({...options,clientName:'native-desktop-routines',capabilities:{...ROUTINE_CONNECTION_CAPABILITIES}}));
           observer=await connectCore({...options,clientName:'native-desktop-routine-events',capabilities:{'routine.updated.v1':true}});
           const port={};
           for(const suffix of ['Capabilities','List','Get','Create','Update','Delete','Run','Runs','Cancel']){
@@ -106,9 +109,14 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
             port['routine'+suffix]=(...args)=>{
               const input=args[0];
               if(['create','update','delete','run','cancel'].includes(method))mutations.push({method,input});
+              if(method==='create'||method==='update'){
+                const via=input.permissionAuthority?.kind==='session'?()=>turn:undefined;
+                return routines[method](input,args[1],via);
+              }
               return routines[method](...args);
             };
-            ipcMain.handle('fixture:routine'+suffix,(_event,input)=>port['routine'+suffix](input));
+            ipcMain.handle('fixture:routine'+suffix,(_event,input)=>port['routine'+suffix](
+              method==='create'||method==='update'?{...input,permissionAuthority:{kind:'operator'}}:input));
           }
           ipcMain.on('fixture:cwd',event=>{event.returnValue=cwd});
           win=new BrowserWindow({width:1100,height:800,minWidth:620,minHeight:440,show:true,
@@ -131,10 +139,18 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
           await win.loadFile(join(root,'index.html'));
           const js=source=>win.webContents.executeJavaScript('(async()=>{'+source+'})()',true);
           await until(()=>js('return !!document.querySelector(".side-primary-new-session")'),'App ready');
-          const call=async(name,args={})=>{const result=await client.callTool({name,arguments:args});
+          // Match the dispatcher. Every mutation under test gets its own tool call id.
+          let sequence=0;
+          const invoke=async(caller,name,args)=>{
+            const id='native-fixture-'+(++sequence),active=join(root,'active-tool');
+            await writeFile(active,id);
+            try{return await caller.callTool({name,arguments:args,_meta:{'agenccode/toolUseId':id}})}
+            finally{await writeFile(active,'')}
+          };
+          const call=async(name,args={})=>{const result=await invoke(client,name,args);
             if(result.isError)throw Error(name+': '+JSON.stringify(result));return JSON.parse(result.content[0].text)};
           const denied=async(name,args,label,caller=client)=>{
-            const count=mutations.length;const response=await caller.callTool({name,arguments:args});
+            const count=mutations.length;const response=await invoke(caller,name,args);
             check(response.isError===true,label);check(mutations.length===count,label+' has no mutation dispatch');
           };
           const catalog=(await client.listTools()).tools;
@@ -146,7 +162,14 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
           check((await call('desktop_routine_list')).routines.length===0,'isolated Core starts without routines');
           await call('desktop_routines_open');await until(()=>js('return !!document.querySelector(".routines-workspace-panel")'),'Routines workspace opens');
           const create={name:'Native MCP review',instructions:'Only the deterministic fixture executor runs.',schedule:{kind:'manual'},enabled:true,notifyOnCompletion:false};
-          await denied('desktop_routine_create',{...create,permissionMode:'bypassPermissions'},'privilege escalation denied');
+          const missingId=await client.callTool({name:'desktop_routine_create',arguments:create});
+          check(missingId.isError===true&&mutations.length===0,'missing tool call id rejected before dispatch');
+          // Only Core knows the live session's ceiling. A syntactically valid
+          // wider mode reaches it and must be rejected before persistence.
+          const wider=await invoke(client,'desktop_routine_create',{...create,permissionMode:'bypassPermissions'});
+          check(wider.isError===true&&wider.content[0].text.includes('wider permission mode'),'Core denied privilege escalation');
+          check(mutations.length===1&&mutations[0].input.permissionAuthority.kind==='session','chat uses session authority');
+          check((await call('desktop_routine_list')).routines.length===0&&!events.some(e=>e.reason==='created'),'denied escalation has no write');
           await denied('desktop_routine_create',{...create,cwd:join(root,'unlisted')},'unlisted project denied');
           await denied('desktop_routine_create',{...create,schedule:{kind:'cron',expression:'* * * * *',shell:'forbidden'}},'unknown schedule field denied');
           await denied('desktop_routine_create',create,'foreign caller denied',foreign);
@@ -165,7 +188,7 @@ it.skipIf(!coreSource)("shares real Core routines between private Desktop MCP an
           check((await call('desktop_routine_get',{id:routine.id})).routine.updatedAt===routine.updatedAt,'get returns the current revision');
           await denied('desktop_routine_update',{id:routine.id,patch:{enabled:true}},'missing compare-and-swap revision denied');
           // A stale revision can reach Core for authoritative CAS, but cannot change storage.
-          const stale=await client.callTool({name:'desktop_routine_update',arguments:{id:routine.id,expectedUpdatedAt:originalRevision,patch:{enabled:true}}});
+          const stale=await invoke(client,'desktop_routine_update',{id:routine.id,expectedUpdatedAt:originalRevision,patch:{enabled:true}});
           check(stale.isError===true,'stale compare-and-swap revision denied');
           check((await call('desktop_routine_get',{id:routine.id})).routine.enabled===false,'stale update leaves routine unchanged');
           await js('document.querySelector(".routine-row-menu-btn").click()');

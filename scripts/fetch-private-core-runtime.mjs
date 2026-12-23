@@ -4,10 +4,12 @@ import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, rena
 import { basename, dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { NODE_PIN, nodeDistribution, readNodePin } from "./private-core-node.mjs";
 import { sha256File } from "./stage-private-core-runtime.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const defaultPin = join(projectRoot, "packaging", "private-core-release.json");
+const defaultNodePin = join(projectRoot, NODE_PIN);
 const defaultOutput = join(projectRoot, "build", "private-core-artifacts");
 
 /** Runtime artifacts use `win`; Electron and Node call the platform `win32`. */
@@ -149,11 +151,13 @@ async function downloadBoundedMetadata(url, destination, expectedSha256) {
 
 export async function fetchPrivateCoreRuntime({
   releasePinPath = defaultPin,
+  nodePinPath = defaultNodePin,
   outputDirectory = defaultOutput,
   platform = platformSlug(process.platform),
   arch = process.arch,
 } = {}) {
   const pin = validatePin(readJson(resolve(releasePinPath), "private Core release pin"));
+  const node = nodeDistribution(readNodePin(resolve(nodePinPath)), platformSlug(platform), arch);
   const output = resolve(outputDirectory);
   mkdirSync(output, { recursive: true });
   const manifestPath = join(output, "agenc-runtime-manifest-v2.json");
@@ -181,12 +185,14 @@ export async function fetchPrivateCoreRuntime({
   ) throw new Error("runtime metadata does not match the pinned official manifest");
   const artifactPath = join(output, name);
   await ensureFile({ path: artifactPath, url: artifact.url, bytes: artifact.bytes, sha256: artifact.sha256 });
+  const nodeArchivePath = join(output, node.file);
+  await ensureFile({ ...node, path: nodeArchivePath });
   writeFileSync(
     join(output, `selected-${platformSlug(platform)}-${arch}.json`),
     `${JSON.stringify({ pin, artifact, metadataName }, null, 2)}\n`,
     { mode: 0o644 },
   );
-  return { artifactPath, metadataPath, manifestPath, artifact };
+  return { artifactPath, metadataPath, manifestPath, nodeArchivePath, artifact };
 }
 
 function parseArguments(argv) {
@@ -202,6 +208,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(
   const values = parseArguments(process.argv.slice(2));
   fetchPrivateCoreRuntime({
     releasePinPath: values.pin ?? defaultPin,
+    nodePinPath: values["node-pin"] ?? defaultNodePin,
     outputDirectory: values.output ?? defaultOutput,
     platform: values.platform ?? platformSlug(process.platform),
     arch: values.arch ?? process.arch,

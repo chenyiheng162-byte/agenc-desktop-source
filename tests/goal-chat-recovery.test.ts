@@ -38,6 +38,7 @@ function harness(initial: SessionMetaMap = {}) {
   const goalStart = vi.fn(async () => ({ runId }));
   const prompt = vi.fn(async (_request: PromptRequest) => ({ accepted: true }));
   const setCreateError = vi.fn();
+  const moveChatDraft = vi.fn();
   const settings = { defaultProvider: "deepseek", defaultModel: "deepseek-flash", defaultLightMode: false, defaultProjectMode: "project", defaultCwd: "/fixture", defaultPermissionMode: "default" };
   let serial = 0;
   const context = {
@@ -54,7 +55,7 @@ function harness(initial: SessionMetaMap = {}) {
     goalNoticeGenerationRef: { current: 0 }, goalSessionRef: { current: null }, goalCwdRef: { current: null },
     goalRunBounds: () => ({ maxCostUsd: 1 }), goalVerification: () => [], sessionPermission: "default",
     setGoalStartedAt: vi.fn(), setGoalStatusWarning: vi.fn(), setGoalRun: vi.fn(), setSessionNotice: vi.fn(),
-    setModesBySession: vi.fn(), setHomeModes: vi.fn(), clearComposer: vi.fn(), returnPromptToComposer: vi.fn(), narrateGoal: vi.fn(), GOAL_RUN_KEY: "goal-run",
+    setModesBySession: vi.fn(), setHomeModes: vi.fn(), clearComposer: vi.fn(), returnPromptToComposer: vi.fn(), moveChatDraft, narrateGoal: vi.fn(), GOAL_RUN_KEY: "goal-run",
     submissionLatchesRef: { current: new Set() }, modelSwitchesInFlightRef: { current: new Set() }, sessionIsBusy: () => false,
     sessionEffort: { ready: () => true, resolve: () => null, submitted: vi.fn(), forget: vi.fn(), pick: vi.fn(), complete: vi.fn() },
     sessionVerbosity: { shown: () => null, toSend: () => undefined, pick: vi.fn(), restore: vi.fn(), values: new Map(), pending: new Set() },
@@ -84,7 +85,7 @@ function harness(initial: SessionMetaMap = {}) {
     createSession: (request: object, prompt?: string, images?: string[], model?: undefined, guard?: undefined, oldSessionId?: string) => Promise<string | null>;
     forkSession: (session: { sessionId: string; cwd: string; lightMode: boolean }) => void;
   };
-  return { app, prompt, goalStart, create, directoryExists, setCreateError, sessionMetaRef, goalChatRunIdsRef, persistedSessionMetaRef,
+  return { app, prompt, goalStart, create, directoryExists, setCreateError, moveChatDraft, sessionMetaRef, goalChatRunIdsRef, persistedSessionMetaRef,
     metadata: () => metadata, render: () => { persistedSessionMetaRef.current = metadata; } };
 }
 
@@ -115,6 +116,8 @@ it("captures the old Goal before recovery awaits and preserves it for immediate 
   expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ continueGitSessionId: "old", cwd: "/fixture", provider: "deepseek", model: "deepseek-flash", origin: "continuation" }));
   expect(h.prompt).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "fresh-1", goalRunId: runId, content: "Which checks passed?" }));
   expect(h.metadata()["fresh-1"]?.goalRunId).toBe(runId);
+  // What the person was typing goes on in the chat that takes over.
+  expect(h.moveChatDraft).toHaveBeenCalledExactlyOnceWith("old", "fresh-1");
   const reloaded = harness(h.metadata());
   expect(reloaded.app.sendPrompt("fresh-1", "Where is the result?")).toBe(true);
   expect(reloaded.prompt).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "fresh-1", goalRunId: runId, content: "Where is the result?" }));

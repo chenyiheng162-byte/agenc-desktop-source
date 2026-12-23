@@ -15,7 +15,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function form(agreement?: ListingAgreement) {
+async function form(agreement?: ListingAgreement, hire = false) {
   const dom = installMiniDom();
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   const { createRoot } = await import("react-dom/client");
@@ -27,13 +27,13 @@ async function form(agreement?: ListingAgreement) {
   let price = usd(100);
   let ttl = life;
   const call = vi.fn(async (_method: string, params: { request: string }) => ({ ok: true, result: { approval: {
-    id: crypto.randomUUID(), jobId: crypto.randomUUID(), request: params.request, agentId: "",
+    id: crypto.randomUUID(), jobId: crypto.randomUUID(), request: params.request.normalize("NFKC").trim(), agentId: "",
     price, total: usd(amount), fromMain: usd(amount), terms: {}, expiresAt: Date.now() + ttl,
   } as ApprovalView } }));
   dom.window.agenc = { marketCall: call, windowVisible: () => visible };
   let quote!: ReturnType<typeof usePanelQuote>;
   function Panel({ shown, paused, request, rpcBusy }: { shown: boolean; paused: boolean; request: string; rpcBusy: boolean }) {
-    quote = usePanelQuote(agreement ? { method: "wallet.quoteHire", params: {
+    quote = usePanelQuote(agreement || hire ? { method: "wallet.quoteHire", params: {
       request, agentId: "writer", listing: "editing", listingAgreement: agreement,
     } } : request ? { method: "wallet.quotePost", params: { request, reward: { usdCents: 100 } } } : null,
       { shown, paused, rpcBusy });
@@ -68,6 +68,38 @@ it("accepts only the wallet's exact agreed terms after the unchanged hire reques
   await tick(250);
   expect(f.quote().press()).toBeUndefined();
   expect(f.quote().error).toContain("request changed");
+});
+
+it("quotes a Chinese hire through refresh but refuses a changed topic or noncanonical reply", async () => {
+  const request = "请用简体中文讲一个关于 AI 智能体第一天上班的原创笑话，结尾来个意想不到的反转。只发笑话正文，不用解释。";
+  const expected = "请用简体中文讲一个关于 AI 智能体第一天上班的原创笑话,结尾来个意想不到的反转。只发笑话正文,不用解释。";
+  const f = await form(undefined, true);
+  let reply = expected;
+  f.call.mockImplementation(async (_, params) => ({ ok: true, result: { approval: {
+    id: crypto.randomUUID(), jobId: "job", agentId: "writer", terms: {}, expiresAt: Date.now() + life,
+    request: reply, price: usd(100), total: usd(150), fromMain: usd(150),
+  } as ApprovalView } }));
+  await f.draw(true, false, request);
+  await tick(250);
+  expect(f.quote().press()?.quote.request).toBe(expected);
+  for (const text of [expected, expected.replace("第一天上班", "失眠"), request]) {
+    reply = text;
+    await act(async () => f.quote().refresh());
+    await tick(250);
+    if (text === expected) expect(f.quote().press()?.quote.request).toBe(expected);
+    else expect(f.quote().press()).toBeUndefined();
+  }
+});
+
+it("accepts canonical accents but never silently rewrites exponents", async () => {
+  const f = await form();
+  await f.draw(true, false, "Cafe\u0301");
+  await tick(250);
+  expect(f.quote().press()?.quote.request).toBe("Café");
+  await f.draw(true, false, "Use 10⁶");
+  await tick(250);
+  expect(f.quote().press()).toBeUndefined();
+  expect(f.quote().error).toMatch(/change/i);
 });
 
 it("renews once per expiry, ignores focus bursts and compares the totals only for the same brief", async () => {

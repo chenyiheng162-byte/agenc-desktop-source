@@ -2,9 +2,11 @@
  * How the app runs git for the commits it makes for a Goal: the first commit
  * of a folder that was not a repository (goalInitRepo.ts) and the Apply's
  * merge (goalApply.ts). Both are the person's when their git settings name
- * them and AgenC's otherwise, and neither takes anything from the caller's
- * GIT_* variables.
+ * them and AgenC's otherwise, and neither takes a repository, an identity or
+ * a setting from the caller's GIT_* variables (gitConfigGuard.ts).
  */
+import { devNull } from "node:os";
+import { guardedGitEnvironment, guardedGitOptions, projectGitSettings, type ProjectGitSettings } from "./gitConfigGuard.js";
 
 export type RunCommand = (
   file: string,
@@ -13,28 +15,25 @@ export type RunCommand = (
 ) => Promise<{ readonly stdout: string }>;
 
 /**
- * The environment git runs with: none of the caller's GIT_* variables, which
- * could point it at another repository (GIT_DIR, GIT_WORK_TREE,
- * GIT_INDEX_FILE), add settings (GIT_CONFIG_*), or put a name on a commit
- * (GIT_AUTHOR_*, GIT_COMMITTER_*). The git panel and checkpoints drop them
- * too. GIT_CONFIG_NOSYSTEM stays, for tests.
+ * git in one folder, guarded (gitConfigGuard.ts). The project's own hooks run only with `hooks`, which the caller
+ * gives for a project the person trusts: an agent can write a hook, but not Core's list of trusted projects.
+ * `offline` is for calls that only read (guardedGitEnvironment), and for a project whose settings change how git
+ * reaches a remote, with the options that put those back (`without`).
  */
-export function gitEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(base)) {
-    if (!key.startsWith("GIT_") || key === "GIT_CONFIG_NOSYSTEM") env[key] = value;
-  }
-  return env;
-}
-
-/** git in one folder, with that environment. */
 export function gitIn(
   dir: string,
   run: RunCommand,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  options: { readonly hooks?: boolean; readonly offline?: boolean; readonly without?: readonly string[] } = {},
 ): (args: readonly string[]) => Promise<{ readonly stdout: string }> {
-  const env = gitEnvironment(baseEnv);
-  return (args) => run("git", ["-C", dir, ...args], { env });
+  const env = guardedGitEnvironment(baseEnv, options.offline);
+  const guard = [...guardedGitOptions(options.hooks === true ? null : devNull), ...(options.without ?? [])];
+  return (args) => run("git", ["--no-pager", ...guard, "-C", dir, ...args], { env });
+}
+
+/** What this project's own settings do to a git that runs there (gitConfigGuard.ts). Asked before git reads or writes its files. */
+export async function settingsIn(git: (args: readonly string[]) => Promise<{ readonly stdout: string }>): Promise<ProjectGitSettings> {
+  return projectGitSettings((await git(["config", "--list", "--show-scope", "-z"])).stdout);
 }
 
 /**

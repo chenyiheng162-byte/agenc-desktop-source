@@ -2,7 +2,8 @@ export interface SshHostInput { label: string; target: string; port?: number; co
 export interface SshHost extends SshHostInput { id: string; status: "disconnected" | "connecting" | "connected" | "error"; error: string | null }
 export interface SshSession { sessionId: string; title: string; workspaceId: string; status: string }
 export interface SshTranscript { sessionId: string; messages: { role: string; text: string; clientMessageId?: string }[]; activeTurnId: string | null }
-export interface SshApproval { sessionId: string; requestId: string; toolName: string; reason: string; input: string }
+/** `cut`: the input is longer than what crosses to the window, so it can be refused here and not allowed. */
+export interface SshApproval { sessionId: string; requestId: string; toolName: string; reason: string; input: string; cut?: true }
 export interface SshSessionRef { hostId: string; sessionId: string }
 export function createSshApi(invoke: (channel: string, ...args: unknown[]) => Promise<unknown>) {
   return {

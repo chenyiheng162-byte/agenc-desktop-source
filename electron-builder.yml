@@ -32,7 +32,7 @@ asarUnpack:
   - "**/node_modules/node-pty/**"
 
 # The stdio bridge an outside agent's CLI (Claude Code, Codex) starts to reach
-# Market. Plain Node, run by the app's own binary as Node.
+# Market. Plain Node, run on the bundled Core's Node (outsideAgents/bridgeRuntime.ts).
 extraResources:
   - from: out/main/outside-agents
     to: outside-agents
@@ -67,10 +67,11 @@ linux:
     - target: deb
       arch: [x64]
   desktop:
-    Name: AgenC
-    GenericName: AI workspace
-    Keywords: AI;Code;Development;Agents;
-    Categories: Development;Utility;
+    entry:
+      Name: AgenC
+      GenericName: AI workspace
+      Keywords: AI;Code;Development;Agents;
+      Categories: Development;Utility;
 
 deb:
   afterInstall: build/after-install.sh

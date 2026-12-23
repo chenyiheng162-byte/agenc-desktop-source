@@ -14,3 +14,11 @@ export function activeSessionPermission(
 ): PermissionMode | undefined {
   return session === null ? defaultMode : session.permissionMode;
 }
+
+/** Enforce the Core policy in the main process too, including stale callers. */
+export function assertCorePermission(mode: unknown, platform: string): void {
+  if (platform === "win32" && mode !== undefined && mode !== "default" &&
+      mode !== "plan" && mode !== "acceptEdits") {
+    throw new Error("Choose Ask, Plan or Edits. Windows commands require isolation.");
+  }
+}

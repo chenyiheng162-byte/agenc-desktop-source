@@ -1,6 +1,9 @@
-/** Characters that can make executed text differ from the displayed block. */
+/**
+ * Characters that can make executed text differ from the displayed block. A blank that is no space is one: a shell does not end a
+ * word there, so what stands after it is not the comment or the argument it looks like.
+ */
 export function unsafeRunText(value: string): boolean {
-  return /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/u.test(value);
+  return /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u2800\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]|[^\P{Zs} ]/u.test(value);
 }
 
 export function runTabTitle(command: string): string {

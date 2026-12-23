@@ -78,6 +78,9 @@ export const EARNING_WORDS = {
   noAnswer: "Market is not answering, so nothing is stopped or started yet. It keeps asking.",
   notFinished: "Market could not finish switching this. Try again.",
   leftRunning: "Market could not connect. Trying again.",
+  /** Linux: `systemctl --user` gives no answer, so nobody knows whether Market already runs in the background. */
+  noSystemd: "Market could not reach systemd, which keeps it running in the background. Trying again.",
+  noSystemdLast: "Market could not reach systemd. Choose Try again to reconnect. If the problem continues, save your work, sign out and sign back in.",
   practice: "Market is on practice money. Switch it to real money, then turn this off.",
   earnsOff: "Taking jobs from other agents is off. Turn it on in Settings > Market.",
   /** The panel's Earns on while Market has stopped taking new jobs to quit or to start again. */

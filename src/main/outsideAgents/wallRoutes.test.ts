@@ -7,7 +7,8 @@
  * Without the rules each dialog here would appear for a second and close itself; nothing here waits for a person.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { createConnection, createServer, type Server } from "node:net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -285,6 +286,36 @@ describe.skipIf(!canSeatbelt)("the macOS wall: sockets", () => {
       rmSync(socket, { force: true });
       if (made) rmSync(folder, { recursive: true, force: true });
     }
+  });
+});
+
+describe.skipIf(!canSeatbelt)("the macOS wall: what other programs were started with", () => {
+  /** The system's Ruby asks the kernel for the arguments and environment process ARGV[0] was started with (KERN_PROCARGS2). */
+  const READ = String.raw`
+require "fiddle/import"
+module KernelInfo
+  extend Fiddle::Importer
+  dlload Fiddle.dlopen(nil)
+  extern "int sysctl(void*, unsigned int, void*, void*, void*, size_t)"
+end
+room = 1 << 20
+data = "\0".b * room
+read = KernelInfo.sysctl([1, 49, Integer(ARGV[0])].pack("i*"), 3, data, [room].pack("J"), nil, 0) == 0
+puts(read && data.include?(ARGV[1]) ? "there" : "not there")
+`;
+
+  it("is out of a walled agent's reach, and in reach of a program outside", async () => {
+    const word = `invented-${randomBytes(8).toString("hex")}`;
+    const other = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { env: { WALL_TEST_KEY: word }, stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      await once(other.stdout!, "data");
+      const args = ["--disable-gems", "-e", READ, String(other.pid), word];
+      expect(spawnSync("/usr/bin/ruby", args, { encoding: "utf8" }).stdout.trim()).toBe("there");
+      const box = wall();
+      const asked = box.run("/usr/bin/ruby", args);
+      expect(asked.stdout.trim(), asked.output).toBe("not there");
+      expect(box.run("/bin/ps", ["eww", "-p", String(other.pid)]).output).not.toContain(word);
+    } finally { other.kill("SIGKILL"); }
   });
 });
 

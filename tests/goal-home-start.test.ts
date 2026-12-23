@@ -149,10 +149,12 @@ it.each(["repository setup", "blocked workspace", "session refused", "session re
     expect(sessionModes["goal-chat"]).toEqual([]);
     expect(modes).toEqual([]);
     expect(draft).toBe("");
+    // The clear names the Goal's chat, so it never empties another chat's box.
+    expect(clearComposer).toHaveBeenCalledExactlyOnceWith("goal-chat");
   },
 );
 
-function goalLifecycleHarness() {
+function goalLifecycleHarness(light: { readonly defaultLightMode?: boolean } = {}) {
   let modes: readonly string[] = ["goal"];
   let sessionModes: Readonly<Record<string, readonly string[]>> = { chat: modes };
   const goalRunRef: { current: { runId: string; terminal: boolean } | null } = { current: null };
@@ -162,7 +164,7 @@ function goalLifecycleHarness() {
   const setSessionNotice = vi.fn();
   const clearComposer = vi.fn();
   const localStorage = { setItem: vi.fn() };
-  const settings = { defaultProvider: "deepseek", defaultModel: "deepseek-flash" };
+  const settings = { defaultProvider: "deepseek", defaultModel: "deepseek-flash", ...light };
   const code = ts.transpileModule([callbacks.get("startGoalRun"), callbacks.get("divertToGoal")].join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText + "\n({ startGoalRun, divertToGoal });";
@@ -241,4 +243,11 @@ it("keeps an accepted Goal tracked and blocks duplicates when local storage is f
   h.armGoal();
   expect(h.divertToGoal("Duplicate", "/repo", "chat")).toBe(false);
   expect(h.goalStart).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])("starts a Goal in the mode Settings names, Light %s", async (defaultLightMode) => {
+  const h = goalLifecycleHarness({ defaultLightMode });
+  expect(h.divertToGoal("Fix the bug", "/repo", "chat")).toBe(true);
+  await vi.waitFor(() => expect(h.goalStart).toHaveBeenCalledTimes(1));
+  expect(h.goalStart).toHaveBeenCalledWith(expect.objectContaining({ goal: "Fix the bug", lightMode: defaultLightMode }));
 });

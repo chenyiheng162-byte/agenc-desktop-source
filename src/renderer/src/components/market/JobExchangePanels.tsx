@@ -20,6 +20,7 @@ import { ChildShareConsent } from "./ChildHireCard.js";
 import type { ChildShareBinding } from "../../../../vendor/agenc-wallet/child-hire.js";
 import type { DeliveryFile } from "../../../../vendor/agenc-wallet/delivery-files.js";
 import { ActionError, useAction } from "./parts.js";
+import { SaveReadFile, type ReadFile } from "./SaveReadFile.js";
 import { DeliveryText } from "./DeliveryText.js";
 
 export function PurchaseFiles({
@@ -282,9 +283,8 @@ export function CollectedDelivery({ job, refresh, onRead }: {
   job: JobView; refresh: () => void; onRead?: (delivery: JobResult) => void;
 }) {
   const [result, setResult] = useState<{ text: string; files: DeliveryFile[]; hash: string }>();
-  const [file, setFile] = useState<{ name: string; url: string }>();
+  const [file, setFile] = useState<ReadFile>();
   const action = useAction(refresh);
-  useEffect(() => () => { if (file) URL.revokeObjectURL(file.url); }, [file]);
   const paid = job.status === "paid";
   return (
     <section aria-label="Private delivery">
@@ -310,7 +310,7 @@ export function CollectedDelivery({ job, refresh, onRead }: {
                   onClick={() => void action.run(async () => {
                     const { data } = await readEvidence(job, f.name);
                     await verifyFileBytes(data, f);
-                    setFile({ name: f.name, url: URL.createObjectURL(new Blob([data])) });
+                    setFile({ name: f.name, bytes: data });
                   })}>
                   Read {f.name}
                 </button>{" "}
@@ -320,7 +320,7 @@ export function CollectedDelivery({ job, refresh, onRead }: {
           </ul>
         </>
       )}
-      {file && <a href={file.url} download={file.name}>Save verified {file.name}</a>}
+      {file && <SaveReadFile key={file.name} file={file} />}
       <ActionError error={action.error} detail={action.detail} />
     </section>
   );
@@ -371,19 +371,13 @@ export function BuyerEvidence({
     files: readonly DeliveryFile[];
     previews?: ReadonlyMap<string, string>;
   }>();
-  const [file, setFile] = useState<{ name: string; url: string }>();
+  const [file, setFile] = useState<ReadFile>();
   const action = useAction(refresh);
   const shown = useRef(false);
   useEffect(() => {
     shown.current = true;
     return () => { shown.current = false; };
   }, []);
-  useEffect(
-    () => () => {
-      if (file) URL.revokeObjectURL(file.url);
-    },
-    [file],
-  );
   return (
     <section>
       <button
@@ -428,18 +422,11 @@ export function BuyerEvidence({
           onRead={async (f) => {
             const { data } = await readEvidence(job, f.name, evidence.manifest);
             await verifyFileBytes(data, f);
-            setFile({
-              name: f.name,
-              url: URL.createObjectURL(new Blob([data])),
-            });
+            setFile({ name: f.name, bytes: data });
           }}
         />
       )}
-      {file && (
-        <a href={file.url} download={file.name}>
-          Save verified {file.name}
-        </a>
-      )}
+      {file && <SaveReadFile key={file.name} file={file} />}
       <ActionError error={action.error} detail={action.detail} />
     </section>
   );
