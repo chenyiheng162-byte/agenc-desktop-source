@@ -4,7 +4,7 @@
  * its shell; only explicitly closing a tab ends it.
  */
 
-import { PaneTabs } from "./PaneTabs.js";
+import { PaneTabs, repeatedTabNames } from "./PaneTabs.js";
 import { timelineEnabled } from "../timeline.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -328,6 +328,9 @@ export function TerminalPane({
     });
   };
 
+  const labels = tabs.map((tab, index) => tab.title ?? (index ? `Terminal ${index + 1}` : "Terminal"));
+  const names = repeatedTabNames(labels);
+
   return (
     <section className="terminal-pane" id={look ? "chat-terminal-pane" : undefined} aria-label={look ? "Terminal" : undefined}
       onKeyDownCapture={look ? event => {
@@ -340,7 +343,7 @@ export function TerminalPane({
       <div className={`terminal-bar${windowStrip ? " pane-window-strip" : ""}`}>
         <div className="terminal-tab-strip" ref={tabStripRef}>
           {look ? <PaneTabs kind="terminal" active={active} select={id => registry.select(id)} close={close}
-            tabs={tabs.map((tab, index) => ({ id: tab.id, label: tab.title ?? (index ? `Terminal ${index + 1}` : "Terminal") }))} />
+            tabs={tabs.map((tab, index) => ({ id: tab.id, label: labels[index]! }))} />
             : tabs.map((tab, index) => (
             <div
               key={tab.id}
@@ -353,6 +356,7 @@ export function TerminalPane({
               <button
                 className="browser-tab-x"
                 title="Close this terminal"
+                aria-label={names[index] ? `Close ${names[index]}` : undefined}
                 onClick={(event) => {
                   event.stopPropagation();
                   close(tab.id);
