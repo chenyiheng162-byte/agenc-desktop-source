@@ -5,7 +5,7 @@
  * child view or its job, and shows what it used with its mark.
  */
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 
 import { useOpenChild, useShownChatTurns } from "../childView.js";
 import {
@@ -57,18 +57,40 @@ export function LineagePanel({
   readonly onClose: () => void;
 }): ReactNode {
   const current = openChildId ?? chatNodeId(focusId);
+  const listed = rows.some(({ node }) => node.id === current);
+  const list = useRef<HTMLUListElement>(null);
+  /** Focus the current row and scroll the list to it. Only the list moves, and nothing opens. */
+  const findCurrent = (): void => {
+    const box = list.current;
+    const row = box?.querySelector<HTMLElement>('.lineage-row[aria-current="true"]');
+    if (!box || !row) return;
+    row.focus({ preventScroll: true });
+    const view = box.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    if (at.top < view.top) box.scrollTop -= view.top - at.top;
+    else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom;
+  };
   return (
     <aside className="lineage-panel" aria-label="Lineage" data-timeline="lineage">
       <header className="lineage-head">
         <LineageIcon />
         <strong>Lineage</strong>
+        <button
+          type="button"
+          className="lineage-find"
+          aria-disabled={listed ? undefined : true}
+          title={listed ? undefined : "The current chat is not in this list"}
+          onClick={findCurrent}
+        >
+          Find current
+        </button>
         <button type="button" className="lineage-close" aria-label="Close the lineage panel" onClick={onClose}>
           <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
             <path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
         </button>
       </header>
-      <ul className="lineage-list">
+      <ul className="lineage-list" ref={list}>
         {rows.map(({ node, depth }) => {
           const usage = usageLine(node.usage);
           const state = stateLabel(node);
