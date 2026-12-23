@@ -7,7 +7,7 @@ import { builtPins } from "./pins.js";
 import { roomSelfTest } from "./probe.js";
 import { EXPORT_COMMAND, readExport, type ExportedFile } from "./files.js";
 import { closeRoom, loadRoomAssets, openRoom, readyRoomHost, ROOM_LIMITS, roomArch, runInRoom,
-  type Room, type RoomAssets, type RoomFile } from "./room.js";
+  type Room, type RoomAssets, type RoomFile, type RoomNode } from "./room.js";
 import type { ServicePin } from "../../../vendor/agenc-wallet/seller-terms.js";
 
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -118,10 +118,10 @@ export interface RehearsalResult {
 }
 
 /** Runs on the production host. Persist the immutable version only after export checks. */
-export async function rehearseService(options: { stateDir: string; roomsDir: string; assetsDir: string; vfkit?: string },
+export async function rehearseService(options: { stateDir: string; roomsDir: string; assetsDir: string; vfkit?: string; node?: RoomNode },
   draft: ServiceDraft, sample: string, signal?: AbortSignal): Promise<RehearsalResult> {
   draft = { ...draft, outputs: [...draft.outputs], files: draft.files.map(f => ({ name: f.name, bytes: Buffer.from(f.bytes) })) };
-  const host = await readyRoomHost(options.vfkit ? { vfkit: options.vfkit } : {});
+  const host = await readyRoomHost({ ...(options.vfkit && { vfkit: options.vfkit }), ...(options.node && { node: options.node }) });
   const arch = roomArch(host);
   const assets = await loadRoomAssets(options.assetsDir, arch, builtPins()[arch]);
   const manifest = serviceManifest(draft, assets);

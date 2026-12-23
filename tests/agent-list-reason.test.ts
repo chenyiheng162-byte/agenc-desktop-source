@@ -37,6 +37,9 @@ describe("the one-line reason under an unavailable agent", () => {
         "Needs an environment key.",
         "Its provider has no key here.",
         "Needs a Kimi key.",
+        "Its key is for another server.",
+        "config.toml cannot be read.",
+        "config.toml cannot be read.",
         "A reason nobody wrote a short form for: it goes on and on about things that do not fit in one line of the agent list at all.",
       ]
     `);

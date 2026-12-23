@@ -10,7 +10,6 @@
  */
 
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { shell } from "electron";
 
@@ -23,6 +22,8 @@ import {
   skillProblemsFromInventory,
   skillsFromInventory,
 } from "../pluginInventory.js";
+import { readTextToShow } from "../generatedMedia.js";
+import { markdownFile } from "../openTargets.js";
 import { translateCatalogLogos } from "../pluginLogos.js";
 import { parseMcpCapabilities } from "../mcpCapabilities.js";
 import { resolveAgencHome } from "../../vendor/agenc-sdk/index.js";
@@ -241,9 +242,10 @@ export async function skillMarkdown(
   bridge: PluginBridgeFields,
   path: string,
 ): Promise<string> {
-  const root = assertSkillPath(bridge, path);
-  const file = join(root, "SKILL.md");
-  const raw = await readFile(file, "utf8");
+  // The bounded reader: a regular file only, whatever a link in the skill's folder points at.
+  const file = await markdownFile(skillMarkdownPath(bridge, path));
+  const raw = file === null ? null : await readTextToShow(file);
+  if (raw === null) throw new Error("This skill's file cannot be read.");
   return raw.length > 128 * 1024 ? raw.slice(0, 128 * 1024) : raw;
 }
 

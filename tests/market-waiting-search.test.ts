@@ -7,7 +7,7 @@ import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buttonNamed, installMiniDom, MiniEvent, type MiniDom, type MiniElement } from "./helpers/mini-dom.js";
-import type { WaitingRow } from "../src/renderer/src/components/market/WaitingForYou.js";
+import { WAITING_SHOWN, type WaitingRow } from "../src/renderer/src/components/market/WaitingForYou.js";
 
 let dom: MiniDom;
 let render: (rows: readonly WaitingRow[]) => Promise<void>;
@@ -38,9 +38,14 @@ const review = (key: string, title: string): WaitingRow => ({
   key, title, meta: [], note: null, action: { label: "Review", details: createElement("p", null, `card of ${key}`) },
 });
 
+/** Rows no search below matches by name, to fill a list past its fold. */
+const fill = (make: typeof run, letters: string): WaitingRow[] => [...letters].map((key) => make(key, `Weekly note ${key}`));
+const FOLDED = [..."abcdefghijkl"];
+
 const LIST = [
   run("a", "Logo ideas"), run("b", "Garden haiku"), run("c", "Logo ideas"), run("d", "Price check (v2.0)?"),
   run("e", "Garden plan"), run("f", "Logo IDEAS"), run("g", "Price check v2x0"), run("h", "Logo ideas"),
+  ...fill(run, "ijklmn"), run("o", "Logo ideas"),
 ];
 
 const input = (): MiniElement | null => dom.document.querySelector("input");
@@ -67,28 +72,36 @@ const keyDown = async (key: string): Promise<MiniEvent> => {
 
 describe("searching what waits for the person", () => {
   it("has a labeled field on a long list only", async () => {
-    await render(LIST.slice(0, 3));
+    await render(LIST.slice(0, WAITING_SHOWN));
     expect(input()).toBeNull();
-    await render(LIST.slice(0, 4));
+    await render(LIST.slice(0, WAITING_SHOWN + 1));
     expect(input()!.closest("label")!.textContent).toBe("Search titles");
     expect(status()).toBe("");
   });
 
   it("matches every title without regard to case, keeping order and duplicates, past the folded rows", async () => {
     await render(LIST);
-    expect(keys()).toEqual(["a", "b", "c"]);
+    expect(keys()).toEqual(FOLDED);
     await type("lOgO iDeAs");
-    expect(keys()).toEqual(["a", "c", "f"]);
-    expect(status()).toBe("Matches: 4 of 8");
-    expect(count()).toBe("8");
-    await press("Show all 4");
-    expect(keys()).toEqual(["a", "c", "f", "h"]);
-    await press("Show fewer");
-    expect(keys()).toEqual(["a", "c", "f"]);
+    expect(keys()).toEqual(["a", "c", "f", "h", "o"]);
+    expect(status()).toBe("Matches: 5 of 15");
+    expect(count()).toBe("15");
     await type("plan");
     expect(keys()).toEqual(["e"]);
     expect(buttonNamed(dom, "Show all 1")).toBeUndefined();
     expect(buttonNamed(dom, "Show fewer")).toBeUndefined();
+  });
+
+  it("filters before it folds", async () => {
+    await render(LIST);
+    // "e" is in every title, so the matches are folded too.
+    await type("E");
+    expect(keys()).toHaveLength(WAITING_SHOWN);
+    expect(status()).toBe("Matches: 15 of 15");
+    await press("Show all 15");
+    expect(keys()).toEqual([..."abcdefghijklmno"]);
+    await press("Show fewer");
+    expect(keys()).toEqual(FOLDED);
   });
 
   it("reads punctuation literally", async () => {
@@ -113,7 +126,7 @@ describe("searching what waits for the person", () => {
     await type("zebra");
     expect(items()).toHaveLength(0);
     expect(status()).toBe("No titles match");
-    expect(count()).toBe("8");
+    expect(count()).toBe("15");
     expect(buttonNamed(dom, "Show all 0")).toBeUndefined();
   });
 
@@ -124,13 +137,13 @@ describe("searching what waits for the person", () => {
     await press("Clear search");
     expect(input()!.value).toBe("");
     expect(dom.document.activeElement).toBe(input());
-    expect(keys()).toEqual(["a", "b", "c"]);
+    expect(keys()).toEqual(FOLDED);
     expect(status()).toBe("");
-    expect(buttonNamed(dom, "Show all 8")).toBeDefined();
+    expect(buttonNamed(dom, "Show all 15")).toBeDefined();
     await type("garden");
     expect((await keyDown("Escape")).defaultPrevented).toBe(true);
     expect(input()!.value).toBe("");
-    expect(keys()).toEqual(["a", "b", "c"]);
+    expect(keys()).toEqual(FOLDED);
     // With nothing to clear, Escape is left to whoever else wants it.
     expect((await keyDown("Escape")).defaultPrevented).toBe(false);
   });
@@ -149,7 +162,8 @@ describe("searching what waits for the person", () => {
     const third = items()[2];
     await type("logo");
     expect(items()[1]).toBe(third);
-    await press("Show all 4");
+    await type("e");
+    await press("Show all 15");
     await type("garden");
     await keyDown("Enter");
     await press("Clear search");
@@ -160,7 +174,7 @@ describe("searching what waits for the person", () => {
   });
 
   it("keeps an opened row's card through a search", async () => {
-    await render([review("a", "Alpha"), review("b", "Beta"), review("c", "Gamma"), review("d", "Delta")]);
+    await render([review("a", "Alpha"), review("b", "Beta"), review("c", "Gamma"), review("d", "Delta"), ...fill(review, "efghijklm")]);
     await press("Review");
     const card = dom.document.querySelector(".market-wait-details")!;
     await type("beta");
@@ -169,7 +183,7 @@ describe("searching what waits for the person", () => {
     await press("Clear search");
     expect(dom.document.querySelector(".market-wait-details")).toBe(card);
     expect(card.hasAttribute("hidden")).toBe(false);
-    expect(items()).toHaveLength(3);
+    expect(items()).toHaveLength(WAITING_SHOWN);
   });
 
   it("follows rows removed during a search and never strands an unseen filter", async () => {
@@ -177,8 +191,8 @@ describe("searching what waits for the person", () => {
     await type("garden");
     await render(LIST.filter((row) => row.key !== "b"));
     expect(keys()).toEqual(["e"]);
-    expect(status()).toBe("Matches: 1 of 7");
-    expect(count()).toBe("7");
+    expect(status()).toBe("Matches: 1 of 14");
+    expect(count()).toBe("14");
     // The last match leaves and the list is now short: the field and Clear stay.
     await render(LIST.slice(0, 1));
     expect(input()!.value).toBe("garden");

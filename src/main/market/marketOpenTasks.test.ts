@@ -35,6 +35,19 @@ const task = (letter: string, title = "Translate a poem") => ({
 });
 
 describe("public mainnet task discovery", () => {
+  it("only suggests work calls to clients that expose them", async () => {
+    const row = task("A");
+    const api = await standIn((_req, res) => {
+      res.end(JSON.stringify({ page: 1, pageSize: 1, total: 1, items: [row] }));
+    });
+    const browse = await listOpenTasks("mainnet", null, {}, { fetch: api.read, workEnabled: false });
+    expect(browse).toMatchObject({ ok: true, tasks: [{ pda: row.pda }] });
+    expect(browse.tasks?.[0]).not.toHaveProperty("work_tool");
+    expect(browse.tasks?.[0]).not.toHaveProperty("work_args");
+    const worker = await listOpenTasks("mainnet", null, {}, { fetch: api.read });
+    expect(worker.tasks?.[0]).toMatchObject({ work_tool: "market_work", work_args: { action: "list", task: row.pda } });
+  });
+
   it("pages matches across API pages and applies title and minimum SOL before counting them", async () => {
     const rows = [task("A", "Different work"), { ...task("B"), rewardLamports: "5" },
       task("C"), task("D"), task("E"), task("F")];

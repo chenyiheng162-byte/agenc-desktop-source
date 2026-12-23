@@ -66,7 +66,7 @@
 import type { PermissionMode } from "../../../shared/types.js";
 import { isAbsolute, relative, sep } from "node:path";
 import { claudeWindows } from "./planLimits.js";
-import { isDesktopMarketToolAsk } from "./marketToolAsk.js";
+import { isDesktopMarketToolAsk, marketWordsAsk } from "./marketToolAsk.js";
 import { emitPictures } from "../../chatPictures.js";
 import { fileTextBlocks, type PromptFiles } from "./attachments.js";
 import {
@@ -94,7 +94,12 @@ export const CLAUDE_PLAN_MODE = { id: "plan", label: "Plan mode" } as const;
 export interface ClaudeLaunch {
   readonly process: AgentProcess;
   readonly marketServerName: string;
+  /** What the project brings for Claude Code is left out of this run (projectSettings.ts). */
+  readonly projectSettingsOff?: boolean;
 }
+
+/** Said once in such a chat. */
+export const PROJECT_SETTINGS_OFF_NOTICE = "This project has its own Claude Code settings. They are off in this chat. Start a new chat in the project to use them.";
 
 function isClaudeLaunch(value: AgentProcess | ClaudeLaunch): value is ClaudeLaunch {
   return typeof (value as ClaudeLaunch).marketServerName === "string" && typeof (value as ClaudeLaunch).process === "object";
@@ -204,6 +209,9 @@ export class ClaudeEngine implements OutsideAgentEngine {
   readonly #options: ClaudeEngineOptions;
   /** The name the running process's launch gave Desktop's Market server, or null when none is known. */
   #marketServer: string | null = null;
+  /** The running process leaves the project's own settings out, and whether the chat was told. */
+  #projectSettingsOff = false;
+  #toldProjectSettingsOff = false;
   #process: AgentProcess | null = null;
   #starting: Promise<AgentProcess> | null = null;
   #sessionId: string | null;
@@ -309,6 +317,10 @@ export class ClaudeEngine implements OutsideAgentEngine {
       this.#turnSeq += 1;
       this.#turnId = `claude-turn-${Date.now().toString(36)}-${this.#turnSeq}`;
       this.#events.emit({ type: "turn_started", turnId: this.#turnId });
+      if (this.#projectSettingsOff && !this.#toldProjectSettingsOff) {
+        this.#toldProjectSettingsOff = true;
+        this.#events.emit({ type: "notice", text: PROJECT_SETTINGS_OFF_NOTICE });
+      }
       process.write(JSON.stringify({ type: "user", message: { role: "user", content: attachments ? [
         ...(text ? [{ type: "text", text }] : []), ...fileTextBlocks(attachments.files),
         ...images.map(image => ({ type: "image", source: { type: "base64", media_type: image.mimeType, data: image.data } })),
@@ -382,8 +394,11 @@ export class ClaudeEngine implements OutsideAgentEngine {
     if (this.#process === null || !this.#busy) {
       return Promise.resolve({ behavior: "deny", message: "Nobody is in this chat to answer." });
     }
-    // Desktop's own Market tools: the Market card is the one approval (marketToolAsk.ts).
-    if (!this.#planning && this.#mode !== "plan" && isDesktopMarketToolAsk(request.tool_name, this.#marketServer)) {
+    // Desktop's own Market tools: the Market card is the one approval, except for words to other people, which get
+    // none and are asked for here (marketToolAsk.ts).
+    const market = isDesktopMarketToolAsk(request.tool_name, this.#marketServer);
+    const words = market ? marketWordsAsk(request.tool_name, request.input) : null;
+    if (market && words === null && !this.#planning && this.#mode !== "plan") {
       return Promise.resolve({ behavior: "allow", updatedInput: request.input });
     }
     this.#askSeq += 1;
@@ -392,7 +407,7 @@ export class ClaudeEngine implements OutsideAgentEngine {
       const rule = this.#options.agentTurns && this.#options.cwd ? editRulePath(this.#options.cwd, request) : null;
       this.#asks.set(askId, { resolve, input: request.input, rule, toolName: request.tool_name,
         ...(typeof request.tool_use_id === "string" ? { callId: request.tool_use_id } : {}) });
-      this.#events.emit({ type: "permission", askId, toolName: request.tool_name, input: request.input,
+      this.#events.emit({ type: "permission", askId, toolName: request.tool_name, input: request.input, ...words,
         ...(rule ? { allowsChatScope: true } : {}),
         ...(typeof request.tool_use_id === "string" ? { callId: request.tool_use_id } : {}) });
     });
@@ -484,6 +499,7 @@ export class ClaudeEngine implements OutsideAgentEngine {
       const process = isClaudeLaunch(started) ? started.process : started;
       // Only this launch's own Market server is answered by name (marketToolAsk.ts).
       this.#marketServer = isClaudeLaunch(started) ? started.marketServerName : null;
+      this.#projectSettingsOff = isClaudeLaunch(started) && started.projectSettingsOff === true;
       this.#process = process;
       this.#launched = choice;
       this.#launchedMode = permissionMode;

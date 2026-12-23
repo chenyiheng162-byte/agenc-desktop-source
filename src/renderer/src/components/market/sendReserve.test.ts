@@ -8,7 +8,7 @@ vi.mock("../../market.js", async load => ({ ...await load<typeof import("../../m
 vi.mock("./MarketHome.js", () => ({ MarketHome: () => null }));
 vi.mock("./MarketHire.js", () => ({ MarketHire: () => null, useServices: () => ({}) }));
 vi.mock("./MarketJobs.js", () => ({ MarketJobs: () => null, isOpenJob: () => false }));
-vi.mock("./WaitingForYou.js", () => ({ WaitingForYou: () => null }));
+vi.mock("./WaitingForYou.js", () => ({ useWaitingRows: () => ({ rows: [], count: 0 }) }));
 
 it("shows the send pause above Market, including with a stale balance, until the reset", () => {
   const message = "Payments and sends are paused until Dec 18, 1:00 AM CET (00:00 UTC). Wait or use your own RPC in Settings > Market.";

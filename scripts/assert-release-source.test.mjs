@@ -54,50 +54,50 @@ const hookRunner = `
   const { PlatformPackager } = require(${JSON.stringify(platformPackager)});
   const loadConfig = () => require(${JSON.stringify(builderConfig)}).getConfig(process.argv[1], 'electron-builder.yml');
 
-  const packager = {
-    projectDir: process.argv[1], appInfo: {}, packagerOptions: {},
-    info: {
-      cancellationToken: { cancelled: false },
-      installAppDependencies() { console.log('Reached dependency installation'); this.cancellationToken.cancelled = true; },
-    },
-  };
+  const packOptions = { outDir: "unused", appOutDir: "unused", platformName: "darwin", arch: 3, platformSpecificBuildOptions: {}, targets: [] };
   const { Packager } = require(${JSON.stringify(require.resolve("app-builder-lib/out/packager.js"))});
   (async () => {
     try {
-      const config = await loadConfig();
-      packager.config = config;
+      // Use the real v26 event registry. The fixture has no app metadata or
+      // native dependencies. Stop before either would have to be installed.
+      async function configuredBuild() {
+        const build = new Packager({ projectDir: process.argv[1] });
+        Object.defineProperties(build, { config: { value: await loadConfig() }, appInfo: { value: {} } });
+        await build.addPackagerEventHandlers();
+        build.installAppDependencies = () => {
+          console.log('Reached dependency installation');
+          build.cancellationToken.cancel();
+        };
+        return build;
+      }
+      const build = await configuredBuild();
+      const packager = { projectDir: process.argv[1], info: build, config: build.config, packagerOptions: {} };
       if (process.argv[2] === 'artifact') {
         const disposers = [];
-        const build = { config, disposeOnBuildFinish: dispose => disposers.push(dispose) };
+        build.disposeOnBuildFinish = dispose => disposers.push(dispose);
         const finish = async () => { for (const dispose of disposers.splice(0)) await dispose(); };
         const mode = process.argv[3];
-        const eventConfig = mode === 'overlap' ? await loadConfig() : config;
+        const events = mode === 'overlap' ? await configuredBuild() : build;
         if (mode !== 'prepackaged') {
           // A normal invocation reaches beforePack and approves its own config after packing.
-          await PlatformPackager.prototype.doPack.call(packager, 'unused', 'unused', 'darwin', 3, {}, []);
-          await config.afterPack({ packager: { info: build } });
+          await PlatformPackager.prototype.doPack.call(packager, packOptions);
+          await build.emitAfterPack({ packager });
         }
         if (mode === 'inherited') await finish();
         if (mode !== 'packed') {
           packager.packagerOptions.prepackaged = 'unused';
-          await PlatformPackager.prototype.doPack.call(packager, 'unused', 'unused', 'darwin', 3, {}, []);
+          await PlatformPackager.prototype.doPack.call(packager, packOptions);
         }
         for (let i = 0; i < 3; i++) {
-          await Packager.prototype.callArtifactBuildStarted.call(
-            { appInfo: {}, config: eventConfig },
-            { targetPresentableName: 'dmg', file: 'same.dmg', arch: 3 },
-          );
+          await events.emitArtifactBuildStarted({ targetPresentableName: 'dmg', file: 'same.dmg', arch: 3 });
         }
         if (mode === 'packed') {
-          await Packager.prototype.callArtifactBuildCompleted.call(
-            { appInfo: {}, config, dispatchArtifactCreated() {} },
-            { packager: { info: build }, file: 'same.dmg' },
-          );
+          await build.emitArtifactBuildCompleted({ packager, file: 'same.dmg' });
         }
         await finish();
         console.log('Reached artifact creation');
       } else {
-        await PlatformPackager.prototype.doPack.call(packager, 'unused', 'unused', 'darwin', 3, {}, []);
+        await PlatformPackager.prototype.doPack.call(packager, packOptions);
       }
     } finally {
       console.log('Lifecycle finally ran');

@@ -9,13 +9,15 @@
  * installed dependencies and build output are left out through the new
  * repository's own `.git/info/exclude`, which is local and never one of the
  * user's files, and a folder too large to be one project is refused before
- * anything is written.
+ * anything is written. So is a folder whose `.git` is there and not empty:
+ * the repository is made from scratch, never out of what is already in it.
  */
 
-import { lstat, mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AGENC_IDENTITY, CONFIGURED_IDENTITY_ONLY, gitEnvironment, type RunCommand } from "./goalGit.js";
+import { guardedGitEnvironment } from "./gitConfigGuard.js";
+import { AGENC_IDENTITY, CONFIGURED_IDENTITY_ONLY, type RunCommand } from "./goalGit.js";
 
 /** What a first commit made on the user's behalf leaves out. */
 export const GOAL_INIT_EXCLUDES: readonly string[] = [
@@ -112,13 +114,22 @@ function sizeText(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
 }
 
+/** Nothing there, or an empty folder of its own (no link). */
+async function holdsNoGit(path: string): Promise<boolean> {
+  try { return (await lstat(path)).isDirectory() && (await readdir(path)).length === 0; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
+}
+
 export async function initializeGoalRepository(
   dir: string,
   run: RunCommand,
   limits: { readonly maxFiles: number; readonly maxBytes: number } = GOAL_INIT_LIMITS,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): Promise<GoalInitResult> {
-  const env = gitEnvironment(baseEnv);
+  const env = guardedGitEnvironment(baseEnv);
+  if (!(await holdsNoGit(join(dir, ".git")))) {
+    return { ok: false, error: `${dir} has a .git that is not a repository. Remove it, or make the folder a git repository yourself.` };
+  }
   const measured = await measure(dir, run, limits, env);
   if (measured.overLimit) {
     const what = measured.files > limits.maxFiles

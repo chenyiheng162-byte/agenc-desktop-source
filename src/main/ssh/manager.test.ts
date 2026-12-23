@@ -37,6 +37,12 @@ it("isolates host clients and stores only metadata; approvals require an observe
     await manager.approve({ hostId: a.id, sessionId: "task1", requestId: "r1", allow: true });
     expect(calls.get("host-a")).toContain("tool.approve");
     expect(await manager.approvals(a.id)).toHaveLength(0);
+    // A request too long to be shown whole can only be refused from here.
+    notify.get("host-a")!({ jsonrpc: "2.0", method: "event.permission_request", params: { sessionId: "task1", requestId: "r2", toolName: "Bash", input: { command: "x".repeat(200_000) } } });
+    expect(await manager.approvals(a.id)).toMatchObject([{ requestId: "r2", cut: true }]);
+    await expect(manager.approve({ hostId: a.id, sessionId: "task1", requestId: "r2", allow: true })).rejects.toThrow("SSH_APPROVAL_TOO_LONG");
+    await manager.approve({ hostId: a.id, sessionId: "task1", requestId: "r2", allow: false });
+    expect(calls.get("host-a")!.filter((method) => method.startsWith("tool."))).toEqual(["tool.approve", "tool.deny"]);
     await manager.disconnect(a.id); expect(closes.get("host-a")).toHaveBeenCalled(); expect(closes.get("host-b")).not.toHaveBeenCalled();
     const stored = JSON.parse(await readFile(join(directory, "hosts.json"), "utf8"));
     expect(Object.keys(stored[0]).sort()).toEqual(["id", "label", "target"]);

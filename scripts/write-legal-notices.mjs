@@ -14,7 +14,7 @@
  *
  * The packages are exactly what ships:
  *   - the production dependency tree, as electron-builder computes it to copy node_modules into
- *     the app (its beforePack hook hands over the very list it then copies);
+ *     the app (the beforePack hook runs the same collector with the active packager);
  *   - the packages electron-vite bundled into out/main, out/preload and out/renderer, as each build
  *     recorded them in bundled-packages.json (electron.vite.config.ts).
  * A record that is missing, or that does not describe the files beside it, stops this. So does a
@@ -158,28 +158,60 @@ export function bundledFontLicenses(root, records) {
   return [...licenses.values()].sort();
 }
 
-/**
- * The production dependency tree as electron-builder copies it into the app: its own node-dep-tree
- * answer, flattened with the conflicting versions it nests. Pass the list electron-builder's
- * packager holds to use that very answer.
- */
-export async function productionDependencies(root, dependencies) {
-  let tree = dependencies;
-  if (tree === undefined) {
-    const require = createRequire(join(root, "package.json"));
-    const { createLazyProductionDeps } = require("app-builder-lib/out/util/packageDependencies");
-    // What the packager asks for an Electron app: the app folder, no excluded dependency, flattened.
-    tree = await createLazyProductionDeps(root, null, true).value;
+/** Use the same collector as appFileCopier.computeNodeModuleFileSets in electron-builder 26. */
+export async function collectProductionTree(root, info) {
+  const require = createRequire(import.meta.url);
+  const { collectNodeModulesWithLogging } = require("app-builder-lib/out/util/appFileCopier");
+  // For the standalone notices command, mirror the single-package Desktop packager.
+  const standalone = info === undefined;
+  const tempDirManager = standalone ? new (require("builder-util").TmpDir)("legal") : info.tempDirManager;
+  try {
+    if (standalone) {
+      const { determinePackageManagerEnv } = require("app-builder-lib/out/node-module-collector");
+      const manager = await determinePackageManagerEnv({ projectDir: root, appDir: root, workspaceRoot: undefined }).value;
+      const originalMetadata = readJson(join(root, "package.json"), "package.json");
+      info = {
+        projectDir: root, appDir: root, tempDirManager, originalMetadata, nodePackageName: originalMetadata.name,
+        getPackageManager: () => manager.pm,
+        getWorkspaceRoot: async () => (await manager.workspaceRoot) || root,
+      };
+    }
+    // Builder 26 warns on missing modules by default. Require a complete inventory without
+    // changing the packager's config or taking ownership of its temporary directory.
+    const strict = Object.create(info, { config: { value: { ...info.config, allowMissingDependencies: false } } });
+    return await collectNodeModulesWithLogging({ info: strict });
+  } finally {
+    if (standalone) await tempDirManager.cleanup();
   }
+}
+
+/** Walk the destination tree, including packages nested under a conflicting version. */
+export async function productionDependencies(root, dependencies) {
+  const tree = dependencies === undefined ? await collectProductionTree(root) : dependencies;
   const folders = [];
-  const walk = (list) => {
-    for (const entry of list ?? []) {
-      if (typeof entry?.dir !== "string") throw new Error("electron-builder's dependency list has an entry without a folder");
+  const walk = (dir, list, ancestors) => {
+    if (!Array.isArray(list)) throw new Error("Invalid electron-builder dependency list for " + dir);
+    const visible = new Set(ancestors);
+    for (const entry of list) {
+      if (!entry?.name || typeof entry.dir !== "string" || !isAbsolute(entry.dir) || entry.conflictDependency !== undefined) {
+        throw new Error("Invalid electron-builder 26 dependency entry in " + dir);
+      }
+      visible.add(entry.name);
+    }
+    // The collector can return an empty array before checking its missing-module summary.
+    // Also reject partial collections. A required dependency may be hoisted to any ancestor.
+    const pkg = readJson(join(dir, "package.json"), "A shipped package's package.json");
+    for (const name of Object.keys(pkg.dependencies ?? {})) {
+      if (!visible.has(name) && !Object.hasOwn(pkg.optionalDependencies ?? {}, name)) {
+        throw new Error('Missing production dependency ' + name + ' required by ' + pkg.name);
+      }
+    }
+    for (const entry of list) {
       folders.push(entry.dir);
-      walk(entry.conflictDependency);
+      walk(entry.dir, entry.dependencies === undefined ? [] : entry.dependencies, visible);
     }
   };
-  walk(tree);
+  walk(root, tree, []);
   return folders;
 }
 

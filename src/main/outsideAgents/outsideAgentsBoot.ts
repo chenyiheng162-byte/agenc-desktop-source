@@ -16,10 +16,12 @@ import type { MarketHost } from "../market/marketHost.js";
 import { marketSocketPath } from "../market/marketHost.js";
 import { MARKET_TOOL_INSTRUCTIONS } from "../market/marketTools.js";
 import type { TerminalHost } from "../terminal.js";
-import { spawnPathEnv } from "../daemon/cli.js";
-import { detectHarness, HARNESSES, type HarnessId } from "./harnesses.js";
+import { packagedCore, spawnPathEnv } from "../daemon/cli.js";
+import { bridgeMark, bridgeRuntime } from "./bridgeRuntime.js";
+import { detectHarness, HARNESSES, type BridgeCommand, type HarnessDetection, type HarnessId } from "./harnesses.js";
 import { OutsideAgentLauncher } from "./launcher.js";
-import { confinementAvailable, movedInputMethodPaths } from "./confinement.js";
+import { confinementAvailable, desktopFolders, movedInputMethodPaths } from "./confinement.js";
+import { outsideWorktreesFolder } from "./privateChats.js";
 import { OutsideChatHost } from "./chat/chatHost.js";
 import { CodexEngine } from "./chat/codexEngine.js";
 import { ClaudeEngine } from "./chat/claudeEngine.js";
@@ -28,26 +30,39 @@ import { PiEngine } from "./chat/piEngine.js";
 import type { IpcEvent } from "../../shared/types.js";
 import { tapEvent } from "../delegation/eventTap.js";
 import { MarketConnections } from "./connect/marketConnections.js";
-import { CONNECT_AGENTS, detectConnectAgent } from "./connect/agentRegistry.js";
+import { CONNECT_AGENTS, detectConnectAgent, type ConnectAgentDetection, type ConnectAgentId } from "./connect/agentRegistry.js";
+import { versionInWall, wallStarts } from "./versionCheck.js";
 import { OUTSIDE_SIGN_IN_CHANGED_CHANNEL, PickSignIn } from "./pickSignIn.js";
 import { SignInStates, type CheckedAgent } from "./signInState.js";
 import { PrivateHermes } from "./privateHermes.js";
+import { ClaudeProjectSettings } from "./projectSettings.js";
 import { getProviderKey, listProviderKeys } from "../keystore.js";
-import { goalProviderEnvOverrides } from "../providerEnvOverrides.js";
+import { configuredEndpoint, configuredPlace, coreProviderEnv } from "../configuredEndpoints.js";
+import { withoutAiKeys } from "../providerEnvOverrides.js";
+import { GEMINI_ENDPOINT } from "./antigravityKey.js";
 
 /** Sent to the window when an agent is connected, disconnected or uses Market. */
 export const MARKET_CONNECTIONS_CHANGED_CHANNEL = "agenc:marketConnectionsChanged";
 
-/** Where the bridge script is: shipped in resources, or beside the compiled main process in development. */
-function externalMarketBridge() {
-  if (app.isPackaged && process.platform === "linux" && process.env.APPIMAGE) {
-    const core = resolvePrivateCoreRuntime();
-    if (!core) throw new Error("Install the bundled Market runtime before pairing.");
-    return appImageBridge(app.getPath("userData"),core.nodeCommand,marketBridgePath());
-  }
-  return {command:process.execPath,args:[marketBridgePath()],env:{ELECTRON_RUN_AS_NODE:"1"}};
+/** The bridge as this build starts it from its own files. */
+function appBridge(): BridgeCommand {
+  return bridgeRuntime({ packaged: app.isPackaged, platform: process.platform, execPath: process.execPath,
+    bridgePath: marketBridgePath(), core: packagedCore });
 }
 
+const inAppImage = (): boolean => app.isPackaged && process.platform === "linux" && Boolean(process.env.APPIMAGE);
+
+/** The bridge an agent's own app or another client starts, also while Desktop is closed. */
+function externalMarketBridge(): BridgeCommand {
+  if (inAppImage()) {
+    const core = resolvePrivateCoreRuntime();
+    if (!core) throw new Error("Install the bundled Market runtime before pairing.");
+    return appImageBridge(app.getPath("userData"),core.nodeCommand,marketBridgePath(),core.nodeLibraryPath);
+  }
+  return appBridge();
+}
+
+/** Where the bridge script is: shipped in resources, or beside the compiled main process in development. */
 export function marketBridgePath(): string {
   return app.isPackaged
     ? join(process.resourcesPath, "outside-agents", "market-bridge.mjs")
@@ -58,6 +73,46 @@ export function marketBridgePath(): string {
 const HARNESS_NOTE =
   "You are running in AgenC Desktop as the person's own agent. The agenc_market tools are your only connection to " +
   "AgenC Market. You offer services and hire as your own Market agent, so the person sees your hires and approves any above your limit under Waiting for you in Market.";
+
+/** What this computer's walls close besides what every wall does. */
+function closedHere(): string[] {
+  return [
+    // Electron's default profile and AgenC's default profile (a run with --user-data-dir, such as a test build, must not
+    // expose the person's real wallet store), each with what lies beside it, and Core's private runtime folder, when they
+    // exist.
+    ...desktopFolders(app.getPath("appData")),
+    ...(process.env.AGENC_HOME ? [process.env.AGENC_HOME] : []),
+    // The no-window Market's folder, where the person moved it (headless/bot/paths.ts; the usual one is always denied).
+    ...(process.env.AGENC_MARKET_HOME ? [process.env.AGENC_MARKET_HOME] : []),
+    // The person's input method bus, where their XDG folders put it.
+    ...movedInputMethodPaths(process.env),
+  ];
+}
+
+/** An app started from the Dock lacks what the login shell sets: its places (hostLogin/shellEnv.ts reads those names). */
+const placeEnv = (): NodeJS.ProcessEnv => ({ ...sellerShellEnv.snapshot().env, ...process.env });
+
+/**
+ * Finds an agent's CLI and asks its version, inside the wall (versionCheck.ts): the one way the main process does it. Where
+ * no wall starts no agent's chat ever does, so none has written its own program either, and it is asked directly: "Connect
+ * your agent" needs no wall and has to know the version.
+ */
+export async function detectAgent(id: HarnessId): Promise<HarnessDetection> {
+  const env = withoutAiKeys(spawnPathEnv());
+  return await wallStarts() ? detectHarness(id, env, (file, args) => askVersion(id, file, args, env)) : detectHarness(id, env);
+}
+
+/** The same for "Connect your agent". */
+export async function detectConnect(id: ConnectAgentId): Promise<ConnectAgentDetection> {
+  const env = withoutAiKeys(spawnPathEnv());
+  return await wallStarts() ? detectConnectAgent(id, env, (file, args) => askVersion(id, file, args, env, 15_000)) : detectConnectAgent(id, env);
+}
+
+function askVersion(id: HarnessId, file: string, args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs?: number): Promise<string> {
+  const userDataPath = app.getPath("userData");
+  return versionInWall({ home: homedir(), userDataPath, walletSocketDir: dirname(marketSocketPath(userDataPath, "mainnet")), extraDenied: closedHere(),
+    placeEnv, tmpRoot: realpathSync(tmpdir()) }, id, file, args, env, timeoutMs);
+}
 
 /** Calls `changed` each time the login-shell read ends, ready or failed. */
 export function watchShellRead(env: { onEnd(callback: () => void): void }, changed: () => void): void {
@@ -74,7 +129,7 @@ export function createOutsideAgentLauncher(parts: {
   const userDataPath = app.getPath("userData");
   // Resolve a shell-only DSH_HOME before a launch or a background check builds its wall.
   const detect = async (id: HarnessId) => {
-    const [cli] = await Promise.all([detectHarness(id, spawnPathEnv()), sellerShellEnv.ensure()]);
+    const [cli] = await Promise.all([detectAgent(id), sellerShellEnv.ensure()]);
     return cli;
   };
   // Hermes Agent's homes of Desktop's own: the model named in the person's Hermes settings, and the provider's key
@@ -89,13 +144,17 @@ export function createOutsideAgentLauncher(parts: {
     hermesOwn: () => hermesOwnFrom(sellerShellEnv.snapshot()),
     savedKeyNames: () => listProviderKeys(),
     savedKey: name => getProviderKey(name),
-    providerEnv: (provider, environment, saved, names) => goalProviderEnvOverrides(provider, environment, saved, names),
+    providerEnv: (provider, environment, saved, names) => coreProviderEnv(provider, environment, saved, names),
+    endpointUnknown: provider => configuredEndpoint(provider) === undefined,
   });
   try { privateHermes.sweep(); } catch (error) { console.warn(`outside agent: could not tidy the Hermes homes: ${String(error)}`); }
   return new OutsideAgentLauncher({
     privateHermes,
+    projectSettings: new ClaudeProjectSettings({ home: homedir(), claudeConfigDir: process.env.CLAUDE_CONFIG_DIR,
+      storePath: join(userDataPath, "claude-projects.json") }),
     // Antigravity's Gemini API key: Settings > Providers first, then Desktop's own environment.
-    geminiKey: { savedKeyNames: () => listProviderKeys(), savedKey: name => getProviderKey(name), environment: () => spawnPathEnv() },
+    geminiKey: { savedKeyNames: () => listProviderKeys(), savedKey: name => getProviderKey(name), environment: () => spawnPathEnv(),
+      place: () => configuredPlace("gemini", GEMINI_ENDPOINT) },
     marketOnlyBinding: options => parts.browserMcp.marketOnlyBinding(options),
     permissionBinding: options => parts.browserMcp.permissionBinding(options),
     harnessConnection: (id, place, project) => () => {
@@ -108,22 +167,16 @@ export function createOutsideAgentLauncher(parts: {
     startProgram: (windowId, cwd, program, onEnd) => parts.terminalHost.startProgram(windowId, cwd, program, onEnd),
     killProgram: terminalId => parts.terminalHost.kill(terminalId),
     detect,
-    // The app's own binary as Node: present in every build, no Node needed on the computer.
-    bridge: () => ({ command: process.execPath, args: [marketBridgePath()], env: { ELECTRON_RUN_AS_NODE: "1" } }),
+    // Runs on a Node every build carries, so none is needed on the computer.
+    bridge: appBridge,
     instructions: `${MARKET_TOOL_INSTRUCTIONS} ${HARNESS_NOTE}`,
     baseEnv: chat => withDshEnvironment(spawnPathEnv(), sellerShellEnv, chat === "dsh"),
+    placeEnv,
     home: homedir(),
     userDataPath,
     walletSocketDir: dirname(marketSocketPath(userDataPath, "mainnet")),
-    // Electron's default profile, AgenC's default profile (a run with --user-data-dir, such as a test build, must not
-    // expose the person's real wallet store) and Core's private runtime folder, when they exist.
-    extraDenied: [
-      join(app.getPath("appData"), "Electron"),
-      join(app.getPath("appData"), "AgenC"),
-      ...(process.env.AGENC_HOME ? [process.env.AGENC_HOME] : []),
-      // The person's input method bus, where their XDG folders put it.
-      ...movedInputMethodPaths(process.env),
-    ],
+    worktreesRoot: outsideWorktreesFolder(app.getPath("appData")),
+    extraDenied: closedHere(),
     tmpRoot: realpathSync(tmpdir()),
     log: line => console.warn(line),
   });
@@ -164,7 +217,7 @@ export function createOutsideChatHost(launcher: OutsideAgentLauncher, signIn: Pi
       if (!window.isDestroyed()) window.webContents.send("agenc:event", event);
     }
   };
-  return new OutsideChatHost({
+  const host = new OutsideChatHost({
     push,
     storePath: join(app.getPath("userData"), "outside-chats.json"),
     log: line => console.warn(line),
@@ -232,7 +285,8 @@ export function createOutsideChatHost(launcher: OutsideAgentLauncher, signIn: Pi
             ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(fast === true ? { fast } : {}),
             permission: request => engine.askPermission(request) });
           // The launch's own Market server name: the only one whose asks the chat answers itself (marketToolAsk.ts).
-          return started.marketServerName !== undefined ? { process: started.process, marketServerName: started.marketServerName } : started.process;
+          return started.marketServerName !== undefined ? { process: started.process, marketServerName: started.marketServerName,
+            ...(started.projectSettingsOff ? { projectSettingsOff: true } : {}) } : started.process;
         },
         ...(chat.agentSessionId !== null ? { sessionId: chat.agentSessionId } : {}),
         agentTurns: process.env.AGENC_DESKTOP_TIMELINE === "1",
@@ -243,6 +297,8 @@ export function createOutsideChatHost(launcher: OutsideAgentLauncher, signIn: Pi
       return engine;
     },
   });
+  launcher.projectSettings?.adopt(host.claudeFolders());
+  return host;
 }
 
 /**
@@ -253,6 +309,7 @@ export function createMarketConnections(parts: {
   readonly browserMcp: BrowserMcpServer;
   readonly marketHost: MarketHost;
 }): MarketConnections {
+  const mark = bridgeMark({ packaged: app.isPackaged, platform: process.platform, copiedBy: inAppImage() ? app.getVersion() : null });
   const connections = new MarketConnections({
     revokePaired: async (id,network) => {
       if (parts.marketHost.callScope() !== network) throw new Error("Switch to the wallet where this client was paired.");
@@ -260,12 +317,14 @@ export function createMarketConnections(parts: {
       if (!reply.ok) throw new Error(reply.error.message);
     },
     attachPaired: ticket => parts.marketHost.attachPaired(ticket),
-    pair: input => pairConfig(parts.marketHost,input, externalMarketBridge(),app.getPath("userData")),
+    pair: input => pairConfig(parts.marketHost,input, externalMarketBridge(),app.getPath("userData"),mark),
     userDataPath: app.getPath("userData"),
-    detect: id => detectConnectAgent(id, spawnPathEnv()),
-    // The app's own binary as Node, as for the terminal tab: present in every build, no Node needed.
+    detect: detectConnect,
     bridge: externalMarketBridge,
-    baseEnv: () => spawnPathEnv(),
+    bridgeMark: mark,
+    // On a Mac an earlier entry starts the app itself, which leaves again: it works once it is renewed.
+    earlierEntriesStart: process.platform !== "darwin",
+    baseEnv: () => withoutAiKeys(spawnPathEnv()),
     marketOnlyBinding: options => parts.browserMcp.marketOnlyBinding(options),
     agentConnection: (id, place) => () => parts.marketHost.outsideAgentConnection({ scope: CONNECT_AGENTS[id].scope, name: CONNECT_AGENTS[id].label }, place),
     onChange: () => {

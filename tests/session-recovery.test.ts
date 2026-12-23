@@ -200,6 +200,14 @@ describe("empty turn retry", () => {
     expect(unansweredUserItem([user, stopped, newerUser])).toBe(newerUser);
   });
 
+  it("leaves a message that was not sent to its own row, which says why and offers Retry", () => {
+    const unsent = { ...user, delivery: "failed" as const, failure: "Not sent. You stopped it while the worktree was being set up." };
+    expect(unansweredUserItem([unsent])).toBeUndefined();
+    expect(unansweredUserItem([unsent, { ...user, id: "user-2" }])?.id).toBe("user-2");
+    // Without a reason of its own the line below still offers it.
+    expect(unansweredUserItem([{ ...user, delivery: "failed" as const }])?.id).toBe("user-1");
+  });
+
   it("creates a new submission after a terminal provider failure", () => {
     expect(failedAdmissionRetryItem(user)).toBeUndefined();
     const failed = { ...user, delivery: "failed" as const };

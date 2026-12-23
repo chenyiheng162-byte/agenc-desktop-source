@@ -17,6 +17,13 @@ describe("a wallet line in the app log", () => {
     expect(walletLogLine("x".repeat(10_000)).length).toBeLessThan(1600);
   });
 
+  it("holds nothing a terminal would act on", () => {
+    const at = (...codes: number[]) => String.fromCharCode(...codes);
+    expect(walletLogLine(`job-spec download refused: 404 ${at(0x1b)}[2J${at(0x1b)}]0;title${at(7)}Not${at(0x9b)}found${at(0x202e)}${at(0x0d)}`))
+      .toBe("market: job-spec download refused: 404  [2J ]0;title Not found  ");
+    expect(walletLogLine("earn agent_1: tab\tand é stay")).toBe("market: earn agent_1: tab\tand é stay");
+  });
+
   it("is how the host logs the service's lines, after the connection is taken out", () => {
     const source = readFileSync(new URL("./marketHost.ts", import.meta.url), "utf8");
     expect(source).toContain('const safe = rpcUrl !== null ? line.split(rpcUrl).join("[solana connection]") : line;');

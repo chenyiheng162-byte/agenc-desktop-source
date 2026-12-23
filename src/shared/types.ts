@@ -149,6 +149,8 @@ export interface GoalVerification {
 export interface GoalRunRequest {
   readonly continuation?: { readonly sourceRunId: string; readonly requestId: string };
   readonly goal: string;
+  /** Absent: Core's default, which is Light, or for a continuation the mode of the Goal it continues. */
+  readonly lightMode?: boolean;
   /** A directory inside the target git repository. */
   readonly cwd?: string;
   readonly model?: string;
@@ -758,6 +760,13 @@ export interface PendingPermission {
   readonly planFilePath?: string;
   /** An outside engine offers a native session-scoped answer for this request. */
   readonly allowsChatScope?: true;
+  /**
+   * An agent's words to other people. A yes counts for this one call: no answer for the whole chat or run is offered,
+   * or passed on. `reason` holds the words: it stands whole on every card, and nothing is read out of it.
+   */
+  readonly onceOnly?: true;
+  /** Nothing can say yes to this: `reason` says why, and the card offers only Deny. */
+  readonly cannotAllow?: true;
   /** An outside Write targets an existing file whose content the agent did not supply. */
   readonly existingWriteTarget?: true;
   /**

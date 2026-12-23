@@ -67,6 +67,50 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const prompt = (sessionId: string, content: string, n = 1) => ({ sessionId, content, operationId: `op-${n}`, clientMessageId: `cm-${n}` });
 
 describe("outside chat host", () => {
+  it("keeps the no an agent got, not the yes it could not be given", async () => {
+    for (const [options, outcome] of [
+      [[{ optionId: "always", kind: "allow_always" }, { optionId: "no", kind: "reject_once" }], { outcome: "selected", optionId: "no" }],
+      [[{ optionId: "always", kind: "allow_always" }], { outcome: "cancelled" }],
+    ] as const) {
+      const pushed: IpcEvent[] = [];
+      const proc = new FakeProcess((message, process) => {
+        if (message.method === "initialize") process.emit({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        if (message.method === "session/new") process.emit({ jsonrpc: "2.0", id: message.id, result: { sessionId: "s1" } });
+        if (message.method === "session/prompt") process.emit({ jsonrpc: "2.0", id: 5, method: "session/request_permission",
+          params: { sessionId: "s1", toolCall: { toolCallId: "c1", title: "Edit a.ts" }, options } });
+      });
+      const host = new OutsideChatHost({ push: event => pushed.push(event), storePath: null, timeline: true,
+        engine: () => new AcpEngine({ harness: "grok", label: "Grok Build", cwd: "/work/project", clientVersion: "0.0.0", timeline: true,
+          spawn: async () => ({ process: proc, mcpServers: [] }) }) });
+      const { sessionId } = host.create({ harness: "grok", cwd: "/work/project" });
+      await host.prompt(prompt(sessionId, "edit"));
+      await flush();
+      const card = pushed.flatMap(event => event.kind === "permission-request" ? [event.permission] : [])[0]!;
+      expect(card).toMatchObject({ cannotAllow: true, reason: "Grok Build offers no way to allow this only once, so it cannot be allowed here." });
+      host.respondPermission(card.pendingId, { behavior: "allow", scope: "once" });
+      expect(proc.written.at(-1)).toEqual({ jsonrpc: "2.0", id: 5, result: { outcome } });
+      expect(pushed.filter(event => event.kind === "permission-resolved")).toMatchObject([{ decision: { behavior: "deny" } }]);
+      expect(host.turns(sessionId)[0]!.parts.filter(part => part.type === "ask")).toMatchObject([{ state: "answered", answer: "deny" }]);
+      await host.dispose();
+    }
+  });
+
+  it("keeps no answer when the agent no longer waited for it", async () => {
+    const { host, pushed, engines } = setup(null, { timeline: true });
+    const { sessionId } = host.create({ harness: "grok", cwd: "/work/project" });
+    await host.prompt(prompt(sessionId, "edit"));
+    engines[0]!.emit({ type: "permission", askId: "a1", toolName: "edit" });
+    engines[0]!.answer = () => false;
+    const card = pushed.flatMap(event => event.kind === "permission-request" ? [event.permission] : [])[0]!;
+    expect(host.respondPermission(card.pendingId, { behavior: "allow", scope: "once" })).toBe(false);
+    const [resolved] = pushed.flatMap(event => event.kind === "permission-resolved" ? [event.decision] : []);
+    expect(askEndedWithoutAnswer(resolved!)).toBe(true);
+    const [part] = host.turns(sessionId)[0]!.parts.filter(entry => entry.type === "ask");
+    expect(part).toMatchObject({ state: "expired" });
+    expect(part).not.toHaveProperty("answer");
+    await host.dispose();
+  });
+
   it("keeps Claude mode and response detail with the selected chat", async () => {
     const engine = new FakeEngine("claude-code");
     const host = new OutsideChatHost({ timeline: true, storePath: null, push: () => {}, engine: () => engine });
@@ -422,6 +466,16 @@ describe("outside chat host", () => {
     expect(results).toHaveLength(1);
     expect(host.turns(sessionId).map(turn => turn.end)).toEqual([expect.objectContaining({ state: "failed", message: "Claude Code stopped: first" })]);
     expect(host.transcript(sessionId).turnResults).toHaveLength(1);
+  });
+
+  it("shows and keeps an agent's own error text without the key in it", async () => {
+    const { host, engines, pushed } = setup(null, { timeline: true });
+    const { sessionId } = host.create({ harness: "opencode", cwd: "/p" });
+    void host.prompt(prompt(sessionId, "go"));
+    await flush();
+    engines[0]!.emit({ type: "turn_completed", turnId: "t", status: "failed", error: "401 Incorrect API key provided: sk-1234567890abcdefghijkl" });
+    expect(pushed.find(event => event.kind === "turn-error")).toMatchObject({ message: "401 Incorrect API key provided: [redacted]" });
+    expect(host.turns(sessionId).map(turn => turn.end)).toEqual([expect.objectContaining({ state: "failed", message: "401 Incorrect API key provided: [redacted]" })]);
   });
 
   it("keeps chats across restarts in a private file and continues the CLI's own session", async () => {

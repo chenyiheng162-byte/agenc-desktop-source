@@ -565,14 +565,14 @@ it("does not offer a new post when the previous wallet kept a Waiting for you ap
   });
   await click(a.submit());
   const card = a.box.querySelector(".market-purchase-check")!;
-  expect.soft(card.textContent).toContain("Add money. Your request is under Waiting for you.");
+  expect.soft(card.textContent).toContain("Add money. Your request is under Notifications.");
   expect.soft(card.textContent).not.toMatch(/unconfirmed/i);
   for (const button of card.querySelectorAll("button")) expect.soft(button.getAttribute("class")).toContain("market-button");
   expect(a.field()).toBeNull();
   expect(db.books.get(scope)?.pending?.slot).toBe("post");
   await click(a.button("Check later")!);
   await click(a.button("Check result")!);
-  expect(a.box.querySelector(".market-purchase-check")?.textContent).toContain("Add money. Your request is under Waiting for you.");
+  expect(a.box.querySelector(".market-purchase-check")?.textContent).toContain("Add money. Your request is under Notifications.");
   expect(f.decisions()).toHaveLength(1);
 });
 
@@ -678,7 +678,7 @@ it("does not restore a new form when the previous wallet refreshed the held appr
   });
   const a = await f.open();
   expect(a.button("Return to services")).toBeUndefined();
-  expect(a.box.textContent).toContain("Waiting for you");
+  expect(a.box.textContent).toContain("This job still needs approval. Check Notifications.");
   expect(db.books.get(scope)?.pending?.id).toBe("original");
   Object.assign(job, { status: "waiting", role: "buying", publicationVerified: true });
   await click(a.button("Check again")!);

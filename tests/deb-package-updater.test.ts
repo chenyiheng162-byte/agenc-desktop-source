@@ -209,6 +209,8 @@ describe("the .deb updater", () => {
   };
   const launch = Object.freeze({ argv: Object.freeze(["/opt/AgenC/agenc-desktop", "--remote-debugging-port=0", "--user-data-dir=/home/ada/.agenc-lab"]),
     env: Object.freeze({ HOME: "/home/ada", DISPLAY: ":0" }), cwd: "/home/ada" });
+  const CORE_NODE = { nodeCommand: "/opt/AgenC/resources/agenc-core/node_modules/.agenc-node/bin/node",
+    nodeLibraryPath: "/opt/AgenC/resources/agenc-core/node_modules/.agenc-node/lib" };
   type Internals = {
     readonly waitingToQuit: boolean;
     dispatchUpdateDownloaded(event: unknown): void;
@@ -218,7 +220,7 @@ describe("the .deb updater", () => {
   function updaterWith(run: unknown, startRelaunch: unknown = vi.fn(async () => 4242)) {
     const quit = vi.fn();
     const updater = createDebPackageUpdater(config, { log, launch, quit, run: run as never, startRelaunch: startRelaunch as never,
-      logFile: "/home/ada/.config/AgenC/updates.log", pid: 1234, helperRuntime: "/opt/AgenC/agenc-desktop" });
+      logFile: "/home/ada/.config/AgenC/updates.log", pid: 1234, helperRuntime: () => CORE_NODE });
     return { updater, quit, internals: updater as unknown as Internals, startRelaunch: startRelaunch as ReturnType<typeof vi.fn> };
   }
 
@@ -235,7 +237,8 @@ describe("the .deb updater", () => {
     expect(statuses).toEqual(["Waiting for the administrator password. Enter it in the prompt to install the update.", "Installing AgenC 0.1.7-test.2."]);
     // Not Electron's relauncher: the new process would inherit no_new_privs and lose the setuid sandbox.
     expect(f.internals.app.relaunch).not.toHaveBeenCalled();
-    expect(f.startRelaunch).toHaveBeenCalledWith({ runtime: "/opt/AgenC/agenc-desktop", parameters: {
+    // On the bundled Core's Node: the app's own executable is only the app.
+    expect(f.startRelaunch).toHaveBeenCalledWith({ runtime: CORE_NODE.nodeCommand, libraryPath: CORE_NODE.nodeLibraryPath, parameters: {
       pid: 1234, executable: "/opt/AgenC/agenc-desktop", argv: ["--user-data-dir=/home/ada/.agenc-lab"],
       env: { HOME: "/home/ada", DISPLAY: ":0" }, cwd: "/home/ada", version: "0.1.7-test.2",
       log: "/home/ada/.config/AgenC/updates.log", waitExitMs: 120_000 } });
@@ -307,6 +310,20 @@ describe("the .deb updater", () => {
 });
 
 describe("the relaunch helper", () => {
+  it("is a plain Node program with the library that ships beside it and no other variable", async () => {
+    const seen: Array<{ command: string; env: unknown }> = [];
+    const spy = ((command: string, args: string[], options: object) => {
+      seen.push({ command, env: (options as { env: unknown }).env });
+      return spawn(process.execPath, ["-e", "process.stdout.write('ready\\n')"], { stdio: ["pipe", "pipe", "ignore"] });
+    }) as unknown as typeof spawn;
+    const parameters = { pid: 1, executable: "/opt/AgenC/agenc-desktop", argv: [], env: {}, cwd: "/", version: "0.1.7-test.2", log: "", waitExitMs: 1 };
+    for (const libraryPath of [undefined, "/opt/AgenC/resources/agenc-core/node_modules/.agenc-node/lib"]) {
+      await startDebRelaunchHelper({ runtime: "/core/node", ...(libraryPath === undefined ? {} : { libraryPath }), parameters, spawnProcess: spy, cleanStartShell: null });
+    }
+    expect(seen).toEqual([{ command: "/core/node", env: {} },
+      { command: "/core/node", env: { LD_LIBRARY_PATH: "/opt/AgenC/resources/agenc-core/node_modules/.agenc-node/lib" } }]);
+  });
+
   it("waits for the old process, then starts the new version with the same arguments, environment and folder", async () => {
     const directory = await mkdtemp(join(tmpdir(), "agenc-deb-relaunch-"));
     try {

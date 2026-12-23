@@ -128,6 +128,72 @@ describe("Market tools ask once, on the Market card", () => {
     expect(rpcs("tool.deny")).toEqual([]);
   });
 
+  it("shows the person the agent's words to other people, and answers a reading call of the same tool itself", async () => {
+    await startTurn();
+    await vi.waitFor(() => expect(rpcs("session.mcp.addServer")).toHaveLength(1));
+    notify({ ...marketAsk("read", "market_job"), input: { jobId: "job-1", action: "history" } }, "event.permission_request");
+    await vi.waitFor(() => expect(rpcs("tool.approve")).toEqual([{ sessionId: session, requestId: "read", scope: "once" }]));
+    const input = { jobId: "job-1", action: "send", message: { kind: "reply", id: "00000000-0000-4000-8000-000000000001", parent: null, body: "The notes of the project." } };
+    notify({ ...marketAsk("send", "market_job"), input }, "event.permission_request");
+    notify({ ...marketAsk("ask", "market_inquiry"), input: { action: "ask", listing: "L", text: "When?" } }, "event.permission_request");
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    expect(cards()).toMatchObject([
+      { requestId: "send", toolName: `mcp.${server}.market_job`, input, reason: "Sends this message to the other side of the job:\nThe notes of the project." },
+      { requestId: "ask", reason: "Posts this where anyone can read it:\nWhen?" }]);
+    expect(rpcs("tool.approve")).toHaveLength(1);
+    expect(bridge.respondPermission(cards()[0]!.pendingId, { behavior: "allow", scope: "once" })).toBe(true);
+    expect(bridge.respondPermission(cards()[1]!.pendingId, { behavior: "deny" })).toBe(true);
+    await vi.waitFor(() => expect(rpcs("tool.deny")).toHaveLength(1));
+    expect(rpcs("tool.approve")[1]).toEqual({ sessionId: session, requestId: "send", scope: "once" });
+  });
+
+  it("asks about every message again, whatever answer the window sends for the first", async () => {
+    await startTurn();
+    await vi.waitFor(() => expect(rpcs("session.mcp.addServer")).toHaveLength(1));
+    // Core's rule for an MCP tool (session-grant-scope.ts): an answer for the session covers every later call of it.
+    const covered = () => rpcs("tool.approve").some(approval => approval.scope !== "once");
+    const send = (id: string, body: string) => {
+      if (covered()) return;
+      notify({ ...marketAsk(id, "market_job"), input: { jobId: "job-1", action: "send",
+        message: { kind: "reply", id: "00000000-0000-4000-8000-000000000001", parent: null, body } } }, "event.permission_request");
+    };
+    send("first", "The draft is ready.");
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    expect(cards()[0]).toMatchObject({ onceOnly: true, reason: "Sends this message to the other side of the job:\nThe draft is ready." });
+    expect(bridge.respondPermission(cards()[0]!.pendingId, { behavior: "allow", scope: "session" })).toBe(true);
+    await vi.waitFor(() => expect(rpcs("tool.approve")).toEqual([{ sessionId: session, requestId: "first", scope: "once" }]));
+    // The line in the chat says what was answered.
+    expect(events.filter(event => event.kind === "permission-resolved")).toMatchObject([{ decision: { behavior: "allow", scope: "once" } }]);
+    send("second", "The notes of the project.");
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    expect(cards()[1]).toMatchObject({ requestId: "second", onceOnly: true, reason: "Sends this message to the other side of the job:\nThe notes of the project." });
+    expect(bridge.respondPermission(cards()[1]!.pendingId, { behavior: "deny" })).toBe(true);
+    await vi.waitFor(() => expect(rpcs("tool.deny")).toHaveLength(1));
+    expect(rpcs("tool.approve")).toHaveLength(1);
+  });
+
+  it("passes no yes on for words the card could not show", async () => {
+    await startTurn();
+    await vi.waitFor(() => expect(rpcs("session.mcp.addServer")).toHaveLength(1));
+    notify({ ...marketAsk("blind", "market_job"), input: { jobId: "job-1", action: "send" } }, "event.permission_request");
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    const reason = "AgenC cannot show what this call would send, so it cannot be allowed. Nothing is sent.";
+    expect(cards()[0]).toMatchObject({ cannotAllow: true, reason });
+    expect(bridge.respondPermission(cards()[0]!.pendingId, { behavior: "allow", scope: "once" })).toBe(true);
+    await vi.waitFor(() => expect(rpcs("tool.deny")).toEqual([{ sessionId: session, requestId: "blind", reason }]));
+    expect(rpcs("tool.approve")).toEqual([]);
+  });
+
+  it("keeps the answer for the whole chat on every other tool", async () => {
+    await startTurn();
+    await vi.waitFor(() => expect(rpcs("session.mcp.addServer")).toHaveLength(1));
+    notify(marketAsk("other", "market_job", "someone-else"), "event.permission_request");
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    expect(cards()[0]).not.toHaveProperty("onceOnly");
+    expect(bridge.respondPermission(cards()[0]!.pendingId, { behavior: "allow", scope: "session" })).toBe(true);
+    await vi.waitFor(() => expect(rpcs("tool.approve")).toEqual([{ sessionId: session, requestId: "other", scope: "session" }]));
+  });
+
   it("still asks the person for a shell command, a file edit and another server's tool in the same chat", async () => {
     await startTurn();
     await vi.waitFor(() => expect(rpcs("session.mcp.addServer")).toHaveLength(1));

@@ -334,6 +334,8 @@ server, build both versions ad-hoc with
 `dist:mac:installer`; in the lab checkout point its `AgenC.app` path at the lab
 product name), run `npm run update:mac-channel` on the newer DMG, sign the
 channel file with the test key, and install the older version from its DMG.
+Build both as CDP test builds (`AGENC_ALLOW_NON_MAIN_BUILD=1 AGENC_TEST_CDP=1`):
+any other build ignores `--inspect` (`scripts/electron-fuses.mjs`).
 Launch it with `--inspect=127.0.0.1:<port>` and replace `shell.openExternal` in
 the main process with a recorder once the window is up, so "Download from
 agenc.ag" is observed without opening a browser. Check the automatic offer,
@@ -363,5 +365,65 @@ and settings are still there. With no rule the same container shows the
 no-prompt path (`pkexec` exits 127, "No authentication agent found"), and
 without `pkexec` the app offers "Download from agenc.ag" from the start. The
 real dialog needs a desktop session with a polkit agent (an Ubuntu desktop VM).
+
+## AgenC Market for Grok Bot
+
+The package for the computer of a Grok bot is part of the same release. It has no
+Electron and no window. The bot installs it with one command, and
+`agenc-market update` gets the next version.
+
+| File in the release | What it is |
+|---|---|
+| `AgenC-Grok-<version>.tar.gz` | The package. One more line in `SHA256SUMS`. |
+| `latest-grok-linux.yml` | Its channel file: version, name, size and SHA-512 of the archive. |
+| `latest-grok-linux.yml.sig` | The signature of the release key over the channel file. |
+
+An installed copy carries the public half of the release key. It takes an update only
+when the signature is right, the version is newer, and the archive has the signed size
+and SHA-512. Then it starts every part once without a network, and only then changes the
+version in use. While a job is in hand or a payment is open it changes nothing.
+
+Everything of the wallet lies in `~/.agenc-market`, which no install, update or removal
+changes: `config.json`, the wallet service's own folder, the limits, the records and the keys in
+`secret/`. `machine.key` opens the bot's wallet. `owner.key` is there for a wallet that is
+decided about in the chat, which is every new one. A wallet with a passphrase of its owner, from
+an older preview or made on the AgenC screen, has none and stays as it is. A chat that is open
+meanwhile goes on: its connector talks to the background part of the new version.
+
+To build it, on a clean checkout of `origin/main` with an approved wallet pin
+(`"ship": true`), `AGENC_PROTOCOL_DIR` at the pinned commit with its packages built, and
+`vendor/agenc-wallet-service.mjs` in place:
+
+```bash
+npm run build:bot                # writes out/grok/: the archive, its .sha256 and latest-grok-linux.yml
+npm run check:bot -- --release   # builds again, compares every byte, checks the finished archive
+npm run update:sign -- --keychain out/grok/latest-grok-linux.yml
+npm run update:verify -- --public-key <signingPublicKey> --check-assets out/grok/latest-grok-linux.yml
+```
+
+`check:bot` says which files, licenses and components the archive has, that the wallet
+service is the pinned one, that nothing from tests, tools or the build computer is
+inside, and that all parts start on an empty computer. `npm run check:bot` without
+`--release` does the same with a test archive. It needs no secret and runs in the public
+checks as well.
+
+Add `sha256sum AgenC-Grok-<version>.tar.gz` to `SHA256SUMS` before that file is
+published, attach the three files together with the others, and put the version and the
+SHA-256 into the installer script for Grok computers last: until then it installs the
+version before.
+
+`node scripts/build-bot-market.mjs --preview --feed <file>` builds an archive for a
+release page on this computer. The file holds `releases`, an address like
+`http://127.0.0.1:8890/releases`, and the `signingPublicKey` of a throwaway key. Such an
+archive never passes `--release`.
+
+`npm run check:bot -- --private <n>` makes and checks a version for somebody who tries it
+before the release: `out/grok/AgenC-Grok-<version>-preview.<n>.tar.gz`. It is not signed.
+Whoever gives it away gives its SHA-256 on another way. The person attaches the file and
+writes: "Install the attached AgenC. Take agenc-market/setup.mjs out of the file and run: node
+setup.mjs install-file <file> <sha256>. Then do what it prints and tell me when it is ready."
+Such a version has no updates and its guide leads to no public page. The release of the same
+number installs over it and keeps wallet, limits and records, never the other way round. Give
+each number away only once: other content gets the next one.
 
 Official reference: [electron-builder auto updates](https://www.electron.build/v26/docs/features/auto-update/).

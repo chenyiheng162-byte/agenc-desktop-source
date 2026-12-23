@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const electron = vi.hoisted(() => ({
   userDataPath: "",
   isEncryptionAvailable: vi.fn<() => boolean>(),
+  backend: "gnome_libsecret",
   encryptString: vi.fn<(value: string) => Buffer>(),
   decryptString: vi.fn<(value: Buffer) => string>(),
 }));
@@ -22,19 +23,24 @@ const keychain = vi.hoisted(() => ({
 }));
 
 vi.mock("electron", () => ({
-  app: { getPath: () => electron.userDataPath },
+  app: { getPath: () => electron.userDataPath, isReady: () => true },
   safeStorage: {
     isEncryptionAvailable: electron.isEncryptionAvailable,
+    getSelectedStorageBackend: () => electron.backend,
     encryptString: electron.encryptString,
     decryptString: electron.decryptString,
   },
 }));
 vi.mock("./macosKeychain.js", () => ({ macosKeychain: keychain }));
+// Never this computer's own keyring. tests/provider-keys-linux-keyring.test.ts has a stand-in for one.
+vi.mock("./linuxKeyring.js", () => ({ linuxKeyringAvailable: () => false, secretToolPath: () => null, LinuxKeyring: class {} }));
 
 import {
   deleteProviderKey,
   decryptProviderKeys,
+  getProviderKey,
   listProviderKeys,
+  lockedProviderKeys,
   macosKeychainFallbackAllowed,
   macosKeychainServiceForUserData,
   setProviderKey,
@@ -79,6 +85,17 @@ describe("decryptProviderKeys", () => {
     expect(decryptProviderKeys()).toEqual({ XAI_API_KEY: "secret" });
     expect(electron.isEncryptionAvailable).toHaveBeenCalledOnce();
     expect(electron.decryptString).toHaveBeenCalledOnce();
+  });
+
+  it("takes noise another key opens a row to for no key, and names that row as locked", () => {
+    const root = freshUserData();
+    writeFileSync(join(root, "provider-keys.json"), JSON.stringify({ DEEPSEEK_API_KEY: "bm9pc2U=", XAI_API_KEY: "Z29vZA==" }));
+    electron.isEncryptionAvailable.mockReturnValue(true);
+    electron.decryptString.mockImplementation((value) => (value.toString() === "noise" ? "=x;<xC\ufffd~\u0004g" : "a key with a space"));
+    expect(decryptProviderKeys()).toEqual({ XAI_API_KEY: "a key with a space" });
+    expect(lockedProviderKeys()).toEqual(["DEEPSEEK_API_KEY"]);
+    expect(() => getProviderKey("DEEPSEEK_API_KEY")).toThrow("does not open");
+    expect(getProviderKey("XAI_API_KEY")).toBe("a key with a space");
   });
 
   it("stores Pay-As-You-Go and Token Plan keys in independent slots", () => {
@@ -155,7 +172,7 @@ describe("decryptProviderKeys", () => {
     electron.isEncryptionAvailable.mockReturnValue(false);
 
     expect(() => setProviderKey("MODEL_API_KEY", "synthetic-meta-secret")).toThrow(
-      "Secure OS key storage is unavailable. The key cannot be stored safely.",
+      "Install libsecret-tools, then save the key again.",
     );
     expect(electron.encryptString).not.toHaveBeenCalled();
     expect(keychain.get).not.toHaveBeenCalled();

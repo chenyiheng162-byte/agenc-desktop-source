@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { PendingPermission, PermissionDecisionPayload } from "../../../shared/types.js";
+import { readableText, spellOutHidden } from "../../../shared/exactText.js";
 import { subAgentLabel } from "../../../shared/subAgentApproval.js";
 import { providerMeta } from "../providerCatalog.js";
 import { useBrowserSuspension } from "../useBrowserSuspension.js";
@@ -22,7 +23,7 @@ function endpointHost(endpoint: string): string {
 }
 
 function list(values: readonly string[]): string {
-  return values.length > 0 ? values.join(", ") : "None";
+  return values.length > 0 ? values.map(spellOutHidden).join(", ") : "None";
 }
 
 function titleCase(value: string): string {
@@ -136,7 +137,7 @@ export function CrossProviderConsentDialog({ permission, position, total, onResp
                 <ul>{disclosure.tools.map((tool, index) => <li key={`${tool}-${index}`}>{tool}</li>)}</ul>
               </details>
             </>}</dd></div>
-            <div><dt>Workspace</dt><dd>{disclosure.workspace}</dd></div>
+            <div><dt>Workspace</dt><dd>{spellOutHidden(disclosure.workspace)}</dd></div>
             <div><dt>Sandbox</dt><dd>{sandboxLabel(disclosure.sandboxMode)}</dd></div>
             <div><dt>Data scope</dt><dd>{disclosure.dataScope === "forked_history" ? "Forked conversation history" : "Task only"}</dd></div>
             <div><dt>Extra read paths</dt><dd>{disclosure.fileReadAllowlist.length > 0 ? list(disclosure.fileReadAllowlist) : "None listed"}</dd></div>
@@ -144,7 +145,7 @@ export function CrossProviderConsentDialog({ permission, position, total, onResp
           </dl>
           <div className="cross-provider-task">
             <button type="button" aria-expanded={taskOpen} aria-controls={taskId} disabled={disabled} onClick={() => setTaskOpen(value => !value)}>Task text {taskOpen ? "▴" : "▾"}</button>
-            <pre id={taskId} className="cross-provider-task-text" hidden={!taskOpen} tabIndex={taskOpen ? 0 : -1}>{disclosure.taskText}</pre>
+            <pre id={taskId} className="cross-provider-task-text" hidden={!taskOpen} tabIndex={taskOpen ? 0 : -1}>{readableText(disclosure.taskText)}</pre>
             <p>Attachments: {list(disclosure.attachments)}</p>
           </div>
           <details key={permission.pendingId} className="cross-provider-keys"><summary>Consent details</summary>

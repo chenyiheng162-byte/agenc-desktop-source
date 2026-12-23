@@ -41,7 +41,7 @@ it('consumes Goal in home and its chat, and follow-ups never start a new run', a
       app.whenReady().then(async()=>{let win;try{
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const until=async s=>{for(let i=0;i<200;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
+        const until=async s=>{for(let i=0;i<200;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
         const chip='[...document.querySelectorAll(".composer button")].some(b=>b.getAttribute("aria-label")==="Goal, remove")';
         await win.loadFile(path.join(__dirname,'index.html'));
         await until('document.querySelector("textarea[aria-label=Message]")');

@@ -14,10 +14,17 @@
  * planning. The name is new for every launch (`chatServerNames`). Any
  * other tool, any other server, and any call in plan mode still reaches the
  * person as before.
+ *
+ * No Market card comes for the agent's own words to other people: a message
+ * in a job, a public question or a public reply. For those the chat's ask is
+ * the one approval, and it shows the words (`marketWordsAsk`).
  */
 
+import { shownWords } from "../../../shared/strangersWords.js";
 import { MARKET_TOOL_NAMES } from "../../market/marketTools.js";
+import { canSendWords, marketWordsOut, WORDS_NOT_SHOWN, type MarketWords } from "../../market/marketWordsOut.js";
 import { BRIDGE_SERVER_NAME } from "../harnesses.js";
+import { isRecord } from "./engine.js";
 
 const MARKET_TOOLS: ReadonlySet<string> = new Set(MARKET_TOOL_NAMES);
 /** What a launch's Market server name may be: `agenc_market` and the launch's own hex suffix (`chatServerNames`). */
@@ -36,6 +43,16 @@ export function isDesktopMarketToolAsk(toolName: unknown, serverName: string | n
   return MARKET_TOOLS.has(toolName.slice(prefix.length));
 }
 
+/** The card for a call of Desktop's own Market tools that sends the agent's words to other people. */
+export interface MarketWordsAsk extends MarketWords { readonly toolName: string; readonly input?: unknown }
+
+/** How the chat asks for such a call (marketWordsOut.ts). Null for a call that sends none. */
+export function marketWordsAsk(toolName: string, input: unknown): MarketWordsAsk | null {
+  const tool = toolName.split("__").at(-1)!;
+  const words = marketWordsOut(tool, input);
+  return words === null ? null : { ...words, toolName: `mcp.${BRIDGE_SERVER_NAME}.${tool}` };
+}
+
 /**
  * The same one approval for a Codex chat. Codex asks before an MCP tool runs
  * ("Allow the agenc_market MCP server to run tool market_post?") unless the
@@ -43,8 +60,58 @@ export function isDesktopMarketToolAsk(toolName: unknown, serverName: string | n
  * only (`-c`, nothing saved), on the server it adds to the chat's own launch
  * (`mcp_servers.agenc_market`, whose command and arguments the same launch
  * sets) and only for the Market tools: any other server, tool, command or
- * file change still asks the person as before.
+ * file change still asks the person as before. A tool that can send the
+ * agent's words is left out, because Codex approves a whole tool: it asks,
+ * and the chat answers by what the call does (`codexMarketAsk`).
  */
 export function codexMarketToolApprovals(): string[] {
-  return MARKET_TOOL_NAMES.flatMap(tool => ["-c", `mcp_servers.${BRIDGE_SERVER_NAME}.tools.${tool}.approval_mode="approve"`]);
+  return MARKET_TOOL_NAMES.filter(tool => !canSendWords(tool))
+    .flatMap(tool => ["-c", `mcp_servers.${BRIDGE_SERVER_NAME}.tools.${tool}.approval_mode="approve"`]);
+}
+
+/** How Codex puts it to the person before a tool of this chat's Market server runs. */
+const CODEX_SENTENCE = `Allow the ${BRIDGE_SERVER_NAME} MCP server to run tool `;
+
+/**
+ * How a Codex chat takes an ask about its own Market server. "run": a reading call, which needs no card. A card
+ * for the agent's words to other people. Null for every other ask, which the person answers as Codex puts it.
+ *
+ * Codex sends the tool's name and arguments beside its sentence (`_meta`), and does not promise to. A name that is
+ * not there is read from the sentence. Without a name or without arguments nobody can see what would be sent, so the
+ * card says so and offers no yes.
+ */
+export function codexMarketAsk(method: string, ask: Readonly<Record<string, unknown>>): "run" | MarketWordsAsk | null {
+  let sentence: string;
+  if (method === "mcpServer/elicitation/request" && ask.serverName === BRIDGE_SERVER_NAME) sentence = String(ask.message);
+  // An older Codex puts the same to the person as a question with fixed answers.
+  else if (method === "item/tool/requestUserInput" && Array.isArray(ask.questions)) {
+    sentence = ask.questions.map(entry => isRecord(entry) ? String(entry.question) : "").find(text => text.startsWith(CODEX_SENTENCE)) ?? "";
+    if (sentence === "") return null;
+  } else return null;
+  const meta = isRecord(ask._meta) ? ask._meta : {};
+  const names = [...(typeof meta.tool_name === "string" ? [meta.tool_name.split(/__|[./]/).at(-1)!] : []), ...sentence.match(/\bmarket_[a-z_]+/g) ?? []];
+  const tool = names.find(canSendWords) ?? names[0];
+  if (tool !== undefined && !canSendWords(tool)) return null;
+  if (tool === undefined || !isRecord(meta.tool_params)) {
+    return { ...WORDS_NOT_SHOWN, toolName: `mcp.${BRIDGE_SERVER_NAME}${tool === undefined ? "" : `.${tool}`}` };
+  }
+  const words = marketWordsAsk(tool, meta.tool_params);
+  return words === null ? "run" : { ...words, input: meta.tool_params };
+}
+
+/** One of the two tools as agents over ACP name it: alone, or behind its server's name. */
+const ACP_NAME = /(?:^|[^a-z])(market_job|market_inquiry)$/;
+
+/**
+ * The card when an agent over ACP asks for such a tool. Null for a reading call and for every other tool, which
+ * stay as the agent puts them. The protocol says that a call has an input and not which shape it has: dsh gives the
+ * tool's own arguments. Where they cannot be read from it, the card shows all of it.
+ */
+export function acpMarketAsk(name: string, input: unknown): MarketWordsAsk | null {
+  const tool = ACP_NAME.exec(name)?.[1];
+  const words = tool === undefined ? null : marketWordsOut(tool, input);
+  if (words === null) return null;
+  const toolName = `mcp.${BRIDGE_SERVER_NAME}.${tool}`;
+  if (!words.cannotAllow || input === undefined || input === null) return { ...words, toolName };
+  return { onceOnly: true, toolName, reason: `This call can send words to other people. This is all of it:\n${shownWords(JSON.stringify(input, null, 2))}` };
 }

@@ -7,10 +7,11 @@ const mocks = vi.hoisted(() => ({
   profile: "", available: vi.fn(), decrypt: vi.fn(), get: vi.fn(),
 }));
 vi.mock("electron", () => ({
-  app: { getPath: () => mocks.profile },
-  safeStorage: { isEncryptionAvailable: mocks.available, decryptString: mocks.decrypt },
+  app: { getPath: () => mocks.profile, isReady: () => true },
+  safeStorage: { isEncryptionAvailable: mocks.available, getSelectedStorageBackend: () => "gnome_libsecret", decryptString: mocks.decrypt },
 }));
 vi.mock("../src/main/macosKeychain.js", () => ({ macosKeychain: { get: mocks.get } }));
+vi.mock("../src/main/linuxKeyring.js", () => ({ linuxKeyringAvailable: () => false, secretToolPath: () => null, LinuxKeyring: class {} }));
 import { getProviderKey, macosKeychainServiceForUserData } from "../src/main/keystore.js";
 
 const encoded = (value: string): string => Buffer.from(value).toString("base64");
@@ -53,7 +54,7 @@ describe("single-key balance credential lookup", () => {
     if (kind === "locked") mocks.available.mockReturnValue(false);
     if (kind === "empty") mocks.decrypt.mockReturnValue("");
     if (kind === "throw") mocks.decrypt.mockImplementation(() => { throw Error("sensitive diagnostics"); });
-    expect(() => getProviderKey("DEEPSEEK_API_KEY")).toThrow("The saved provider key could not be read from secure storage");
+    expect(() => getProviderKey("DEEPSEEK_API_KEY")).toThrow("The saved provider key does not open. Nothing was deleted. Save the key again in Settings > Providers.");
     expect(mocks.get).not.toHaveBeenCalled();
   });
   it("reads just the named profile-isolated macOS item", () => {
@@ -68,12 +69,12 @@ describe("single-key balance credential lookup", () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     vi.spyOn(process, "argv", "get").mockReturnValue(["electron", "--use-mock-keychain"]);
     writeStore({ MOONSHOT_API_KEY: "macos-keychain:v1" });
-    expect(() => getProviderKey("MOONSHOT_API_KEY")).toThrow("could not be read from secure storage");
+    expect(() => getProviderKey("MOONSHOT_API_KEY")).toThrow("does not open. Nothing was deleted.");
     expect(mocks.get).not.toHaveBeenCalled();
   });
   it.each([undefined, ""])("reports a saved marker whose OS item is missing: %s", (value) => {
     vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
     writeStore({ MOONSHOT_API_KEY: "macos-keychain:v1" }); mocks.get.mockReturnValue(value);
-    expect(() => getProviderKey("MOONSHOT_API_KEY")).toThrow("could not be read from secure storage");
+    expect(() => getProviderKey("MOONSHOT_API_KEY")).toThrow("does not open. Nothing was deleted.");
   });
 });

@@ -127,7 +127,8 @@ it.skipIf(!live)("returns the first job and debit when the client reconnects aft
   mkdirSync(profileDir, { mode: 0o700 });
   const profile = join(profileDir, "fixture.json");
   writeFileSync(profile, JSON.stringify({ ...invitation, socket: relayed }), { mode: 0o600 });
-  const args = { service: listing, request: "A haiku about the harbour." };
+  // Named, because the wallet asks the owner about a hire without a price.
+  const args = { service: listing, request: "A haiku about the harbour.", max_price_usd: 1 };
 
   // First bridge process: the hire goes out, and its reply is lost.
   wire.dropNextHire = true;

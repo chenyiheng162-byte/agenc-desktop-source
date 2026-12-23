@@ -1,5 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { loadOrCreateUnlockSecret, newUnlockSecret, secretPath } from "./market/marketSecrets.js";
 import {
   LinuxKeyring,
   linuxKeyringAvailable,
@@ -12,14 +16,16 @@ import {
 const ok = (stdout = ""): SecretToolResult => ({ status: 0, stdout, stderr: "" });
 const noMatch: SecretToolResult = { status: 1, stdout: "", stderr: "" };
 
-/** A stand-in for secret-tool that keeps items in memory and records each call. */
-function fakeTool(): { run: SecretToolRunner; calls: { args: readonly string[]; input: string | undefined }[]; items: Map<string, string> } {
+/** A stand-in for secret-tool that keeps items in memory and records each call. While `locked`, it answers as the real one does when nobody unlocks the keyring. */
+function fakeTool(): { run: SecretToolRunner; calls: { args: readonly string[]; input: string | undefined }[]; items: Map<string, string>; locked: boolean } {
   const items = new Map<string, string>();
   const calls: { args: readonly string[]; input: string | undefined }[] = [];
   const run: SecretToolRunner = (args, input) => {
     calls.push({ args, input });
     const [verb, ...rest] = args;
     const attributes = rest.filter((argument) => !argument.startsWith("--")).join(" ");
+    if (verb === "search") return ok(items.has(attributes) ? "[/1]\nlabel = Test item\n" : "");
+    if (tool.locked) return verb === "store" ? { status: 1, stdout: "", stderr: "secret-tool: Cannot create an item in a locked collection" } : noMatch;
     if (verb === "store") {
       items.set(attributes, input ?? "");
       return ok();
@@ -34,7 +40,8 @@ function fakeTool(): { run: SecretToolRunner; calls: { args: readonly string[]; 
     }
     return { status: 2, stdout: "", stderr: "usage" };
   };
-  return { run, calls, items };
+  const tool = { run, calls, items, locked: false };
+  return tool;
 }
 
 describe("the Linux keyring adapter", () => {
@@ -61,6 +68,22 @@ describe("the Linux keyring adapter", () => {
     expect(() => new LinuxKeyring("Test item", locked).get("svc", "acct")).toThrowError(/could not be read/);
     const crashed: SecretToolRunner = () => ({ status: null, stdout: "", stderr: "", error: new Error("ETIMEDOUT") });
     expect(() => new LinuxKeyring("Test item", crashed).get("svc", "acct")).toThrowError(/could not be read/);
+  });
+
+  it("tells an item in a locked keyring from one that is not there", () => {
+    const tool = fakeTool();
+    const keyring = new LinuxKeyring("Test item", tool.run);
+    keyring.set("svc", "acct", "c2VjcmV0");
+    tool.locked = true;
+    expect(() => keyring.get("svc", "acct")).toThrowError(/could not be read/);
+    expect(() => keyring.delete("svc", "acct")).toThrowError(/could not delete/);
+    expect(keyring.get("svc", "missing")).toBeUndefined();
+    keyring.delete("svc", "missing");
+    tool.locked = false;
+    expect(keyring.get("svc", "acct")).toBe("c2VjcmV0");
+    // A search that fails says nothing about the item.
+    const broken: SecretToolRunner = (args) => (args[0] === "search" ? { status: 1, stdout: "", stderr: "no bus" } : noMatch);
+    expect(() => new LinuxKeyring("Test item", broken).get("svc", "acct")).toThrowError(/could not be read/);
   });
 
   it("refuses a store that the keyring did not really keep", () => {
@@ -92,6 +115,40 @@ describe("the Linux keyring adapter", () => {
     keyring.delete("svc", "acct");
     const failing: SecretToolRunner = () => ({ status: 1, stdout: "", stderr: "secret-tool: no keyring" });
     expect(() => new LinuxKeyring("Test item", failing).delete("svc", "acct")).toThrowError(/could not delete/);
+  });
+});
+
+describe("the wallet's key in a locked keyring", () => {
+  const sealer = { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => "" };
+  function wallet() {
+    const userDataPath = mkdtempSync(join(tmpdir(), "agenc-locked-keyring-"));
+    onTestFinished(() => rmSync(userDataPath, { recursive: true, force: true }));
+    const tool = fakeTool();
+    const options = { userDataPath, sealer, keychain: new LinuxKeyring("AgenC wallet key", tool.run), keychainKind: "linux-keyring" as const };
+    const secret = loadOrCreateUnlockSecret(options);
+    mkdirSync(join(userDataPath, "wallet", "mainnet"), { recursive: true });
+    writeFileSync(join(userDataPath, "wallet", "mainnet", "vault.json"), "{}");
+    return { options, secret, tool };
+  }
+
+  it("is said to be locked, never to be gone", () => {
+    const { options, secret, tool } = wallet();
+    tool.locked = true;
+    expect(() => loadOrCreateUnlockSecret(options)).toThrowError(/could not be read from your keyring\. .* Unlock your keyring and try again/);
+    tool.locked = false;
+    expect(loadOrCreateUnlockSecret(options)).toEqual(secret);
+    tool.items.clear();
+    expect(() => loadOrCreateUnlockSecret(options)).toThrowError(/is not in your keyring any more/);
+  });
+
+  it("is not written over when the keyring opens only for the new one", () => {
+    const { options, secret, tool } = wallet();
+    // The person closes the keyring's question while the old key is looked for, and answers it for the new one.
+    const opening: SecretToolRunner = (args, input) => { tool.locked = args[0] !== "store"; return tool.run(args, input); };
+    expect(() => newUnlockSecret({ ...options, keychain: new LinuxKeyring("AgenC wallet key", opening) })).toThrowError(/no secure storage/);
+    expect([...tool.items.values()]).toEqual([secret.toString("base64")]);
+    expect(existsSync(`${secretPath(options.userDataPath)}.new`)).toBe(false);
+    expect(JSON.parse(readFileSync(secretPath(options.userDataPath), "utf8"))).toEqual({ sealed: "linux-keyring:v1" });
   });
 });
 

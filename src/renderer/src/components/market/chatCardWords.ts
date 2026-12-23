@@ -227,6 +227,20 @@ export function requiredFileSettlementNote(approval: Pick<ApprovalView, "accepta
   return "The wallet may pay a network fee to ask for changes. Payment can still go through after the review window if required files are missing.";
 }
 
+/** Below this the time to look at a delivery stands on the card itself. The wallet asks for every such order of an agent. */
+const BRIEF_REVIEW_SECS = 3_600;
+
+/** Said on the card when there is hardly time to look at the delivery before the provider is paid. */
+export function briefReviewNote({ terms }: Pick<ApprovalView, "terms">): string | null {
+  return !terms || terms.contest || !(terms.reviewWindowSecs < BRIEF_REVIEW_SECS) ? null
+    : `You have ${durationWords(terms.reviewWindowSecs)} to look at the delivery. After that the provider is paid automatically.`;
+}
+
+/** Why a hire inside the agent's own limit asks all the same: nobody named a price for it. */
+export function unpricedNote({ unpriced, agentName }: Pick<ApprovalView, "unpriced" | "agentName">): string | null {
+  return unpriced ? `${agentName}'s limit covers this hire. It asks because it named no price.` : null;
+}
+
 /** The short card for a hire or a request waiting for a yes (`ApprovalView`). */
 export function shortApprovalCard(given: ApprovalView, movesNow?: Money): ShortCard {
   // The buyer's first cancellation or turn-down record is set aside, and paid only on a cancel or a

@@ -31,7 +31,7 @@ it('shows canonical evidence in the session and sends only explicit human choice
       app.whenReady().then(async()=>{let win;try{
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const until=async s=>{for(let i=0;i<150;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1000)'));};
+        const until=async s=>{for(let i=0;i<150;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1000)'));};
         await win.loadFile(path.join(__dirname,'index.html'));
         await until('document.querySelector("[data-session-id=mock-session-1] .session-item-main")');
         await js('document.querySelector("[data-session-id=mock-session-1] .session-item-main").click()');
@@ -47,7 +47,11 @@ it('shows canonical evidence in the session and sends only explicit human choice
         }
         for(const [index,label] of ['It had no effect','It did take effect','I cannot tell'].entries()){
           await until('document.querySelector(".effect-review-card")?.dataset.effectCall==="call-'+index+'"&&![...document.querySelectorAll(".effect-review-card .permission-decision")].some(b=>b.disabled)');
-          await js('[...document.querySelectorAll(".effect-review-card .permission-decision")].find(b=>b.textContent==='+JSON.stringify(label)+').click()');
+          // The next action takes this one's place at once: the second click of a double click is no answer to it.
+          await js('const pick=()=>[...document.querySelectorAll(".effect-review-card .permission-decision")].find(b=>b.textContent==='+JSON.stringify(label)+');pick().click();'
+            +'for(let i=0;i<100&&(document.querySelector(".effect-review-card")?.dataset.effectCall!=="call-'+(index+1)+'"||pick().disabled);i++)await new Promise(r=>setTimeout(r,5));pick()?.click();');
+          if(await js('return window.fixture.calls.length')!==index+1)throw Error('One double click answered two actions');
+          await new Promise(r=>setTimeout(r,750));
         }
         await until('!document.querySelector(".effect-review-card")');
         console.log('RESULT:'+JSON.stringify({styles,calls:await js('return window.fixture.calls')}));

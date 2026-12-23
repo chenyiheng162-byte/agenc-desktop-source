@@ -61,7 +61,7 @@ export function stillOpen(page: KeptWorkPage, agentId: string, working: readonly
 }
 
 /** Where Market was (its place and which jobs), kept the same way. */
-export type KeptMarketPlace = { readonly place: "home" | "hire" | "jobs"; readonly role: "buying" | "working" };
+export type KeptMarketPlace = { readonly place: "home" | "hire" | "jobs" | "notifications"; readonly role: "buying" | "working" };
 let keptPlace: KeptMarketPlace | null = null;
 export function keptMarketPlace(): KeptMarketPlace | null { return keptPlace; }
 export function keepMarketPlace(place: KeptMarketPlace): void { keptPlace = place; }

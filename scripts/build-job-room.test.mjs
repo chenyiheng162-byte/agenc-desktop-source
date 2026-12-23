@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +81,9 @@ test("the built program carries every pin, says so beside it, and packaging take
     mkdirSync(join(root, "packaging", "job-room", arch), { recursive: true });
     copyFileSync(join(repo, "packaging", "job-room", arch, "manifest.json"), join(root, "packaging", "job-room", arch, "manifest.json"));
   }
+  const agentRooms = readdirSync(join(repo, "packaging")).filter((name) => /^job-room-(?!images$)/.test(name));
+  assert.ok(agentRooms.length >= 5, agentRooms.join(","));
+  for (const name of agentRooms) cpSync(join(repo, "packaging", name), join(root, "packaging", name), { recursive: true });
   mkdirSync(join(root, "vendor"));
   const { outfile, record } = await buildJobRoom({ projectRoot: root, outfile: join(root, PROGRAM) });
   const program = readFileSync(outfile);
@@ -100,10 +103,20 @@ test("the built program carries every pin, says so beside it, and packaging take
   }
   const resources = join(root, "linux-unpacked", "resources");
   mkdirSync(resources, { recursive: true });
-  const staged = stageJobRoom({ projectRoot: root, resourcesDirectory: resources, platform: "linux", arch: "x64", allowPlan: !planOn });
-  assert.equal(staged.pin, "x86_64");
+  const stage = () => stageJobRoom({ projectRoot: root, resourcesDirectory: resources, platform: "linux", arch: "x64", allowPlan: !planOn });
+  assert.equal(stage().pin, "x86_64");
   assert.deepEqual(readFileSync(join(resources, "agenc-wallet", "job-room.mjs")), program);
   assert.equal(JSON.parse(readFileSync(join(resources, "agenc-wallet", "job-room.json"), "utf8")).pin.manifestSha256, record.pins.x86_64.manifestSha256);
+  // Each agent's room is pinned by a file of its own. One that changed after the build needs a new program.
+  for (const name of agentRooms) {
+    const file = join(root, "packaging", name, "x86_64.json");
+    const kept = readFileSync(file, "utf8");
+    const pin = JSON.parse(kept);
+    writeFileSync(file, JSON.stringify({ ...pin, rootfs: { ...pin.rootfs, sha256: "1".repeat(64) } }));
+    assert.throws(stage, new RegExp(`built from another pin than packaging/${name}/x86_64\\.json: build it again \\("npm run build:job-room"\\)`));
+    writeFileSync(file, kept);
+  }
+  assert.equal(stage().pin, "x86_64");
 });
 
 test("the record describes the bytes this build made, and those are the bytes it writes, whatever another build writes meanwhile", async (t) => {

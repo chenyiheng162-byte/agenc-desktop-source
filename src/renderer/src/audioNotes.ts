@@ -105,6 +105,9 @@ export function imageAttachmentPathsFromContent(
   return paths;
 }
 
+/** A line of the person's own words that starts like the line of an attached file. */
+const TYPED_LIKE_FILE = /^([ \t]*Attached) (?=file:)/gm;
+
 export function formatComposerContent({
   text,
   attachments,
@@ -117,7 +120,8 @@ export function formatComposerContent({
   readonly isImage: (path: string) => boolean;
 }): string {
   return [
-    text.trim(),
+    // Only what was attached gets a file card (Transcript.tsx). A typed or pasted line stays text: a second space tells them apart.
+    text.trim().replace(TYPED_LIKE_FILE, "$1  "),
     ...attachments.map((path) => {
       const note = voiceNotes[path];
       if (note?.status === "ready" && note.transcript?.trim()) {

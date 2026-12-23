@@ -18,6 +18,8 @@ import type {
 import type { LocalModelsAvailability } from "../main/localModelsIpc.js";
 import type { LegalNotice } from "../main/legalNotices.js";
 import type {
+  EarlierKeyResult,
+  LockedProviderKeys,
   MarketBackupPickResult,
   MarketBackupRestoreResult,
   MarketBackupSaveResult,
@@ -451,6 +453,10 @@ const api = {
     ipcRenderer.invoke("agenc:providerKeys"),
   withheldProviderKeys: (): Promise<readonly WithheldProviderKey[]> =>
     ipcRenderer.invoke("agenc:withheldProviderKeys"),
+  /** Saved keys that do not open now, by name, and whether an earlier keychain entry can be tried for them. */
+  lockedProviderKeys: (): Promise<LockedProviderKeys> => ipcRenderer.invoke("agenc:lockedProviderKeys"),
+  /** Try the keychain entry an earlier AgenC may have locked saved values with. macOS asks the person about it. */
+  openEarlierKey: (): Promise<EarlierKeyResult> => ipcRenderer.invoke("agenc:openEarlierKey"),
   setProviderKey: (envVar: string, value: string): Promise<void> =>
     ipcRenderer.invoke("agenc:setProviderKey", envVar, value),
   deleteProviderKey: (envVar: string): Promise<void> =>
@@ -540,12 +546,13 @@ const api = {
     /** Per-model facts a bare id cannot carry (local servers only). */
     readonly details?: Readonly<Record<string, LocalModelDetail>>;
   }> => ipcRenderer.invoke("agenc:probeLocalModels", provider, url, authEnvVar),
+  /** `url`: the pull request's own address, as its row has it. */
   gitAutoMerge: (
     cwd: string,
-    number: number,
+    url: string,
     enable: boolean,
   ): Promise<{ readonly ok: boolean; readonly error?: string }> =>
-    ipcRenderer.invoke("agenc:gitAutoMerge", cwd, number, enable),
+    ipcRenderer.invoke("agenc:gitAutoMerge", cwd, url, enable),
   openConfigFolder: (): Promise<void> =>
     ipcRenderer.invoke("agenc:openConfigFolder"),
   openConfigFile: (): Promise<void> => ipcRenderer.invoke("agenc:openConfigFile"),
@@ -572,6 +579,8 @@ const api = {
   platform: process.platform,
   /** Timeline basics (AGENC_DESKTOP_TIMELINE=1), passed by the main process. */
   timeline: process.argv.includes("--agenc-desktop-timeline"),
+  /** Makes an address of the chat's media one the main process serves (mediaSrc). */
+  mediaKey: process.argv.find(arg => arg.startsWith("--agenc-media-key="))?.split("=")[1] ?? "",
   windowControl: (action: "minimize" | "maximize" | "close"): Promise<void> =>
     ipcRenderer.invoke("agenc:windowControl", action),
   windowVisible: (): boolean => windowVisible,
@@ -733,6 +742,9 @@ const api = {
   /** Save a file that came with a delivery where the person chooses. */
   marketSaveFile: (jobId: string, sha256: string): Promise<MarketFileSaveResult> =>
     ipcRenderer.invoke("agenc:market:file:save", jobId, sha256),
+  /** Save a file the panel read in parts and checked, in the same way. */
+  marketSaveReadFile: (name: string, bytes: Uint8Array): Promise<MarketFileSaveResult> =>
+    ipcRenderer.invoke("agenc:market:file:saveRead", name, bytes),
   /** Settings > Market: the person's own Solana connection, by host only. */
   marketConnection: (): Promise<MarketConnectionState> => ipcRenderer.invoke("agenc:market:connection:get"),
   /** Check a Helius key or an https address and keep it; the main process tests it and seals it. */
@@ -778,8 +790,8 @@ const api = {
   marketContinuity: (): Promise<{background:boolean;appImage:boolean;network:MarketNetwork}> => ipcRenderer.invoke("agenc:market:continuity"),
   /** The verified room's processing description for private files to `recipient`, or null when none is verified. */
   marketPrivateProcessing: (recipient: string | null): Promise<string | null> => ipcRenderer.invoke("agenc:market:privateProcessing", recipient),
-  onMarketOpen: (listener: (job?: {jobId:string;role:"buying"|"working"}) => void): (() => void) => {
-    const handler = (_event:unknown, job?:{jobId:string;role:"buying"|"working"}): void => listener(job);
+  onMarketOpen: (listener: (job?: {jobId:string;role:"buying"|"working"}|"notifications") => void): (() => void) => {
+    const handler = (_event:unknown, job?:{jobId:string;role:"buying"|"working"}|"notifications"): void => listener(job);
     ipcRenderer.on("agenc:market:open", handler);
     void ipcRenderer.invoke("agenc:market:openReady").catch(() => {});
     return () => ipcRenderer.removeListener("agenc:market:open", handler);

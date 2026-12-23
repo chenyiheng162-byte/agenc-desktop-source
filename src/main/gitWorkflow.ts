@@ -12,7 +12,9 @@ import {
   type GitWorkflowSessionContext,
 } from "../shared/gitWorkflow";
 import { worktreeBranchSlug } from "../shared/worktreeName";
-import { projectProgramSetting } from "./gitConfigGuard";
+import {
+  addWorktree, checkoutRefusal, gitCommand, guardedGitEnvironment, guardedGitOptions, projectGitSettings, type ProjectGitSettings,
+} from "./gitConfigGuard";
 
 const exec = promisify(execFile);
 const cleanText = z.string().max(500).refine((value) => !/[\x00-\x1f\x7f]/.test(value));
@@ -48,6 +50,9 @@ const stateSchema = z.object({
   sessions: z.record(z.string().min(1).max(256), contextSchema),
 }).strict();
 type State = z.infer<typeof stateSchema>;
+class Elsewhere extends Error {
+  constructor(readonly refusal: string) { super(`${refusal}. Use a terminal for this project.`); }
+}
 type Repository = { root: string; commonDir: string; key: string; cwd: string };
 const emptyState = (): State => ({ version: 1, projects: {}, sessions: {} });
 const own = <T>(record: Record<string, T>, key: string): T | undefined =>
@@ -111,31 +116,49 @@ export function createGitWorkflowService(
   validate(cwdSchema, storageDirectory, "Git workflow storage path");
   const stateFile = path.join(storageDirectory, "state.json");
   const lockDirectory = path.join(storageDirectory, "write.lock");
-  const environment = { ...(options.env ?? process.env) };
-  // Do not let the calling environment redirect repository discovery or inject git -c options.
-  const noSystemConfig = environment.GIT_CONFIG_NOSYSTEM;
-  for (const key of Object.keys(environment)) if (key.startsWith("GIT_")) delete environment[key];
-  Object.assign(environment, { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" });
-  if (noSystemConfig === "1") environment.GIT_CONFIG_NOSYSTEM = "1";
+  // The calling environment must not redirect repository discovery or inject git -c options.
+  const environment = (offline: boolean) => ({ ...guardedGitEnvironment(options.env ?? process.env, offline), GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" });
 
-  async function git(cwd: string, args: string[], accepted = [0]): Promise<string> {
+  /** `offline`: no transport, for all but a checkout that may have to fetch what a partial clone left out. */
+  async function git(cwd: string, args: string[], accepted = [0], offline = true): Promise<string> {
     try {
-      const result = await exec("git", ["--no-pager", "-c", "core.fsmonitor=false", "-c",
-        `core.hooksPath=${path.join(storageDirectory, "disabled-hooks")}`, ...args], {
-        cwd, env: environment, timeout: 20_000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8", windowsHide: true,
+      const result = await exec("git", ["--no-pager", ...guardedGitOptions(path.join(storageDirectory, "disabled-hooks")), ...args], {
+        cwd, env: environment(offline), timeout: 20_000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8", windowsHide: true,
       });
       return result.stdout;
     } catch (error) {
       const failure = error as { code?: number; stdout?: string };
       if (typeof failure.code === "number" && accepted.includes(failure.code)) return failure.stdout ?? "";
       // Git stderr can contain remote credentials or private config. Keep it out of IPC errors.
-      throw new Error(`Git ${args[0]} failed. Check the repository, permissions, and selected reference locally.`);
+      throw new Error(`Git ${gitCommand(args)} failed. Check the repository, permissions, and selected reference locally.`);
     }
+  }
+
+  /** What the project's own settings do to a git that runs there (gitConfigGuard.ts). */
+  async function settingsOf(root: string): Promise<ProjectGitSettings> {
+    return projectGitSettings(await git(root, ["config", "--list", "--show-scope", "-z"], [0, 1]));
+  }
+
+  /** How many files changed. Null while the project's own settings name a program, which counting would run, or cannot be read. */
+  async function changedFiles(root: string): Promise<number | null> {
+    const { program, without } = await settingsOf(root).catch(() => ({ program: "unread", without: [] }));
+    if (program !== null) return null;
+    const entries = (await git(root, [...without, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"])).split("\0");
+    let changed = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      if (!entries[i]) continue;
+      changed += 1;
+      if (/[RC]/.test(entries[i].slice(0, 2))) i += 1;
+    }
+    return changed;
   }
 
   async function repository(input: string): Promise<Repository> {
     const cwd = await fs.realpath(validate(cwdSchema, input, "project path"));
-    const root = await fs.realpath((await git(cwd, ["rev-parse", "--show-toplevel"])).trim());
+    const [top, gitDir] = (await git(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"])).split("\n");
+    const root = await fs.realpath(top);
+    const elsewhere = await checkoutRefusal(cwd, root, gitDir);
+    if (elsewhere) throw new Elsewhere(elsewhere);
     const commonDir = await fs.realpath((await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
     const key = createHash("sha256").update(commonDir).digest("hex");
     return { root, commonDir, key, cwd };
@@ -203,22 +226,15 @@ export function createGitWorkflowService(
   }
 
   async function snapshot(repo: Repository, state: State): Promise<GitWorkflowProject> {
-    const [branch, status, branches, remoteConfig, name, email, overrides] = await Promise.all([
+    const [branch, dirtyFiles, branches, remoteConfig, name, email, overrides] = await Promise.all([
       git(repo.root, ["branch", "--show-current"]),
-      git(repo.root, ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]),
+      changedFiles(repo.root),
       git(repo.root, ["for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes"]),
       git(repo.root, ["config", "--get-regexp", "^remote\\..*\\.url$"], [0, 1]),
       git(repo.root, ["config", "--get", "user.name"], [0, 1]),
       git(repo.root, ["config", "--get", "user.email"], [0, 1]),
       localIdentity(repo.root),
     ]);
-    const entries = status.split("\0");
-    let dirtyFiles = 0;
-    for (let i = 0; i < entries.length; i += 1) {
-      if (!entries[i]) continue;
-      dirtyFiles += 1;
-      if (/[RC]/.test(entries[i].slice(0, 2))) i += 1;
-    }
     const saved = own(state.projects, repo.key);
     return {
       root: repo.root, branch: branch.trim() || "Detached HEAD", dirtyFiles,
@@ -310,11 +326,14 @@ export function createGitWorkflowService(
       const asked = naming?.ifConfigured ? null : naming;
       let repo: Repository;
       try { repo = await repository(cwd); }
-      catch {
-        if (asked) throw new Error("This folder is not a git project, so a worktree cannot be made for the chat.");
+      catch (error) {
+        const elsewhere = error instanceof Elsewhere ? error.refusal : null;
+        if (asked) throw new Error(elsewhere ? `${elsewhere}, so AgenC did not make a worktree. Start the chat without one.`
+          : "This folder is not a git project, so a worktree cannot be made for the chat.");
         const canonical = await fs.realpath(cwd);
         const state = await readState();
         if (Object.values(state.projects).some((saved) => canonical === saved.root || canonical.startsWith(`${saved.root}${path.sep}`))) {
+          if (elsewhere) throw new Error(`${elsewhere}, so AgenC did not set up the chat as saved in Settings, Git.`);
           throw new Error(`The configured Git repository is unavailable at ${canonical}. Restore it before starting the session.`);
         }
         return null;
@@ -345,6 +364,12 @@ export function createGitWorkflowService(
         let actualCwd = repo.cwd;
         let branch = (await git(repo.root, ["branch", "--show-current"])).trim() || "Detached HEAD";
         if (preferences.workspaceMode === "worktree") {
+          // A checkout runs the project's own smudge filters: the agent may have written them.
+          const refuse = (program: string | null) => {
+            if (program) throw new Error(`This project's own git settings name a program for git to run (${program}), so AgenC did not make a worktree. Start the chat without one, or remove that setting.`);
+          };
+          const settings = await settingsOf(repo.root);
+          refuse(settings.program);
           const base = (await git(repo.root, ["rev-parse", "--verify", "--end-of-options", `${preferences.baseRef || "HEAD"}^{commit}`], asked && !preferences.baseRef ? [0, 128] : [0])).trim();
           if (!/^[a-f0-9]{40,64}$/i.test(base)) {
             throw new Error(asked && !preferences.baseRef
@@ -355,19 +380,16 @@ export function createGitWorkflowService(
           // A readable name from the first message, plus a short unique tail.
           const folder = naming ? `${worktreeBranchSlug(naming.hint ?? "")}-${id.slice(0, 6)}` : id;
           branch = `${preferences.branchPrefix}${folder}`;
-          if (naming) {
-            await git(repo.root, ["check-ref-format", "--branch", branch]);
-            // A checkout runs the project's own smudge filters: the agent may have written them.
-            const program = projectProgramSetting(await git(repo.root, ["config", "--list", "--show-scope", "-z"], [0, 1]));
-            if (program) throw new Error(`This project's own git settings name a program for git to run (${program}), so AgenC did not make a worktree. Start the chat without one, or remove that setting.`);
-          }
+          if (naming) await git(repo.root, ["check-ref-format", "--branch", branch]);
           const worktrees = checkOutsidePath ? options.outsideWorktreesDirectory : path.join(storageDirectory, "worktrees");
           if (!worktrees) throw new Error("Outside chat worktrees are unavailable.");
           actualCwd = path.join(worktrees, folder);
           checkOutsidePath?.(actualCwd);
           await fs.mkdir(path.dirname(actualCwd), { recursive: true, mode: 0o700 });
-          try { await git(repo.root, [...(naming ? ["-c", "submodule.recurse=false"] : []), "worktree", "add", "-b", branch, "--", actualCwd, base]); }
+          let program: string | null;
+          try { program = await addWorktree((at, args, offline) => git(at, [...args], [0], offline), repo.root, settings, { folder: actualCwd, branch, base }); }
           catch { throw new Error(`Could not create the isolated Git worktree. Inspect ${actualCwd} and branch ${branch}; any partial worktree was retained for recovery.`); }
+          refuse(program);
           actualCwd = await fs.realpath(actualCwd);
           try { await options.onWorktreeCreated?.({ sourceRoot: repo.root, cwd: actualCwd, branch, base }); }
           catch { throw new Error(`The new worktree at ${actualCwd} was kept. Its setup and cleanup record could not be saved.`); }

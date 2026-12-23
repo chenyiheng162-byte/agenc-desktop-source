@@ -4,6 +4,7 @@ import type { MethodResult } from "../../../../vendor/agenc-wallet/protocol.js";
 import { resting, useNow, whenMarketShown } from "../../market.js";
 import type { PurchaseCheck } from "./marketDraftStore.js";
 import { hasSavedPurchase, postedAfterRefresh, purchaseJournal } from "./purchaseJournal.js";
+import { ApprovalText } from "../approvalText.js";
 import { approvalButton, JobQuoteDetails, useAction } from "./parts.js";
 
 type Outcome = MethodResult<"approvals.outcome">;
@@ -43,7 +44,7 @@ export function PurchaseRecovery({ id, scope, shown, finish, keep, check }: {
       }
       if ((value.status === "expired" || value.status === "declined") &&
           value.job.status === "needs_approval" && await hasSavedPurchase(value.job.id))
-        throw new Error("This job still needs approval. Check Waiting for you.");
+        throw new Error("This job still needs approval. Check Notifications.");
       if (!live) return;
       setRevision(value.status === "pending" && q?.jobId && retry?.jobId === q.jobId &&
         value.job.status === "needs_approval" ? retry.revision : undefined);
@@ -88,7 +89,7 @@ export function PurchaseRecovery({ id, scope, shown, finish, keep, check }: {
   const problem = error || (action.error !== refusal && action.error);
   return <section className="market-approval market-purchase-check" aria-label="Previous purchase">
     <strong>{!check || refusal || approved || unfunded ? "Previous purchase" : "Unconfirmed purchase"}</strong>
-    {refusal && <p className="market-error" role="alert">{refusal} Your request is under Waiting for you.</p>}
+    {refusal && <p className="market-error" role="alert">{refusal} Your request is under Notifications.</p>}
     {check && <>
       {fields && <>
         <blockquote className="market-request">{fields.request}</blockquote>
@@ -104,7 +105,7 @@ export function PurchaseRecovery({ id, scope, shown, finish, keep, check }: {
     {(!check || attempt > 0) && !result && !error && <p className="market-muted">Checking your previous purchase.</p>}
     {q && <>
       {q.service && <strong>Hire {q.service.name}</strong>}
-      <blockquote className="market-request">{q.request}</blockquote>
+      <ApprovalText prose className="market-request" text={q.request} />
       <JobQuoteDetails approval={q} />
       {revision ? <>
         <p>{action.busy ? "Waiting for the wallet." : "The connection failed. Nothing was paid."}</p>
@@ -115,7 +116,7 @@ export function PurchaseRecovery({ id, scope, shown, finish, keep, check }: {
             {...(payment ?? { children: "Cost unavailable" })} disabled={action.busy || !payment} onClick={() => decide(true)} />}
           <button className="market-button" disabled={action.busy} onClick={() => decide(false)}>Decline</button>
         </div>
-      </> : !refusal && <p>The purchase is unconfirmed. Check Waiting for you and Jobs before buying again.</p>}
+      </> : !refusal && <p>The purchase is unconfirmed. Check Notifications and Jobs before buying again.</p>}
     </>}
     {result && approved && <>
       <p>{refreshed ? "The job went ahead on a new quote." : "Market already received your approval."}</p>

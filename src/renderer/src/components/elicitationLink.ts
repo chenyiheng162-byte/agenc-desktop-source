@@ -1,3 +1,7 @@
+import { spellOutHidden } from "../../../shared/exactText.js";
+
+export { spellOutHidden };
+
 /**
  * A link an MCP server asks the user to open, checked before it is shown.
  * The raw string can hide where it goes: bidi controls reorder it, a
@@ -22,13 +26,6 @@ export type ElicitationLink =
       /** The raw text with invisible and direction characters spelled out. */
       readonly shown: string;
     };
-
-/** Characters that are invisible or reorder text, shown as code points. */
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb]/gu;
-
-export function spellOutHidden(text: string): string {
-  return text.replace(HIDDEN, (char) => `<U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
-}
 
 export function elicitationLinkOf(raw: string | undefined): ElicitationLink {
   if (raw === undefined) return { valid: false, shown: "" };

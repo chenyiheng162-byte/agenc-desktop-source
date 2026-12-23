@@ -72,9 +72,13 @@ async function runPointerHarness(): Promise<HarnessResult> {
             "</parameter>", "</function>", "</tool_call>",
           ].join("\n");
           const itemsFor = (long) => [
-            { kind: "user", id: "question", text: long
-                ? "Research these markets.\n\n" + "Consider the evidence and explain the assumptions.\n\n".repeat(60)
-                : "Research these markets." },
+            // One long sent message folds to twelve lines. Use completed turns
+            // so the transcript really scrolls with the ticker still active.
+            ...(long ? Array.from({ length: 14 }, (_, i) => [
+              { kind: "user", id: "question-" + i, text: "What supports estimate " + i + "?" },
+              { kind: "assistant", id: "answer-" + i, text: "The regional report for market " + i + "." },
+            ]).flat() : []),
+            { kind: "user", id: "question", text: "Research these markets." },
             // Qwen can echo protocol syntax beside the real native calls.
             { kind: "assistant", id: "qwen-tool-echo", text: echo },
             ...nativeAgents,

@@ -43,16 +43,14 @@ exports.checkPublicEdition = checkPublicEdition;
 // about to copy and the packages each vite build recorded. A hook called outside electron-builder
 // (no packager behind it) and a project with no out/ to pack write nothing.
 async function writeLegalNotices(context) {
-  const { info, platform, projectDir } = context.packager;
+  const { info, projectDir } = context.packager;
   if (info === undefined) return;
   if (!existsSync(join(projectDir, "out"))) {
     console.log(`[legal] ${projectDir} has no out/, so there is no app to ship notices with`);
     return;
   }
-  const dependencies = typeof info.getNodeDependencyInfo === "function"
-    ? await info.getNodeDependencyInfo(platform).value
-    : undefined;
   const legal = await import("./write-legal-notices.mjs");
+  const dependencies = await legal.collectProductionTree(projectDir, info);
   await legal.writeLegalNotices({
     root: projectDir,
     dependencies,

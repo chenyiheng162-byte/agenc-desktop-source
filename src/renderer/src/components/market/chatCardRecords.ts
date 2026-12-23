@@ -236,7 +236,7 @@ const answeredInMarket = new Map<string, boolean>();
 
 /** A stale press can return a job already decided in another window or on a restored wallet. */
 export function approvalResult(job: Pick<import("../../../../vendor/agenc-wallet/types.js").JobView, "status">): boolean {
-  if (job.status === "needs_approval") throw new Error("This job still needs approval. Check Waiting for you.");
+  if (job.status === "needs_approval") throw new Error("This job still needs approval. Check Notifications in Market.");
   return job.status !== "declined";
 }
 

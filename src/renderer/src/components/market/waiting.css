@@ -1,20 +1,30 @@
-/*
- * "Waiting for you" (WaitingForYou.tsx): one open list shared by Market's places.
- * No boxes: rows sit between hairlines, the way the agents and jobs lists do,
- * and a card that opens under its row loses its own frame.
- */
-.market-wait-jump { display: flex; align-items: center; gap: 7px; height: var(--market-control-h); white-space: nowrap; }
-.market-wait-jump:disabled { visibility: hidden; }
-.market-needs.market-waiting { margin: 14px 0 22px; padding: 0; border: 0; border-radius: 0; background: transparent; min-width: 0; }
-.market-waiting > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; color: var(--text-secondary); font-size: 12px; font-weight: 400; }
+/* Notifications. Keep the decision card inside the row that opened it. */
+.market-inbox-empty { display: grid; justify-items: center; gap: 6px; padding: 52px 16px; text-align: center; color: var(--text-secondary); }
+.market-inbox-empty > svg { margin-bottom: 7px; }
+.market-inbox-empty h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.market-inbox-empty p { font-size: 12px; }
+.market-needs.market-waiting { margin: 4px 0 22px; animation: none; padding: 0; border: 0; border-radius: 0; background: transparent; min-width: 0; }
+.market-waiting > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: var(--text); font-size: 14px; font-weight: 600; }
 .market-waiting > h3 .market-count { background: var(--brand-soft, var(--section)); color: var(--text); }
-.market-wait-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+.market-wait-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 12px; }
 .market-waiting .market-wait-row { display: block; padding: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; min-width: 0; }
+.market-waiting .market-wait-row:last-child { border-bottom: 0; }
+.market-waiting .market-wait-row:first-child { border-radius: 11px 11px 0 0; }
+.market-waiting .market-wait-row:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+.market-waiting .market-wait-row { transition: background-color 140ms ease; }
+.market-waiting .market-wait-row:is(.open, :hover, :focus-within) { background: var(--section); }
+.market-waiting .market-wait-line { padding: 14px 16px; }
+.market-waiting .market-wait-actions { flex-wrap: wrap; max-width: 100%; gap: 8px 12px; }
+.market-waiting .market-wait-actions > .market-button { min-height: 30px; min-width: 84px; max-width: 100%; white-space: normal; }
 .market-waiting .market-wait-row[hidden] { display: none; }
 .market-wait-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; }
 .market-wait-search > label { flex: 0 1 320px; min-width: 0; white-space: nowrap; }
 .market-wait-search input::-webkit-search-cancel-button { display: none; }
 .market-wait-search > button:disabled { visibility: hidden; }
+/* A search hides rows: the visible ends keep the list's corners, and a list with nothing to show draws no frame. */
+.market-waiting .market-wait-row:nth-child(1 of :not([hidden])) { border-radius: 11px 11px 0 0; }
+.market-waiting .market-wait-row:nth-last-child(1 of :not([hidden])) { border-bottom: 0; border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
+.market-wait-list:not(:has(> li:not([hidden]))) { display: none; }
 .market-wait-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 11px 2px; }
 .market-wait-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .market-wait-text strong { font-weight: 600; line-height: 1.35; }
@@ -26,8 +36,16 @@
 .market-wait-line .market-actions.market-work-price { flex-direction: column; align-items: flex-end; gap: 2px; margin: 0; font-size: 12px; text-align: right; }
 .market-price-buttons { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .market-actions.market-work-price { min-height: var(--market-control-h); flex-wrap: wrap; }
-.market-wait-details { padding: 2px 2px 16px; min-width: 0; overflow-wrap: anywhere; }
+.market-wait-details { padding: 2px 16px 16px; min-width: 0; overflow-wrap: anywhere; }
 .market-wait-details[hidden] { display: none; }
+.market-wait-details:not([hidden]) { animation: market-fade 150ms ease-out; }
+@container (max-width: 520px) {
+  .market-waiting .market-wait-line { padding: 12px; gap: 10px; }
+  .market-waiting .market-wait-text { flex-basis: 100%; }
+  .market-waiting .market-wait-actions { margin-left: 0; }
+  .market-waiting .market-wait-line[data-work] .market-wait-actions { justify-content: flex-start; }
+  .market-wait-details { padding-inline: 12px; }
+}
 /* The asking cards keep every line and button; only their frame goes. */
 .market-wait-details .market-approval,
 .market-wait-details .market-need,
@@ -40,7 +58,7 @@
 .market-wait-details pre, .market-wait-details code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .market-wait-details .market-costs > div { min-width: 0; }
 .market-wait-details .market-costs dt { min-width: 0; overflow-wrap: anywhere; }
-.market-wait-all { margin-top: 8px; }
+.market-wait-all { margin-top: 8px; min-height: var(--market-control-h); }
 .market-wait-details .market-request { background: transparent; border-radius: 0; padding: 2px 0 2px 12px; }
 .market-toast-row { padding: 12px 12px 4px; }
 /* The list keeps the old list's name for the checks that read it; not its grid. */

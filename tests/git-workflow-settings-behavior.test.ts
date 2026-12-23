@@ -124,11 +124,18 @@ it("keeps project Git edits explicit, revision guarded, isolated, and usable in 
           win.webContents.sendInputEvent({type:'mouseMove',...point});win.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point});
           win.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point});await pause()};
         const key=async keyCode=>{win.webContents.sendInputEvent({type:'keyDown',keyCode});win.webContents.sendInputEvent({type:'keyUp',keyCode});await pause()};
-        const select=async(label,text)=>{await click('.select-trigger[aria-label='+JSON.stringify(label)+']');await click('[role="option"]',text)};
+        // Wait for the same stable menu before aiming a native click and before measuring it.
+        const openMenu=async label=>{
+          await click('.select-trigger[aria-label='+JSON.stringify(label)+']');
+          await js('return Promise.all(document.querySelector(".select-menu").getAnimations({subtree:true}).filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{})));');
+        };
+        const select=async(label,text)=>{await openMenu(label);await click('[role="option"]',text)};
         const capture=async name=>{if(process.env.GIT_WORKFLOW_CAPTURES)await fs.writeFile(path.join(process.env.GIT_WORKFLOW_CAPTURES,name+'.png'),(await win.webContents.capturePage()).toPNG())};
         try{
           await win.loadURL('about:blank');win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
-          await win.loadFile(process.env.GIT_WORKFLOW_HTML);await pause(120);const initial=await snap();
+          await win.loadFile(process.env.GIT_WORKFLOW_HTML);
+          await js('return Promise.all(document.querySelector(".app").getAnimations().filter(a=>a.animationName==="view-in").map(a=>a.finished)).then(()=>true);');
+          const initial=await snap();
           await select('Git workspace','Isolated worktree');await select('Git base branch','release');
           await select('Git commit style','Conventional commits');await select('Git pull request mode','Ready for review');await select('Git merge method','Rebase');
           await call('window.fixture.input("Git branch prefix","feature/");window.fixture.input("Git local checks","  npm run typecheck  \\n\\n npm test ");');const draft=await snap();
@@ -176,8 +183,7 @@ it("keeps project Git edits explicit, revision guarded, isolated, and usable in 
             appearances.push({width,theme,state:await snap()});
             await capture('git-'+(theme||'light').replaceAll(' ','-')+'-'+width);
             for(const label of ['Git workspace','Git base branch','Git commit style','Git pull request mode','Git merge method','Git project identity']){
-              await click('.select-trigger[aria-label='+JSON.stringify(label)+']');
-              await js('return Promise.all(document.querySelector(".select-menu").getAnimations({subtree:true}).filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{})));');
+              await openMenu(label);
               const menu=await js('return window.fixture.menu();');let end=null;
               if(label==='Git base branch'){await key('End');end=await js('return window.fixture.menu();');await capture('branches-'+(theme||'light').replaceAll(' ','-')+'-'+width)}
               await key('Escape');menus.push({width,theme,label,menu,end,closed:await js('return !document.querySelector(".select-menu");'),

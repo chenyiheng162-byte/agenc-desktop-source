@@ -241,7 +241,10 @@ export class MiniWindow extends MiniEventTarget {
   cancelAnimationFrame(handle: ReturnType<typeof setTimeout>): void { clearTimeout(handle); }
   setTimeout(callback: () => void, ms?: number): ReturnType<typeof setTimeout> { return setTimeout(callback, ms); }
   clearTimeout(handle: ReturnType<typeof setTimeout>): void { clearTimeout(handle); }
-  dispatchEvent(event: MiniEvent): boolean {
+  /** The app sends normal events to the window too. Nobody can set the target of one, so listeners get a copy. */
+  dispatchEvent(sent: MiniEvent | Event): boolean {
+    const event = sent instanceof MiniEvent ? sent
+      : Object.assign(new MiniEvent(sent.type, { bubbles: sent.bubbles }), "detail" in sent ? { detail: sent.detail } : {});
     event.target = this;
     this.invoke(event, true);
     this.invoke(event, false);

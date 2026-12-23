@@ -5,7 +5,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { CustomAgents } from "./customAgents.js";
 import { newerThanTested } from "../../shared/agentVersions.js";
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type {
   OutsideAgentsState, OutsideAgentLaunchResult, OutsideChatActionResult, OutsideChatCreateResult, OutsideChatInfo,
@@ -77,6 +77,8 @@ export function registerOutsideAgentsIpc(options: {
   /** The Agent list's sign-in markers and its Sign in. Null unless both switches are on. */
   readonly signIn?: PickSignIn | null;
   readonly detect: (harness: HarnessId) => Promise<HarnessDetection>;
+  /** Asks the person whether a new Claude Code chat uses what the project brings for it (projectSettings.ts). */
+  readonly askProjectSettings?: (windowId: number, project: string) => Promise<"use" | "without" | "cancel">;
   /** Only the main window's main frame may ask. Returns its window id. */
   readonly trustedWindow: (event: IpcMainInvokeEvent) => number | null;
 }): void {
@@ -141,7 +143,8 @@ export function registerOutsideAgentsIpc(options: {
     return options.chats.chats();
   });
   ipcMain.handle(OUTSIDE_CHAT_CREATE_CHANNEL, async (event, request: unknown): Promise<OutsideChatCreateResult> => {
-    if (options.chats == null || options.launcher === null || options.trustedWindow(event) === null) {
+    const windowId = options.trustedWindow(event);
+    if (options.chats == null || options.launcher === null || windowId === null) {
       return { ok: false, message: "Your own agents are switched off." };
     }
     const { harness, cwd } = (request ?? {}) as { harness?: unknown; cwd?: unknown };
@@ -177,6 +180,15 @@ export function registerOutsideAgentsIpc(options: {
       }
     }
     if (typeof cwd !== "string") return { ok: false, message: "Pick a project folder first." };
+    // What the project brings for Claude Code can run commands: used only once the person said yes to it.
+    const settings = harness === "claude-code" && options.askProjectSettings ? options.launcher.projectSettings : undefined;
+    if (settings !== undefined) {
+      const folder = realpathSync(cwd);
+      const { own, trusted, project } = settings.read(folder);
+      const answer = own && !trusted ? await options.askProjectSettings!(windowId, project) : "without";
+      if (answer === "cancel") return { ok: false, message: "No chat was started." };
+      if (answer === "use") settings.allow(folder);
+    }
     if (hint === undefined) return { ok: true, session: options.chats.create({ harness, cwd, permissionMode }) };
     if (typeof hint !== "string" || hint.length > 4000 || !options.makeWorktree) return { ok: false, message: "Invalid worktree request." };
     try {

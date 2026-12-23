@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -62,6 +64,11 @@ describe("git panel words", () => {
 });
 
 describe("git panel components", () => {
+  it("gives a draft comment, and the field that edits it, the width of the panel", () => {
+    const styles = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
+    expect(/\.review-note > div \{([^}]*)\}/u.exec(styles)?.[1]).toContain("flex: 1;");
+  });
+
   it("draws a changed file with its pick box, chip and counts, and a binary file without counts", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(createElement(FileRow, {

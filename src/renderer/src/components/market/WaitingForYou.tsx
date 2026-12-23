@@ -1,18 +1,18 @@
 /**
  * "Waiting for you": everything in Market that waits for the person, in one
- * open list shared by Home, Hire and Jobs.
+ * list in Notifications.
  *
  * One row per item: what it is, who asks, the amount in dollars and one main
  * action. Anything that moves money opens with Review, which shows the very
  * card that asks today (its quote, its figures, its checks and its yes) under
  * the row; a delivery or a turn-down opens its job. After a few rows the rest
- * wait behind "Show all", so the balance and the agents keep their place. A
- * list that long can also be searched by title.
+ * wait behind "Show all". A list that long can also be searched by title.
  *
  * Only how things look and where they sit lives here: every approval, quote,
  * check and idempotency key stays in the card that owns it.
  */
 import { jobTitle } from "../../../../shared/jobTitle.js";
+import { MarketBoundary } from "./MarketBoundary.js";
 import { useId, useRef, useState, type ReactNode } from "react";
 import type { JobLink, RecoveryView, JobAction } from "../../../../vendor/agenc-wallet/business.js";
 import { formatUsd, formatWait, USDC_MINT } from "../../../../vendor/agenc-wallet/format.js";
@@ -35,7 +35,7 @@ import { whenWords } from "./JobTerms.js";
 import "./waiting.css";
 
 /** How many rows show before "Show all". */
-export const WAITING_SHOWN = 3;
+export const WAITING_SHOWN = 12;
 
 /** One thing that waits for the person. */
 export interface WaitingRow {
@@ -412,7 +412,9 @@ export function WaitingList({ rows }: { readonly rows: readonly WaitingRow[] }) 
         </div>
       )}
       <ul className="market-wait-list market-approvals">
-        {mounted.map((row) => <Row key={row.key} row={row} open={opened.has(row.key)} hidden={!shown.has(row.key)} onToggle={() => toggle(row.key)} />)}
+        {mounted.map((row) => (
+          <MarketBoundary key={row.key} what="This" of={row} row><Row row={row} open={opened.has(row.key)} hidden={!shown.has(row.key)} onToggle={() => toggle(row.key)} /></MarketBoundary>
+        ))}
       </ul>
       {matches.length > WAITING_SHOWN && (
         <button type="button" className="market-link market-wait-all" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -423,24 +425,16 @@ export function WaitingList({ rows }: { readonly rows: readonly WaitingRow[] }) 
   );
 }
 
-/** Keep one line above Hire even when the queue goes from empty to full. */
-export function HireWaitingLink({ data }: { readonly data: WaitingData }) {
-  const count = waitingCount(data, useNow());
-  const jump = () => {
-    const heading = document.querySelector<HTMLElement>('[id="market-needs-title"]');
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView({ block: "start" });
-  };
-  return (
-    <button type="button" className="market-link market-wait-jump" disabled={!count} onClick={jump}>
-      Waiting for you <span className="market-count" aria-live="polite">{count}</span>
-    </button>
-  );
-}
-
-/** What waits for the person in each place of Market. */
-export function WaitingForYou(props: Omit<Parameters<typeof waitingRows>[0], "now" | "names" | "data"> & { readonly data: MarketData }) {
+/** The tab badge and inbox use the very same rows, including expired work. */
+export function useWaitingRows(props: Omit<Parameters<typeof waitingRows>[0], "now" | "names" | "data"> & { readonly data: MarketData }) {
   const now = useNow();
   const names = new Map(props.data.overview.agents.map((agent) => [agent.id, agent.name]));
-  return <WaitingList rows={waitingRows({ ...props, now, names })} />;
+  const rows = waitingRows({ ...props, now, names });
+  // As the list's heading and the sidebar count: `now` can be half a minute behind a card that ran out.
+  return { rows, count: actionableCount(rows, Date.now()) };
+}
+
+export function WaitingForYou(props: Parameters<typeof useWaitingRows>[0]) {
+  const { rows } = useWaitingRows(props);
+  return <WaitingList rows={rows} />;
 }
