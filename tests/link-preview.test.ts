@@ -123,8 +123,10 @@ describe("link preview parsing", () => {
   it("bounds a 50,000-attribute tag and preserves normal attributes", async () => {
     const flooded = `<head><title>Safe</title><meta ${Array.from({ length: 50_000 }, (_, i) => `a${i}=x`).join(" ")}><meta name=description content=Late>`;
     const started = performance.now();
-    expect((await parsePage(flooded, new URL(page))).preview).toBeNull();
+    const read = (await parsePage(flooded, new URL(page))).preview;
     expect(performance.now() - started).toBeLessThan(1500);
+    // A fast parser reads it whole, a slower one is stopped at its limit (link-preview-deadline.test.ts).
+    if (read !== null) expect(read).toMatchObject({ title: "Safe", description: "Late" });
     expect((await parsePage("<head><meta property=og:title content=O'Reilly><meta name=description content=Later></head>", new URL(page))).preview)
       .toMatchObject({ title: "O'Reilly", description: "Later" });
   });
@@ -148,7 +150,7 @@ describe("link preview parsing", () => {
 });
 
 describe("guarded preview requests", () => {
-  it("keeps the main event loop responsive during three worker deadlines", async () => {
+  it("keeps the main event loop responsive while the worker reads three hard pages", async () => {
     const attributes = Array.from({ length: 50_000 }, (_, i) => `a${i}=x`).join(" ");
     const cases = [
       ["nested body", "<body>" + "<div>".repeat(50_000)],
@@ -166,14 +168,12 @@ describe("guarded preview requests", () => {
         last = next;
         ticks++;
       }, 5);
-      const started = performance.now();
       try {
         expect(await f.service(page)).toBeNull();
       } finally {
         clearInterval(timer);
       }
       console.info(`${name}: ${maxGap.toFixed(1)} ms max main-thread tick gap (${ticks} ticks)`);
-      if (name === "nested body") expect(performance.now() - started).toBeGreaterThan(180);
       expect(ticks).toBeGreaterThan(5);
       expect(maxGap).toBeLessThan(100);
     }

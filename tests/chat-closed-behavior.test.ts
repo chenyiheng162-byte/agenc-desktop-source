@@ -47,7 +47,7 @@ async function drive(timeline: boolean): Promise<Result> {
       app.whenReady().then(async()=>{let win;try{
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const until=async s=>{for(let i=0;i<200;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return JSON.stringify({notice:[...document.querySelectorAll("div.notice-line.chat-open")].map(n=>n.innerText),msgs:document.querySelectorAll(".msg-user, .msg-assistant").length,active:document.querySelector(".session-item.active")?.dataset.sessionId})'));};
+        const until=async s=>{for(let i=0;i<200;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return JSON.stringify({notice:[...document.querySelectorAll("div.notice-line.chat-open")].map(n=>n.innerText),msgs:document.querySelectorAll(".msg-user, .msg-assistant").length,active:document.querySelector(".session-item.active")?.dataset.sessionId})'));};
         const open=id=>js('document.querySelector("[data-session-id='+id+'] .session-item-main").click();return true;');
         const look=async name=>{
           await new Promise(r=>setTimeout(r,400));

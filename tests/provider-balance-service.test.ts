@@ -79,12 +79,12 @@ describe("explicit provider balance checks", () => {
   it("keeps a key off the public balance endpoint while its provider is pointed at another server", async () => {
     const readKey = vi.fn((): string | undefined => KEY);
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(deepseek));
-    const endpointOverride = vi.fn((keyName: string) => keyName === "DEEPSEEK_API_KEY" ? "DEEPSEEK_BASE_URL" : undefined);
+    const endpointOverride = vi.fn((keyName: string) => keyName === "DEEPSEEK_API_KEY" ? "custom_endpoint" as const : undefined);
     const service = createProviderBalanceService({ readKey, fetch, now: () => NOW, endpointOverride });
     const result = await service.refresh("deepseek");
     expect(result).toMatchObject({ providerId: "deepseek", status: "error", errorCode: "custom_endpoint", checkedAt: NOW, balances: [] });
     expect(result.message).not.toContain(KEY);
-    expect(endpointOverride).toHaveBeenCalledExactlyOnceWith("DEEPSEEK_API_KEY");
+    expect(endpointOverride).toHaveBeenCalledExactlyOnceWith("DEEPSEEK_API_KEY", "deepseek", "https://api.deepseek.com/user/balance");
     expect(readKey).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
     // Kimi's endpoint is fixed, so its check is unaffected.
     fetch.mockResolvedValueOnce(Response.json(kimi));

@@ -8,7 +8,8 @@
  * machine, the probe fails before the app can report `ready`.
  */
 
-import { assertReleaseAppSwitches, checkPackedPlanSwitch } from "./plan-paid-jobs.mjs";
+import { assertReleaseAppSwitches, checkPackedPlanSwitch, packedAppTestCdp } from "./plan-paid-jobs.mjs";
+import { checkPackedFuses } from "./electron-fuses.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -501,6 +502,8 @@ if (hasDeveloperId || process.env.REQUIRE_NOTARIZED === "1") {
 if (process.env.REQUIRE_NOTARIZED === "1") {
   run("xcrun", ["stapler", "validate", appPath]);
 }
+// The fuses the after-pack hook set, as they are in the finished app. A release has no CDP test build (above).
+console.log(`✓ ${checkPackedFuses(appPath, { platform: "darwin", testCdp: packedAppTestCdp(resources) })}`);
 
 // Reject older otherwise-valid Core packages that do not include Whisper.
 // This uses a fresh private Core home and never downloads models or opens a mic.

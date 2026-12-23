@@ -1326,6 +1326,25 @@ describe("busy Solana connection during a chat purchase", () => {
       expect(call).not.toHaveBeenCalled();
     });
 
+  it("looks up the post instead of retrying when the save crosses the deadline", async () => {
+    vi.useFakeTimers();
+    const wallet = keyedWallet();
+    const book = new MarketCallBook(null);
+    const reserve = book.reserve.bind(book);
+    vi.spyOn(book, "reserve").mockImplementationOnce(reserve).mockImplementationOnce((...args) => {
+      const saved = reserve(...args);
+      vi.setSystemTime(Date.now() + 20);
+      return saved;
+    });
+    const call = vi.fn(wallet.call).mockRejectedValueOnce(busy(Date.now() + 54_990));
+    const result = (await connect(call, book)).callTool(post);
+    await vi.advanceTimersByTimeAsync(54_990);
+    const answer = textOf(await result);
+    expect(book.reserve).toHaveBeenCalledTimes(2);
+    expect(call.mock.calls.map(([method]) => method)).toEqual(["market.post", "jobs.callOutcome"]);
+    expect(answer.message).toContain("Nothing was posted");
+  });
+
   it("returns the job saved under the post key when every write lost its answer", async () => {
     vi.useFakeTimers();
     const wallet = keyedWallet();

@@ -79,5 +79,5 @@ export type PageEvent =
   | { kind: "submitted"; id: string; operationId: string; text: string }
   | { kind: "event"; event: UiTurnEvent }
   | { kind: "permission"; permission: PendingPermission }
-  | { kind: "finished"; code: number }
+  | { kind: "finished"; code: number; reason?: string }
   | { kind: "resolved"; pendingId: string };

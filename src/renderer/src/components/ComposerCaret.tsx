@@ -61,12 +61,22 @@ export function ComposerCaret({ textareaRef, highlightRef, value, disabled }: {
         text = walker.nextNode();
       }
       if (!text) { hide(); return; }
+      // Chromium measures nothing behind a line break that ends a piece of text; what follows it stands on the new line.
+      if (offset > 0 && offset === text.textContent?.length && text.textContent.endsWith("\n")) {
+        const next = walker.nextNode();
+        if (next) { text = next; offset = 0; }
+      }
       range.setStart(text, offset);
       range.collapse(true);
       layer.style.width = `${textarea.clientWidth}px`;
       layer.style.height = `${textarea.clientHeight}px`;
       const bounds = layer.getBoundingClientRect();
-      const point = range.getBoundingClientRect();
+      let point = range.getBoundingClientRect();
+      // It gives an empty line no height either: the line break that ends that line has it.
+      if (!point.height && text.textContent?.[offset] === "\n") {
+        range.setEnd(text, offset + 1);
+        point = range.getClientRects()[0] ?? point;
+      }
       const scale = bounds.width / textarea.clientWidth;
       if (!scale || !point.height) { hide(); return; }
       const x = (point.left - bounds.left) / scale;

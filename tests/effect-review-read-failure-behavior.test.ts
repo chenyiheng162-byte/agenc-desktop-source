@@ -33,7 +33,7 @@ it("says only that the read failed when Core does not return the session's actio
       app.whenReady().then(async()=>{let win;try{
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const until=async s=>{for(let i=0;i<150;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
+        const until=async s=>{for(let i=0;i<150;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
         await win.loadFile(path.join(__dirname,'index.html'));
         await until('document.querySelector("[data-session-id=mock-session-1] .session-item-main")');
         await js('document.querySelector("[data-session-id=mock-session-1] .session-item-main").click()');

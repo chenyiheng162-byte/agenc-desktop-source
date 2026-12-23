@@ -17,11 +17,15 @@ export function packagedWallet(file: string): MarketServiceEntry | null {
 }
 
 // Node imports the same bytes it verified. The real URL preserves the bundle's import.meta.url.
+// The service is that one file: what else it asks for is a module of Node's own, or it is not there.
 const loader = `
+import { isBuiltin } from "node:module";
 let entry, bytes;
 export function initialize(data) { entry = data.url; bytes = data.bytes; }
 export function resolve(specifier, context, next) {
-  return specifier === entry ? {url:entry, shortCircuit:true} : next(specifier, context);
+  if (specifier === entry) return {url:entry, shortCircuit:true};
+  if (isBuiltin(specifier)) return next(specifier, context);
+  throw Object.assign(Error("Cannot find package '" + specifier + "'"), {code:"ERR_MODULE_NOT_FOUND"});
 }
 export function load(url, context, next) {
   return url === entry ? {format:"module", source:bytes, shortCircuit:true} : next(url, context);
@@ -33,7 +37,7 @@ export function walletArguments(entry: MarketServiceEntry): string[] {
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { register } from "node:module";
+import Module, { isBuiltin, register } from "node:module";
 const file = process.argv[1];
 const url = pathToFileURL(file).href;
 const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -45,6 +49,12 @@ try {
 } finally { closeSync(fd); }
 if (createHash("sha256").update(bytes).digest("hex") !== ${JSON.stringify(entry.sha256)}) throw Error("Wallet bundle verification failed.");
 register(${JSON.stringify(loaderUrl)}, {data:{url,bytes}});
+const resolveFilename = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (isBuiltin(request)) return resolveFilename.call(this, request, ...rest);
+  throw Object.assign(Error("Cannot find module '" + request + "'"), {code:"MODULE_NOT_FOUND"});
+};
 await import(url);`;
-  return ["--input-type=module", "--eval", bootstrap, "--", entry.file];
+  // It holds the wallet's keys, so Node's debugger stays off, for a signal too.
+  return ["--disable-sigusr1", "--input-type=module", "--eval", bootstrap, "--", entry.file];
 }

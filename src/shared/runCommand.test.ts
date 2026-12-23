@@ -7,6 +7,9 @@ it("keeps only visible safe command text and bounds inline output", () => {
   expect(unsafeRunText("echo \u001b[31m")).toBe(true);
   for (const hidden of ["\u200e", "\u200f", "\u061c", "\u200b", "\u202e", "\u2066", "\u00ad"])
     expect(unsafeRunText(`echo ok${hidden}hidden`)).toBe(true);
+  for (const blank of ["\u00a0", "\u2003", "\u202f", "\u3000", "\u2800", "\u2028"])
+    expect(unsafeRunText(`echo ok${blank}# a note`), blank.codePointAt(0)!.toString(16)).toBe(true);
+  expect(unsafeRunText("echo 'Grüße, 日本語 ✅' # a note")).toBe(false);
   expect(compactRunOutput("\u001b[31mred\u001b[0m")).toBe("red");
   const lines = Array.from({ length: 250 }, (_, i) => `line-${i}`).join("\n");
   expect(compactRunOutput(lines).split("\n")).toHaveLength(200);

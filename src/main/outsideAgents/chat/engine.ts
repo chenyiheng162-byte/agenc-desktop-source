@@ -83,6 +83,10 @@ export type OutsideAgentEvent =
       readonly type: "permission";
       readonly askId: string;
       readonly allowsChatScope?: true;
+      /** A yes counts for this one call, and `reason` stands whole on the card: an agent's words to other people. */
+      readonly onceOnly?: true;
+      /** Nothing can say yes to this ask: `reason` says why. */
+      readonly cannotAllow?: true;
       readonly toolName: string;
       readonly input?: unknown;
       readonly reason?: string;

@@ -8,9 +8,8 @@
  * into the app (src/vendor/agenc-wallet): both must come from the same wallet
  * build, at the same agenc-protocol commit. electron-builder's after-pack hook
  * stages it as <resources>/agenc-wallet/service.mjs, where marketBoot.ts looks
- * for it, with a record of what it is beside it. While the pin says
- * "ship": false nothing is staged, and a packaged app says Market is not
- * included, as before.
+ * for it, with a record of what it is beside it. A release must include
+ * the reviewed wallet. Only explicit throwaway builds may omit Market.
  *
  *   node scripts/stage-wallet-service.mjs --pin [--ship] [--revision <n>] [--allow-dirty]
  *       write the pin from vendor/agenc-wallet-service.mjs (built by
@@ -112,12 +111,14 @@ export function verifyWalletService({ projectRoot, pin }) {
 
 /**
  * Put the pinned service where a packaged app looks for it, with a record of
- * what it is. Nothing is staged, and null is returned, while the pin says it
- * does not ship.
+ * what it is. Only a throwaway build can return null for an unapproved pin.
  */
 export function stageWalletService({ projectRoot, resourcesDirectory }) {
   const pin = readWalletServicePin(projectRoot);
-  if (!pin.ship) return null;
+  if (!pin.ship) {
+    if (process.env.AGENC_ALLOW_NON_MAIN_BUILD === "1") return null;
+    throw new Error(`${WALLET_SERVICE_PIN}: refusing to package a release without Market. Review and approve the pinned service first.`);
+  }
   if (typeof resourcesDirectory !== "string" || !isAbsolute(resourcesDirectory)) {
     throw new Error("the resources directory must be an absolute path");
   }

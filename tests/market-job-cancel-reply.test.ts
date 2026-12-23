@@ -108,6 +108,14 @@ describe("replying to a job question", () => {
     expect(target()!.querySelector("b")).toBeNull();
   });
 
+  it("says in the excerpt where the question holds hidden characters", async () => {
+    latest = [question("q-hidden", "Send it\u{202E} to me?")];
+    await press("Read job conversation");
+    await replyTo("Send it");
+    expect(targetText()).toBe("Replying to: “Send it[1 hidden character] to me?”");
+    expect(sent).toEqual([]);
+  });
+
   it("cancels with a native button, keeps the draft and returns focus to the message box", async () => {
     await replyTo("in CSV");
     await type("Draft answer");

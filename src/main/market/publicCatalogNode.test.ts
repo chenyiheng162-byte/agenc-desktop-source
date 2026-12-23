@@ -1,8 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPublicCatalogClient } from "./marketFind.js";
+
+// As in the installed app: its RunAsNode fuse is off, and Electron then refuses every fork.
+vi.mock("node:child_process", async (original) => ({
+  ...(await original<typeof import("node:child_process")>()),
+  fork: () => { throw new Error("child_process.fork() is not supported when the runAsNode fuse is disabled; use utilityProcess.fork() instead"); },
+}));
 
 /**
  * 0.1.18: Hire on Real money said "Public search is unavailable" in the released app. The public discovery was forked on
@@ -15,11 +21,13 @@ describe("the public catalog's Node", () => {
     const stub = join(dir, "service.mjs");
     // Like the wallet bundle: node:sqlite at the top, then one answer per question.
     writeFileSync(stub, 'import "node:sqlite";\n' +
-      "process.on(\"message\", (m) => process.send({ id: m.id, page: { services: [], total: 0, node: process.execPath } }));\n");
+      "process.on(\"message\", (m) => process.send({ id: m.id, page: { services: [], total: 0, node: process.execPath, env: process.env } }));\n");
     const client = createPublicCatalogClient(stub, process.execPath);
     try {
-      const page = await client.search({ limit: 1 } as Parameters<typeof client.search>[0]) as unknown as { node: string };
+      const page = await client.search({ limit: 1 } as Parameters<typeof client.search>[0]) as unknown as { node: string; env: NodeJS.ProcessEnv };
       expect(page.node).toBe(process.execPath);
+      // The bundle is one file. These keep its WebSocket library (ws) from looking for add-ons around it.
+      expect(page.env).toMatchObject({ WS_NO_BUFFER_UTIL: "1", WS_NO_UTF_8_VALIDATE: "1" });
     } finally {
       client.close();
       rmSync(dir, { recursive: true, force: true });

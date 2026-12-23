@@ -49,7 +49,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { MODEL_DISK } from "./connected/channel.js";
 import { kernelCommandLine } from "./kernelLine.js";
-import { COMMAND_STOPPED, commandImage, inboxDisk, lastCheck, notRun, RoomUnavailable, type AgentBoot, type Room, type RoomInbox, type RoomLimits, type RoomResult } from "./room.js";
+import { COMMAND_STOPPED, commandImage, inboxDisk, lastCheck, notRun, RoomUnavailable, type AgentBoot, type Room, type RoomInbox, type RoomLimits, type RoomNode, type RoomResult } from "./room.js";
 
 /** The vfkit build the room runs. packaging/vfkit.json pins the same one; a test holds them equal. */
 export const VFKIT_PIN = Object.freeze({
@@ -80,6 +80,7 @@ export interface VzHost {
   readonly sandboxExec: string;
   /** The kind of computer the machine is, as the system files' list names it. */
   readonly arch: "aarch64" | "x86_64";
+  readonly node?: RoomNode;
 }
 
 export interface VzProbes {
@@ -422,7 +423,7 @@ export async function runInVz(
   let argv: string[];
   try {
     argv = [
-      process.execPath,
+      host.node?.command ?? process.execPath,
       "-e",
       VFKIT_SUPERVISOR,
       SHELL,

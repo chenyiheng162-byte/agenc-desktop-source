@@ -26,9 +26,11 @@ import { constants, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { quarantine } from "../displayArtifactFile.js";
 import type { WalletMethod } from "../../vendor/agenc-wallet/protocol.js";
+import { deliveryFileProblem } from "../../vendor/agenc-wallet/delivery-files.js";
 import { isTransferRequest } from "../../vendor/agenc-wallet/money-operations.js";
 import type { MarketEarnQuoteRequest, MarketEarnsNotBack } from "../../shared/market.js";
 import type {
+  EarlierKeyResult,
   MarketBackupPickResult,
   MarketBackupRestoreResult,
   MarketBackupSaveResult,
@@ -74,8 +76,9 @@ export function backupFileName(nowMs: number): string {
  *
  * `earn.quote` reads what earning or a service would take from the main
  * balance, and `earn.approveFunding` moves at most one quote's amount to its
- * agent, once: the person's yes to that quote, owner only like `agents.fund`
- * (agenc-protocol #358). `jobs.delivery` reads a whole delivery whose text a
+ * agent, once: the person's yes to that quote (agenc-protocol #358). Money
+ * between the person's own balances or to an outside address moves only by
+ * `wallet.transferQuote` and the yes to its id. `jobs.delivery` reads a whole delivery whose text a
  * job shows only the start of (#357).
  */
 export const PANEL_METHODS: ReadonlySet<string> = new Set<WalletMethod>([
@@ -92,8 +95,6 @@ export const PANEL_METHODS: ReadonlySet<string> = new Set<WalletMethod>([
   "agents.rename",
   "agents.setPolicy",
   "agents.setBudget",
-  "agents.fund",
-  "agents.reclaim",
   "agents.retire",
   "work.list", "work.choose", "work.quote", "work.pending", "work.decide",
   "market.find",
@@ -109,6 +110,8 @@ export const PANEL_METHODS: ReadonlySet<string> = new Set<WalletMethod>([
   "jobs.askChanges",
   "jobs.refund",
   "jobs.dispute",
+  "jobs.turnDownQuote",
+  "jobs.acceptTurnDown",
   "jobs.rate",
   "activity.list",
   "earn.set",
@@ -124,7 +127,6 @@ export const PANEL_METHODS: ReadonlySet<string> = new Set<WalletMethod>([
   "jobs.contestPage", "jobs.contestReceipts", "jobs.contestQuote",
   "jobs.quoteContest",
   "jobs.decideContest",
-  "wallet.withdraw",
 ]);
 
 /** A job's id as the wallet makes one ("job_…", "earn_<agent>_<task>"). */
@@ -146,6 +148,12 @@ export async function panelCall(
   method: WalletMethod,
   params: unknown,
 ): Promise<MarketCallResult> {
+  if (method === "jobs.turnDownQuote" || method === "jobs.acceptTurnDown") {
+    const quote = z.object({jobId:z.string().regex(JOB_ID)}).strict();
+    const confirm = quote.extend({id:z.string().regex(/^waive_[A-Za-z0-9_-]{12}$/), waiveDispute:z.literal(true)});
+    if (!(method === "jobs.turnDownQuote" ? quote : confirm).safeParse(params).success)
+      return {ok:false,error:{code:"BAD_REQUEST",message:"Review this turn-down before accepting it."}};
+  }
   if ((method === "wallet.usdcCredits" && !z.object({}).strict().safeParse(params).success) ||
       (method === "wallet.creditQuote" && !creditRequest.safeParse(params).success)) {
     return { ok: false, error: { code: "BAD_REQUEST", message: "Choose a USDC credit from your balances." } };
@@ -376,6 +384,12 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
     return host.state;
   });
 
+  // The person pressed the button for it, in Market or on a provider's card: macOS asks them about that entry.
+  ipcMain.handle("agenc:openEarlierKey", (event): Promise<EarlierKeyResult> => {
+    guard(event);
+    return host.openEarlierKey();
+  });
+
   // A change still being saved on a wallet that does not answer: the person's
   // restart ends the wait (never while an agent is doing a paid job).
   ipcMain.handle("agenc:market:restartWallet", async (event): Promise<MarketRestartResult> => {
@@ -557,9 +571,30 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
     },
   );
 
-  // A file that came with a delivery is saved where the person chooses. The
-  // wallet fetches it from the delivery store and checks it first; it is
-  // written here and never opened or run.
+  // A file somebody else made is saved where the person chooses: written
+  // beside its place, marked as the system marks a download, then moved
+  // there. It is never opened or run. A file with that name is replaced only
+  // after the dialog asked (Linux asks only when told to).
+  const saveMarked = async (event: IpcMainInvokeEvent, name: string, bytes: Buffer): Promise<MarketFileSaveResult> => {
+    const options = { title: "Save the file", defaultPath: name, properties: ["showOverwriteConfirmation" as const] };
+    const owner = dialogWindow(event);
+    const chosen = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (chosen.canceled || !chosen.filePath) return { ok: false, cancelled: true };
+    try {
+      const temp = await mkdtemp(join(dirname(chosen.filePath), ".agenc-download-"));
+      try {
+        const staged = join(temp, "delivery");
+        await writeFile(staged, bytes, { mode: 0o600, flag: "wx" });
+        await quarantine(staged);
+        await rename(staged, chosen.filePath);
+      } finally { await rm(temp, { recursive: true, force: true }); }
+    } catch {
+      return { ok: false, cancelled: false, message: "The file could not be saved there." };
+    }
+    return { ok: true, path: chosen.filePath };
+  };
+
+  // A file that came with a delivery: the wallet fetches it from the delivery store and checks it first.
   ipcMain.handle(
     "agenc:market:file:save",
     async (event, jobId: unknown, sha256: unknown): Promise<MarketFileSaveResult> => {
@@ -573,22 +608,19 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
       if (typeof file?.name !== "string" || typeof file.base64 !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(file.name)) {
         return { ok: false, cancelled: false, message: "The file could not be read." };
       }
-      const options = { title: "Save the file", defaultPath: file.name };
-      const owner = dialogWindow(event);
-      const chosen = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
-      if (chosen.canceled || !chosen.filePath) return { ok: false, cancelled: true };
-      try {
-        const temp = await mkdtemp(join(dirname(chosen.filePath), ".agenc-download-"));
-        try {
-          const staged = join(temp, "delivery");
-          await writeFile(staged, Buffer.from(file.base64, "base64"), { mode: 0o600, flag: "wx" });
-          await quarantine(staged);
-          await rename(staged, chosen.filePath);
-        } finally { await rm(temp, { recursive: true, force: true }); }
-      } catch {
-        return { ok: false, cancelled: false, message: "The file could not be saved there." };
+      return saveMarked(event, file.name, Buffer.from(file.base64, "base64"));
+    },
+  );
+
+  // A file the panel read in parts and checked itself (a private delivery, a held result): only a kind a delivery carries.
+  ipcMain.handle(
+    "agenc:market:file:saveRead",
+    async (event, name: unknown, bytes: unknown): Promise<MarketFileSaveResult> => {
+      guard(event);
+      if (typeof name !== "string" || !(bytes instanceof Uint8Array) || deliveryFileProblem(name, bytes) !== null) {
+        return { ok: false, cancelled: false, message: "The file could not be read." };
       }
-      return { ok: true, path: chosen.filePath };
+      return saveMarked(event, name, Buffer.from(bytes));
     },
   );
 
@@ -599,7 +631,7 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
       if (typeof password !== "string") {
         return { ok: false, cancelled: false, message: "Choose a password for the backup." };
       }
-      const options = { title: "Save your Market backup", defaultPath: backupFileName(Date.now()), filters };
+      const options = { title: "Save your Market backup", defaultPath: backupFileName(Date.now()), filters, properties: ["showOverwriteConfirmation" as const] };
       const owner = dialogWindow(event);
       const chosen = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
       if (chosen.canceled || !chosen.filePath) return { ok: false, cancelled: true };

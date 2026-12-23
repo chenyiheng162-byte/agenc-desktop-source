@@ -5,24 +5,20 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 import type { DaemonBridge } from "../daemon.js";
 import type { MarketHost } from "../market/marketHost.js";
 import type { OutsideChatHost } from "../outsideAgents/chat/chatHost.js";
-import { detectHarness } from "../outsideAgents/harnesses.js";
+import { detectAgent } from "../outsideAgents/outsideAgentsBoot.js";
 import { spawnPathEnv } from "../daemon/cli.js";
+import { withoutAiKeys } from "../providerEnvOverrides.js";
 import type { IpcEvent, PromptAdmission, UsageInfo } from "../../shared/types.js";
 import { delegateAgentLabel, type DelegateAgent, type DelegationSpend, type PayerBudget } from "../../shared/delegation.js";
 import type { WalletOverview } from "../../vendor/agenc-wallet/types.js";
 import { DelegationHost, type ChildRunner } from "./delegationHost.js";
-import { JobWorktrees } from "./jobWorktree.js";
+import { JobWorktrees, jobsFolder } from "./jobWorktree.js";
 import { setDelegationHost, tapEvent } from "./eventTap.js";
-
-/** Where job worktrees live: a sibling of Desktop's own folder ("AgenC" -> "AgenC-jobs"). */
-export function jobsFolder(userDataPath: string): string {
-  return join(dirname(userDataPath), `${basename(userDataPath)}-jobs`);
-}
 
 export function delegationEnabled(): boolean {
   return process.env.AGENC_DESKTOP_TIMELINE === "1";
@@ -45,7 +41,7 @@ export function createChildRunner(parts: { readonly bridge: DaemonBridge; readon
     async unavailable(agent: DelegateAgent) {
       if (agent === "agenc") return bridge.snapshot.status === "connected" ? null : "AgenC is not running right now.";
       if (outside === null) return "The person's own agents are not switched on in this Desktop.";
-      const found = await detectHarness(agent, spawnPathEnv());
+      const found = await detectAgent(agent);
       return found.installed ? null : `${delegateAgentLabel(agent)} is not installed on this computer.`;
     },
     async create(agent, cwd, model) {
@@ -64,6 +60,8 @@ export function createChildRunner(parts: { readonly bridge: DaemonBridge; readon
     async prompt(sessionId, text) {
       const request = { sessionId, content: text, operationId: randomUUID(), clientMessageId: randomUUID() };
       if (outside?.owns(sessionId)) return admitted(await outside.prompt(request));
+      // A project's saved setting can give the job's chat a new worktree of its own, which is set up first.
+      await bridge.worktreeSetup(bridge.snapshot.sessions.find(session => session.sessionId === sessionId)?.cwd ?? "");
       return admitted(bridge.prompt(request));
     },
     async cancel(sessionId, operationId) {
@@ -110,7 +108,7 @@ export function createDelegationHost(parts: {
   const host = new DelegationHost({
     runner: createChildRunner(parts),
     // Next to Desktop's own folder, never inside it: outside agents are walled off from that folder (and its wallet).
-    worktrees: new JobWorktrees({ storageDirectory: jobsFolder(parts.userDataPath), env: spawnPathEnv() }),
+    worktrees: new JobWorktrees({ storageDirectory: jobsFolder(parts.userDataPath), env: withoutAiKeys(spawnPathEnv()) }),
     payer: payerReader(parts.marketHost),
     // Only Core chats carry the delegation tools, so only their turns hold job asks.
     activeTurn: sessionId => parts.outside?.owns(sessionId) ? null : parts.bridge.activeTurnOf(sessionId),

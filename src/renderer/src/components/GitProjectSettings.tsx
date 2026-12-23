@@ -3,6 +3,7 @@ import type { GitWorkflowPreferences, GitWorkflowProject } from "../../../shared
 import { cleanIpcError } from "../settingsData.js";
 import { settingAttrs, settingRows, type SettingRow } from "../settingsSearch.js";
 import { timelineEnabled } from "../timeline.js";
+import { canSaveSetup, readSetupRow, savedSetupRow, UNREAD_SETUP_ROW } from "../worktreeSetupRow.js";
 import { Select } from "./Select.js";
 import "./git-workflow-settings.css";
 
@@ -14,7 +15,7 @@ import "./git-workflow-settings.css";
 export const GIT_PROJECT_ROWS = settingRows("git", {
   project: { name: "Project settings", desc: "Choose a Git repository to configure its workflow and commit identity.", also: ["repository", "repo"] },
   workspace: { name: "Workspace", desc: "Keep this folder or create an isolated worktree and branch.", also: ["worktree"], under: "project" },
-  setupScript: { name: "Worktree setup script", also: ["setup"], under: "project" },
+  setupScript: { name: "Worktree setup script", desc: "Runs in each new worktree before the chat starts. AgenC asks first when the project changed since you last let it run.", also: ["setup"], under: "project" },
   baseBranch: { name: "Base branch", desc: "Starting commit for worktrees and preferred PR target. Does not fetch.", under: "project" },
   branchPrefix: { name: "Branch prefix", desc: "Each worktree gets a unique branch with this prefix.", under: "project" },
   agentWorkflow: { name: "Agent workflow", desc: "Included in the agent's context for new sessions. These preferences do not grant permission to commit, push or merge.", also: ["save workflow"], under: "project" },
@@ -32,35 +33,38 @@ function Row({ setting, title, description, children }: { setting?: SettingRow; 
     {text && <div className="setting-desc">{text}</div>}</div><div className="setting-control">{children}</div></div>;
 }
 
-function WorktreeSetup({ cwd }: { cwd: string }): ReactNode {
-  const [saved, setSaved] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+/** `reads` counts the project's refreshes: each one reads the script's state again. */
+function WorktreeSetup({ cwd, reads }: { cwd: string; reads: number }): ReactNode {
+  const [row, setRow] = useState(UNREAD_SETUP_ROW);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // A read that a save overtook is out of date.
+  const latest = useRef(0);
   useEffect(() => {
     let active = true;
+    const turn = ++latest.current;
+    const current = (): boolean => active && turn === latest.current;
     window.agenc.gitPanelStatus(cwd).then(status => {
-      if (!active) return;
-      setSaved(status.setup.script ?? "");
-      setDraft(status.setup.script ?? "");
-    }).catch(cause => { if (active) setError(cleanIpcError(cause)); });
+      if (!current()) return;
+      setRow(before => readSetupRow(before, status.setup));
+      setError("");
+    }).catch(cause => { if (current()) setError(cleanIpcError(cause)); });
     return () => { active = false; };
-  }, [cwd]);
+  }, [cwd, reads]);
   async function save() {
+    latest.current += 1;
     setSaving(true);
     setError("");
     try {
-      const result = await window.agenc.gitPanelSetSetup(cwd, draft.trim() || null);
-      setSaved(result.script ?? "");
-      setDraft(result.script ?? "");
+      setRow(savedSetupRow(await window.agenc.gitPanelSetSetup(cwd, row.draft.trim() || null)));
     } catch (cause) { setError(cleanIpcError(cause)); }
     finally { setSaving(false); }
   }
   return <Row setting={GIT_PROJECT_ROWS.setupScript}>
     <div className="git-project-controls">
       <input type="text" aria-label="Setup script path" placeholder="scripts/setup.sh" spellCheck={false}
-        disabled={saved === null || saving} value={draft} onChange={event => setDraft(event.target.value)} />
-      <button className="btn-secondary" disabled={saved === null || saving || draft.trim() === saved} onClick={() => void save()}>Save</button>
+        disabled={row.saved === null || saving} value={row.draft} onChange={event => { const draft = event.target.value; setRow(before => ({ ...before, draft })); }} />
+      <button className="btn-secondary" disabled={saving || !canSaveSetup(row)} onClick={() => void save()}>Save</button>
     </div>
     {error && <span role="alert">{error}</span>}
   </Row>;
@@ -73,6 +77,7 @@ function ProjectEditor({ cwd, chooseProject, selectionError }: { cwd: string; ch
   const [identity, setIdentity] = useState({ name: "", email: "" });
   const [override, setOverride] = useState(false);
   const [busy, setBusy] = useState(true);
+  const [reads, setReads] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const mounted = useRef(false), operation = useRef(false), workflowEdited = useRef(false), identityEdited = useRef(false);
@@ -141,9 +146,9 @@ function ProjectEditor({ cwd, chooseProject, selectionError }: { cwd: string; ch
   return <div className="git-project-editor">
     <div className="settings-group git-project-card" {...settingAttrs(GIT_PROJECT_ROWS.project)}>
       <Row title={(project?.root ?? cwd).split(/[\\/]/).filter(Boolean).pop() ?? "Repository"}
-        description={project ? `${project.branch || "Detached HEAD"} · ${project.dirtyFiles === 0 ? "Working tree clean" : `${project.dirtyFiles} changed files`}` : busy ? "Reading repository…" : "Could not read this folder as a Git repository."}>
+        description={project ? `${project.branch || "Detached HEAD"} · ${project.dirtyFiles === null ? "Changes not counted, its git settings name a program" : project.dirtyFiles === 0 ? "Working tree clean" : `${project.dirtyFiles} changed files`}` : busy ? "Reading repository…" : "Could not read this folder as a Git repository."}>
         <div className="git-project-controls">{chooseProject}
-          <button className="btn-secondary" disabled={busy} onClick={() => void run(() => window.agenc.gitWorkflowGet(cwd))}>Refresh project</button>
+          <button className="btn-secondary" disabled={busy} onClick={() => { setReads(count => count + 1); void run(() => window.agenc.gitWorkflowGet(cwd)); }}>Refresh project</button>
         </div>
       </Row>
       <div className="git-project-location setting-desc" title={project?.root ?? cwd}>{project?.root ?? cwd}</div>
@@ -162,7 +167,7 @@ function ProjectEditor({ cwd, chooseProject, selectionError }: { cwd: string; ch
         <Row setting={GIT_PROJECT_ROWS.workspace}>
           {select("workspaceMode", "Git workspace", [{ value: "current", label: "Current folder" }, { value: "worktree", label: "Isolated worktree" }])}
         </Row>
-        {timelineEnabled() && <WorktreeSetup cwd={cwd} />}
+        {timelineEnabled() && <WorktreeSetup cwd={cwd} reads={reads} />}
         <Row setting={GIT_PROJECT_ROWS.baseBranch}>
           {select("baseRef", "Git base branch", [{ value: "", label: "Current commit (HEAD)" }, ...refs.map(ref => ({ value: ref, label: ref }))])}
         </Row>

@@ -63,20 +63,20 @@ describe("applying a finished Goal's change", () => {
     const { dir, change } = await project();
     expect(await goalRunApplyState({ runId: RUN_ID }, gitIn(dir))).toBe("not-applied");
 
-    const result = await applyGoalRun({ runId: RUN_ID }, gitIn(dir));
+    const result = await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir));
     expect(result).toEqual({ ok: true, outcome: "fast-forward", commit: change, head: change });
     expect(readFileSync(join(dir, "slug.js"), "utf8")).toContain("slug");
     expect(await sh(dir, ["symbolic-ref", "--short", "HEAD"])).toBe("main");
 
     expect(await goalRunApplyState({ runId: RUN_ID }, gitIn(dir))).toBe("applied");
-    expect(await applyGoalRun({ runId: RUN_ID }, gitIn(dir))).toMatchObject({ ok: true, outcome: "already-applied" });
+    expect(await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir))).toMatchObject({ ok: true, outcome: "already-applied" });
   });
 
   it("stops on uncommitted changes, names them, and changes nothing", async () => {
     const { dir, base } = await project();
     writeFileSync(join(dir, "notes.txt"), "one\ntwo\n");
 
-    const result = await applyGoalRun({ runId: RUN_ID }, gitIn(dir));
+    const result = await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir));
     expect(result).toMatchObject({ ok: false, reason: "uncommitted-changes", files: ["notes.txt"] });
     expect(!result.ok && result.message).toContain("notes.txt");
     expect(await sh(dir, ["rev-parse", "HEAD"])).toBe(base);
@@ -91,7 +91,7 @@ describe("applying a finished Goal's change", () => {
     const moved = await sh(dir, ["rev-parse", "HEAD"]);
     expect(moved).not.toBe(base);
 
-    const result = await applyGoalRun({ runId: RUN_ID }, gitIn(dir));
+    const result = await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir));
     expect(result).toMatchObject({ ok: true, outcome: "merged", commit: change });
     const parents = (await sh(dir, ["rev-list", "--parents", "-n", "1", "HEAD"])).split(" ");
     expect(parents.slice(1)).toEqual([moved, change]);
@@ -107,7 +107,7 @@ describe("applying a finished Goal's change", () => {
     await sh(dir, ["config", "user.name", "Ada Person"]);
     await sh(dir, ["config", "user.email", "ada@example.com"]);
 
-    expect(await applyGoalRun({ runId: RUN_ID }, gitIn(dir))).toMatchObject({ ok: true, outcome: "merged", commit: change });
+    expect(await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir))).toMatchObject({ ok: true, outcome: "merged", commit: change });
     expect(await sh(dir, ["log", "-1", "--format=%an <%ae> %cn <%ce>"])).toBe("Ada Person <ada@example.com> Ada Person <ada@example.com>");
   });
 
@@ -118,7 +118,7 @@ describe("applying a finished Goal's change", () => {
     // An email alone names no one: git would take the name from the login.
     await sh(dir, ["config", "user.email", "ada@example.com"]);
 
-    expect(await applyGoalRun({ runId: RUN_ID }, gitIn(dir))).toMatchObject({ ok: true, outcome: "merged", commit: change });
+    expect(await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir))).toMatchObject({ ok: true, outcome: "merged", commit: change });
     expect(await sh(dir, ["log", "-1", "--format=%an <%ae> %cn <%ce>"])).toBe("AgenC <agenc@localhost> AgenC <agenc@localhost>");
   });
 
@@ -128,7 +128,7 @@ describe("applying a finished Goal's change", () => {
     await sh(dir, [...who, "commit", "-q", "-am", "user changed the same line"]);
     const before = await sh(dir, ["rev-parse", "HEAD"]);
 
-    const result = await applyGoalRun({ runId: RUN_ID }, gitIn(dir));
+    const result = await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir));
     expect(result).toMatchObject({ ok: false, reason: "conflict", files: ["app.js"] });
     expect(!result.ok && result.message).toContain("Nothing was changed");
     expect(await sh(dir, ["rev-parse", "HEAD"])).toBe(before);
@@ -141,10 +141,10 @@ describe("applying a finished Goal's change", () => {
     const { dir, change } = await project();
     await sh(dir, ["update-ref", "-d", `refs/agenc/runs/${RUN_ID}`]);
     expect(await goalRunApplyState({ runId: RUN_ID }, gitIn(dir))).toBe("unavailable");
-    expect(await applyGoalRun({ runId: RUN_ID }, gitIn(dir))).toMatchObject({ ok: false, reason: "change-missing" });
+    expect(await applyGoalRun({ runId: RUN_ID, cwd: dir }, gitIn(dir))).toMatchObject({ ok: false, reason: "change-missing" });
 
     expect(await goalRunApplyState({ runId: RUN_ID, commit: change }, gitIn(dir))).toBe("not-applied");
-    expect(await applyGoalRun({ runId: RUN_ID, commit: change }, gitIn(dir))).toMatchObject({ ok: true, outcome: "fast-forward" });
+    expect(await applyGoalRun({ runId: RUN_ID, commit: change, cwd: dir }, gitIn(dir))).toMatchObject({ ok: true, outcome: "fast-forward" });
   });
 
   it("refuses what is not a Goal run or not a repository without running a command there", async () => {
@@ -153,12 +153,12 @@ describe("applying a finished Goal's change", () => {
       calls.push([...args]);
       throw new Error("unreachable");
     };
-    expect(await applyGoalRun({ runId: "main; rm -rf ~" }, recording)).toMatchObject({ ok: false, reason: "invalid-run" });
+    expect(await applyGoalRun({ runId: "main; rm -rf ~", cwd: "/unused" }, recording)).toMatchObject({ ok: false, reason: "invalid-run" });
     expect(await goalRunApplyState({ runId: "../../etc" }, recording)).toBe("unavailable");
     expect(calls).toEqual([]);
 
     const plain = mkdtempSync(join(tmpdir(), "goal-apply-plain-"));
     dirs.push(plain);
-    expect(await applyGoalRun({ runId: RUN_ID }, gitIn(plain))).toMatchObject({ ok: false, reason: "not-a-repository" });
+    expect(await applyGoalRun({ runId: RUN_ID, cwd: plain }, gitIn(plain))).toMatchObject({ ok: false, reason: "not-a-repository" });
   });
 });

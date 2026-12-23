@@ -6,9 +6,9 @@ import {
 } from "../src/renderer/src/components/SettingsView.js";
 
 describe("permissionOptionsFor", () => {
-  it("offers only Bypass permissions on Windows, where Core refuses the sandboxed modes", () => {
+  it("offers only sandboxed modes on Windows", () => {
     expect(permissionOptionsFor("win32").map((option) => option.value)).toEqual([
-      "bypassPermissions",
+      "default", "plan", "acceptEdits",
     ]);
   });
 

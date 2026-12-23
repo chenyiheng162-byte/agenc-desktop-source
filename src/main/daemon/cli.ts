@@ -11,10 +11,10 @@
  */
 
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, mkdirSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { app } from "electron";
 
@@ -49,7 +49,7 @@ import {
 } from "../whisperEngine.js";
 import {
   PROVIDER_ENDPOINT_ENV_NAMES,
-  PROVIDER_SECRET_ENV_NAMES,
+  PROVIDER_KEY_SLOTS,
   providerEnvOverrides,
   scrubProviderSecrets,
 } from "../providerEnvOverrides.js";
@@ -97,6 +97,11 @@ function privateCoreRuntime(): PrivateCoreLaunchContract | undefined {
   return packagedCoreRuntime;
 }
 
+/** The packaged Core runtime, resolved and checked once: the one Core itself runs on. Null in development. */
+export function packagedCore(): PrivateCoreLaunchContract | null {
+  return privateCoreRuntime() ?? null;
+}
+
 /**
  * GUI processes launched from a desktop icon (or a tool-spawned dev server)
  * often carry a minimal env without the login shell's PATH, which breaks
@@ -119,6 +124,8 @@ export function spawnPathEnv(): NodeJS.ProcessEnv {
     "/opt/homebrew/bin",
   ];
   const env = mergeSearchPath(process.env, runtime?.pathEntries ?? [], extras);
+  // Market's alone (marketRpcVariable.ts), also where this process still has it.
+  delete env.AGENC_MARKET_RPC_URL;
   if (runtime?.nodeLibraryPath !== undefined) {
     // Linux release artifacts ship libnode beside the private executable.
     // This is a native loader search path, not Node's JavaScript module path.
@@ -168,7 +175,7 @@ function authCommandSpawnEnv(): NodeJS.ProcessEnv {
   }
   const secretNames = new Set([
     "AGENC_XAI_API_KEY",
-    ...PROVIDER_SECRET_ENV_NAMES,
+    ...PROVIDER_KEY_SLOTS,
     ...storedProviderNames,
     ...Object.keys(env).filter(
       (name) =>
@@ -224,21 +231,50 @@ function grokOauthProgressFromJson(
 function managementSpawnEnv(): NodeJS.ProcessEnv {
   return withCoreWhisperEngine(scrubProviderSecrets(spawnPathEnv(), [
     "AGENC_XAI_API_KEY",
+    ...PROVIDER_KEY_SLOTS,
     ...listProviderKeys(),
   ]));
+}
+
+/** This computer as `resolveAgencCliCwd` looks at it; tests give one of their own. */
+interface CliComputer {
+  /** Undefined on Windows, where the temporary folder is the person's own. */
+  readonly uid: number | undefined;
+  readonly temp: string;
+  readonly stat: (path: string) => { readonly uid: number; readonly mode: number };
+}
+
+/** Whether nobody but this person and the system can put files into a folder or into one above it. */
+function isPersonsOwn(folder: string, computer: CliComputer): boolean {
+  if (computer.uid === undefined) return true;
+  try {
+    for (let at = resolve(folder); ; at = dirname(at)) {
+      const { uid, mode } = computer.stat(at);
+      if ((uid !== computer.uid && uid !== 0) || (mode & 0o022) !== 0) return false;
+      if (at === dirname(at)) return true;
+    }
+  } catch { return false; }
 }
 
 /** Stable workspace for every CLI inventory/mutation spawned by the GUI. */
 export function resolveAgencCliCwd(
   env: NodeJS.ProcessEnv = process.env,
+  computer: CliComputer = { uid: process.getuid?.(), temp: tmpdir(), stat: statSync },
 ): string {
   const configured = env.AGENC_WORKSPACE?.trim();
+  if (configured && configured.length > 0) return resolve(configured);
   // Not the home directory: schema-v2 CLIs discover project config by
   // walking up from the cwd, and from $HOME that walk finds
   // ~/.agenc/config.toml — the USER config — as the project config too,
   // which the authority model rejects as a scope collision. The temp
-  // dir has no .agenc above it.
-  return configured && configured.length > 0 ? resolve(configured) : tmpdir();
+  // dir has no .agenc above it. Where everyone can write that folder (/tmp
+  // on Linux), the person's runtime folder instead, which only they can.
+  for (const folder of [computer.temp, env.XDG_RUNTIME_DIR]) {
+    if (folder && isPersonsOwn(folder, computer)) return folder;
+  }
+  const own = join(app.getPath("userData"), "command-line");
+  try { mkdirSync(own, { recursive: true, mode: 0o700 }); } catch { return computer.temp; }
+  return own;
 }
 
 export function resolveAgencCommand(env: NodeJS.ProcessEnv): string {

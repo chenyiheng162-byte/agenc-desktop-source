@@ -26,6 +26,7 @@ import {
   removeSavedConnection,
   saveConnection,
   savedConnectionHost,
+  savedConnectionLocked,
   SOLANA_MAINNET_GENESIS_HASH,
   type ConnectionKeychain,
 } from "./marketConnection.js";
@@ -393,10 +394,34 @@ describe("keeping it on this computer", () => {
     saveConnection({ userDataPath: keyed, sealer: sealer(false), keychain: store }, HELIUS);
     items.clear();
     expect(() => loadSavedConnection({ userDataPath: keyed, sealer: sealer(false), keychain: store })).toThrowError(/could not be read/);
+    // Another key opens it to noise now and then: that is no address either.
+    expect(() => loadSavedConnection({ userDataPath, sealer: { ...sealer(), decryptString: () => "\u0003\ufffdx" } })).toThrowError(/could not be read/);
     // A file someone edited into nonsense is no connection at all.
     writeFileSync(connectionFile(userDataPath), '{"version":1,"host":"","sealed":7}');
     expect(savedConnectionHost(userDataPath)).toBeNull();
     expect(loadSavedConnection({ userDataPath, sealer: sealer() })).toBeNull();
+  });
+
+  it("knows for Settings, without opening anything, that the one kept did not open when Market last wanted it", () => {
+    const userDataPath = profile();
+    saveConnection({ userDataPath, sealer: sealer() }, HELIUS);
+    expect(savedConnectionLocked(userDataPath)).toBeNull();
+    expect(() => loadSavedConnection({ userDataPath, sealer: sealer(false) })).toThrowError(MarketConnectionError);
+    expect(savedConnectionLocked(userDataPath)).toBe("sealed");
+    expect(savedConnectionLocked(profile())).toBeNull();
+    // Opened later, saved anew or removed, it is no longer so.
+    expect(loadSavedConnection({ userDataPath, sealer: sealer() })).toBe(HELIUS);
+    expect(savedConnectionLocked(userDataPath)).toBeNull();
+    expect(() => loadSavedConnection({ userDataPath, sealer: sealer(false) })).toThrowError(MarketConnectionError);
+    saveConnection({ userDataPath, sealer: sealer() }, "https://rpc.example.com/another");
+    expect(savedConnectionLocked(userDataPath)).toBeNull();
+    const { items, store } = keychain();
+    saveConnection({ userDataPath, sealer: sealer(false), keychain: store }, HELIUS);
+    items.clear();
+    expect(() => loadSavedConnection({ userDataPath, sealer: sealer(false), keychain: store })).toThrowError(MarketConnectionError);
+    expect(savedConnectionLocked(userDataPath)).toBe("keychain");
+    removeSavedConnection({ userDataPath, sealer: sealer(false), keychain: store });
+    expect(savedConnectionLocked(userDataPath)).toBeNull();
   });
 
   it("forgets it on Remove, keychain item and all", () => {

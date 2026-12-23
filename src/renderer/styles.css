@@ -3164,6 +3164,11 @@ html:root .prompt-navigation-rail .prompt-navigation-marker:focus-visible {
   margin: 0 0 16px;
 }
 
+.dialog .mcp-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Where an MCP server's link goes, shown before the user accepts it: the
    parsed host and origin, isolated from the text around them, then the
    full link in a field that scrolls on its own however long it is. */
@@ -5270,9 +5275,17 @@ html.theme-dark .setting-num input {
   font-size: var(--code-font, 12.5px);
 }
 
-html.code-wrap .md pre {
+html.code-wrap .md pre,
+html .md .code-block[data-wrap="true"] > pre {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* Override both the app default and the transcript's pre-wrap, leaving Run output alone. */
+html .md .code-block[data-wrap="false"] > pre {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 html.code-wrap .diff-line {
@@ -15811,6 +15824,15 @@ html.theme-glass.theme-dark .app-sidebar .side-primary-item.active {
   gap: 1px;
 }
 
+.app-sidebar .recent-day-heading {
+  margin: 0;
+  padding: 6px 8px 2px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
 .app-sidebar .project-entry {
   min-width: 0;
 }
@@ -16182,6 +16204,38 @@ html.theme-glass.theme-dark .app-sidebar .side-primary-item.active {
   gap: 1px;
   padding-top: 7px;
 }
+
+/* Keep an empty announcement region out of the footer's flex layout. */
+.archive-status:empty { position: absolute; }
+.app.sidebar-hidden > .archive-status {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 30;
+  box-shadow: var(--ui-shadow);
+  border-radius: var(--radius-control);
+}
+.archive-undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 4px 10px;
+  background: var(--ui-surface-0);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+}
+.archive-undo button {
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-compact);
+  color: var(--link);
+  font-weight: 550;
+}
+.archive-undo button:hover { background: var(--ui-surface-2); }
+.archive-undo button:focus-visible { outline: 2px solid var(--ui-accent); }
 
 .app-sidebar .side-connection {
   display: flex;
@@ -16889,14 +16943,29 @@ html.theme-dark .app-sidebar :focus-visible {
   font-weight: 600;
   margin-bottom: 4px;
 }
-.agents-approval-summary {
+.agents-approval-summary,
+.agents-approval-input {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 12px;
   color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin-bottom: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow-y: auto;
+  margin: 0 0 8px;
+}
+.agents-approval .permission-request-term { margin: 0 0 8px; }
+.agents-approval .approval-text-note { margin: -4px 0 8px; }
+.agents-approval details { margin-bottom: 8px; font-size: 12px; }
+.agents-approval summary { cursor: pointer; color: var(--text-secondary); }
+.agents-approval summary:hover { color: var(--ui-text); }
+/* An agent's words to other people: whole, before the answers. */
+.agents-approval-words {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .agents-approval-actions {
   display: flex;
@@ -18560,6 +18629,9 @@ html.theme-dark :is(.tl-part, .tl-usage, .tl-viewer) { --tl-added: #8ae5a6; --tl
 .tl-command .tl-head code { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; min-width: 0; }
 .tl-terminal { margin: 0; padding: 12px; max-height: 260px; overflow: auto; background: var(--term-bg); color: var(--term-fg); font: 12px/1.6 var(--mono); white-space: pre; tab-size: 4; }
 .tl-command footer, .tl-output-dropped { padding: 6px 12px; font-size: 12px; }
+/* Keep the action outside the terminal's scroll area and off the output. */
+.tl-command footer:has(.tl-output-copy) { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; }
+.tl-command .tl-output-copy { margin-inline-start: auto; color: var(--ui-text); }
 .tl-output-dropped { background: var(--ui-accent-soft); }
 .tl-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; color: var(--tl-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tl-usage summary { cursor: pointer; list-style: none; }
@@ -18935,7 +19007,9 @@ html.theme-dark .gitp-link { color: #8cb8ff; }
 .review-form code, .review-note { overflow-wrap: anywhere; }
 .review-form .gitp-actions, .review-form textarea { font: 12px var(--sans); }
 .review-note { display: flex; justify-content: space-between; gap: 8px; border-inline-start: 2px solid var(--ui-border-strong); padding-inline-start: 8px; }
+.review-note > div { flex: 1; min-width: 0; }
 .review-note p { margin: 2px 0; white-space: pre-wrap; }
+.review-note-actions { display: flex; flex: none; align-items: flex-start; }
 .worktree-setup-step { margin: 2px 16px; font-size: 12px; color: var(--ui-text); }
 .worktree-setup-step summary { padding: 4px; cursor: pointer; }
 .worktree-setup-step summary:hover { background: var(--ui-surface-1); }
@@ -19274,4 +19348,9 @@ html:root .app [data-chat-composer] .composer-inner:has(textarea:focus-visible) 
   letter-spacing: normal;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.app :is(.app-sidebar, .transcript, [data-focus-panel]):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }

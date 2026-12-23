@@ -53,7 +53,7 @@ it.each(["two-sends", "failed-forever", "stuck-reconnect", "retry", "cancel", "d
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         win.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}));
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const wait=async s=>{for(let i=0;i<150;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1200)'))};
+        const wait=async s=>{for(let i=0;i<150;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30))}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-1200)'))};
         const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click()');
         const pill=()=>js('return document.querySelector(".composer .mep-pill")?.textContent');
         const send=async()=>{await js('const t=document.querySelector(".composer textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(t,"effort probe");t.dispatchEvent(new Event("input",{bubbles:true}));');await new Promise(r=>setTimeout(r,50));await js('document.querySelector(".composer textarea").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",code:"Enter",bubbles:true}));');await new Promise(r=>setTimeout(r,150));};

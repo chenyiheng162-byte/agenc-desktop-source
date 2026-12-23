@@ -259,7 +259,10 @@ export class DelegationHost {
     // What it did before it was stopped stays for the person to bring in or discard.
     if (job.worktree !== null) {
       const changes = await this.#options.worktrees.changes(job.worktree).catch(() => null);
-      if (changes !== null && changes.files.length > 0) {
+      if (changes === null || changes.refused !== undefined) {
+        // Not read, so nobody knows it is empty: the worktree stays.
+        if (changes?.refused !== undefined) this.#update(job, { stateText: changes.refused });
+      } else if (changes.files.length > 0) {
         this.#update(job, { result: { text: "", files: changes.files, ...(changes.diff.length > 0 ? { diff: changes.diff } : {}),
           ...(changes.cut ? { diffCut: true } : {}) }, changes: "waiting" });
       } else {
@@ -385,8 +388,8 @@ export class DelegationHost {
       : overCap ? "over_cap"
         : stopReason === "completed" ? "delivered" : "failed";
     this.#update(job, { spend, result, changes: result.files.length > 0 ? "waiting" : "none" });
-    this.#finish(job, state, state === "failed" && error !== undefined ? `${delegateAgentLabel(job.view.agent)} could not finish: ${error}` : undefined);
-    if (changes !== null && changes.files.length === 0) await this.#dropEmptyWorktree(job);
+    this.#finish(job, state, state === "failed" && error !== undefined ? `${delegateAgentLabel(job.view.agent)} could not finish: ${error}` : changes?.refused);
+    if (changes !== null && changes.refused === undefined && changes.files.length === 0) await this.#dropEmptyWorktree(job);
   }
 
   /** A job that changed nothing needs no worktree; its chat stays. */

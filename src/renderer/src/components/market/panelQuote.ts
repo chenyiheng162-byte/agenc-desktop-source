@@ -34,11 +34,18 @@ async function readQuote(draft: Draft): Promise<ApprovalView> {
   if (!approval?.id || !approval.jobId || !approval.terms || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= Date.now()) {
     throw new Error("Get a new quote to continue.");
   }
-  // The wallet appends the agreed lines to the unchanged public request. The form
-  // separately checks the signed selection, buyer, provider and agreement hash.
+  // The wallet publishes NFKC. Accept canonical composition, ideographic space
+  // and full-width punctuation. Other folds can change meaning (10⁶ becomes 106).
+  // Compare the returned bytes exactly, including any signed agreement suffix.
+  const original = draft.params.request;
+  const request = original.normalize("NFC").replace(/[\u3000\uFF01-\uFF65]/gu,
+    char => char === "\u3000" || /\p{P}/u.test(char) ? char.normalize("NFKC") : char).trim();
+  if (request !== original.normalize("NFKC").trim()) {
+    throw new Error("Some characters would change when published. Rewrite those characters and refresh the quote.");
+  }
   const inquiry = draft.method === "wallet.quoteHire" && draft.params.listingAgreement && approval.terms.inquiry;
-  if (approval.request !== draft.params.request && !(inquiry && inquiry.payingCreator &&
-      approval.request === draft.params.request + publicListingBrief("", inquiry, inquiry.payingCreator).normalize("NFKC"))) {
+  if (approval.request !== request && !(inquiry && inquiry.payingCreator &&
+      approval.request === request + publicListingBrief("", inquiry, inquiry.payingCreator).normalize("NFKC"))) {
     throw new Error("The request changed. Check the text and refresh the quote.");
   }
   const main = approvalFromMain(approval);

@@ -88,11 +88,22 @@ test("the packaging hook stages it into the app's resources before signing, on e
   assert.match(readFileSync(join(repo, "src", "main", "market", "marketBoot.ts"), "utf8"), /join\(options\.resourcesPath, "agenc-wallet", "service\.mjs"\)/);
 });
 
-test("stages nothing while the pin says the service does not ship", (t) => {
-  const { root, resources } = project(t, { ship: false });
-  assert.equal(stageWalletService({ projectRoot: root, resourcesDirectory: resources }), null);
-  assert.throws(() => statSync(join(resources, "agenc-wallet")), { code: "ENOENT" });
-});
+for (const flag of [undefined, "0", "true", "1"]) {
+  test(`an unapproved wallet stops packaging except in a throwaway build (flag ${String(flag)})`, t => {
+    const { root, resources } = project(t, { ship: false });
+    const previous = process.env.AGENC_ALLOW_NON_MAIN_BUILD;
+    const setFlag = value => {
+      if (value === undefined) delete process.env.AGENC_ALLOW_NON_MAIN_BUILD;
+      else process.env.AGENC_ALLOW_NON_MAIN_BUILD = value;
+    };
+    t.after(() => setFlag(previous));
+    setFlag(flag);
+    const stage = () => stageWalletService({ projectRoot: root, resourcesDirectory: resources });
+    if (flag === "1") assert.equal(stage(), null);
+    else assert.throws(stage, /refusing to package a release without Market/);
+    assert.throws(() => statSync(join(resources, "agenc-wallet")), { code: "ENOENT" });
+  });
+}
 
 test("stages the pinned build where a packaged app looks for it, with a record of what it is", (t) => {
   const { root, resources, pin } = project(t);

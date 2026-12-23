@@ -1,9 +1,12 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
+import { AcceptTurnDown } from "./AcceptTurnDown.js";
 import { jobTitle } from "../../../../shared/jobTitle.js";
 import { creditAmount } from "../../../../shared/usdcCredits.js";
 import { exactAmount, USDC_MINT } from "../../../../vendor/agenc-wallet/format.js";
 import { useHeldPrice } from "./heldReward.js";
 import { JobMargin } from "./JobMargin.js";
 import { JobReceipt } from "./MoneyHistory.js";
+import { MarketBoundary } from "./MarketBoundary.js";
 import { workingEmptyWords } from "./workingEmpty.js";
 import { jobStartedAt } from "./jobWords.js";
 import { BuyerEvidence, CollectedDelivery, ExchangeThread, hasPrivateDelivery } from "./JobExchangePanels.js";
@@ -28,10 +31,12 @@ import { walletNamesOf, type WalletNames } from "./contestWords.js";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { editBook } from "./marketDraftStore.js";
 import { isPictureType, type DeliveryFile } from "../../../../vendor/agenc-wallet/delivery-files.js";
+import { pictureProblem } from "../../../../shared/pictureSize.js";
 import type { AgentView, JobResult, JobView, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 import { missingFromDelivery, MissingDeliveryFiles, type CheckedDeliveryFiles } from "./MissingDeliveryFiles.js";
 import { decidedUnread, DeliveryReadWarning, DeliveryUnread, unreadWaitLines } from "./DeliveryUnread.js";
 import { decisionReady } from "./decisionReady.js";
+import { PublicNoteConsent } from "./PublicNoteConsent.js";
 import { workingJobText } from "./roomResultWords.js";
 import { ExactAmount } from "./SellerQuote.js";
 import { MarketError, marketCall, marketDollars, readWholeDelivery, shownDelivery, verifyReplacement, timeAgo, useNow, useWholeJob, whenMarketShown, type MarketData, type WholeJobState } from "../../market.js";
@@ -45,6 +50,7 @@ import { ActionError, Stars, add, openWebAddress, paymentLabel, useAction } from
 import { DeliveryAddresses, DeliveryText } from "./DeliveryText.js";
 import { approveAndPayLabel } from "./plainWords.js";
 import { approveBlocked, CHECKING_FILES, TERMS_UNREAD } from "./approveBlocked.js";
+import { isKeptDelivery, isWebAddress, OWN_ADDRESS } from "./webAddress.js";
 import type { Money } from "../../../../vendor/agenc-wallet/types.js";
 import {
   disputeWarning,
@@ -84,7 +90,10 @@ function DeliveryFileRow({ jobId, file }: { readonly jobId: string; readonly fil
     let current = true;
     const cancel = whenMarketShown(() => void marketCall("jobs.file", { jobId, sha256: file.sha256 }).then(
       (answer) => {
-        if (current) setShown({ status: "ready", src: `data:${file.type};base64,${answer.file.base64}` });
+        if (!current) return;
+        const problem = pictureProblem(Uint8Array.from(atob(answer.file.base64), (char) => char.charCodeAt(0)));
+        setShown(problem === null
+          ? { status: "ready", src: `data:${file.type};base64,${answer.file.base64}` } : { status: "failed", why: problem });
       },
       (error: unknown) => {
         if (current) setShown({ status: "failed", why: error instanceof Error ? error.message : "The picture could not be loaded." });
@@ -128,10 +137,7 @@ function DeliveryFiles({ jobId, files }: { readonly jobId: string; readonly file
   );
 }
 
-/** A link the person may open from here: a web address, and nothing else. */
-export function isWebAddress(address: string): boolean {
-  return /^https:\/\/[^\s]+$/i.test(address);
-}
+export { isWebAddress };
 
 /**
  * A job's delivery, for the buyer and for the provider's own agent alike
@@ -178,6 +184,7 @@ export function JobDelivery({ job, result, whole, onWhole, review }: {
           <span>
             The delivery is a picture or a file, so it opens in your browser.
             <span className="market-delivery-address">{link}</span>
+            {!isKeptDelivery(link, result.hash) && ` ${OWN_ADDRESS}`}
           </span>
           <button type="button" className="market-button" onClick={() => openWebAddress(link)}>
             Open the delivery
@@ -240,7 +247,7 @@ export function JobAcceptance({ job }: { readonly job: JobView }) {
       {terms}
       <h4>{job.role === "buying" ? "Checks you asked for" : "Checks the buyer asked for"}</h4>
       <ul className="market-acceptance">
-        {checks.map((line, index) => <li key={index}>{line}</li>)}
+        {checks.map((line, index) => <li key={index}>{shownWords(line)}</li>)}
       </ul>
     </>
   );
@@ -604,7 +611,7 @@ function useDeliveryKey(job: JobView, quote: ReviewQuote | null | undefined) {
   return row + "#" + known.version;
 }
 
-function JobRow({ scope, job, stale, features, agentName, focused, onFocused, refresh, recheckJobs, walletNames, payers = [], workAsks }: {
+function JobRow({ scope, job, stale, features, agentName, focused, onFocused, onReview, refresh, recheckJobs, walletNames, payers = [], workAsks }: {
   readonly scope?: string;
   readonly stale?: boolean;
   features: readonly string[];
@@ -617,6 +624,8 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
   /** Another screen asked for this job to be shown. */
   readonly focused: boolean;
   readonly onFocused: () => void;
+  /** Shows the card in Notifications that asks for the person's yes. */
+  readonly onReview?: () => void;
   readonly refresh: () => void;
   readonly recheckJobs?: MarketData["recheckJobs"];
   /** The main balance and each agent's own money, so a short payer is named before the press. */
@@ -641,6 +650,8 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
     if (!focused) return;
     setOpen(true);
     row.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // The button that asked is on a tab that is hidden now. Go on from the job, by keyboard too.
+    row.current?.querySelector("button")?.focus({ preventScroll: true });
     onFocused();
   }, [focused, onFocused]);
   const [asking, setAsking] = useState(false);
@@ -649,6 +660,8 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [references, setReferences] = useState<ReviewDraft["attachments"]>([]);
+  /** For a job with private files: the person knows that anybody can read the note and files of this decision. */
+  const [publicNote, setPublicNote] = useState(false);
   const { record, changed, retry, showGaps, paused, reading: termsReading, validUntil } = useReviewRecord(job, open);
   const hasDisputeReceipt = record?.publication?.action === "dispute" && (record.publication.confirmed || !!record.publication.signature);
   const paymentBlocked = job.canApprove && (changed || (record?.termsAvailable && !record.quote) || record?.quote?.canPay === false);
@@ -821,6 +834,7 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
     setNote(words?.note ?? "");
     setReferences(words?.attachments ?? []);
     setFiles([]);
+    setPublicNote(false);
   };
   // Opened before the record came, a decision takes its words that were not sent when the record brings them,
   // once, and only while the person has written nothing of their own.
@@ -856,8 +870,9 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
   // 0.1.23: a delivery nothing can be read for (never published, or not what was recorded) is turned down or sent
   // back without reading it, never paid (`decidedUnread`, `decisionReady`).
   const unread = decidedUnread(whole);
+  const asksPublicNote = record?.notesNeedConsent === true;
   const ready = decisionReady({ decision, short, terms, currentQuoteId: record?.quote?.id, note, complete,
-    shownHash: whole.result?.hash ?? null, unread });
+    shownHash: whole.result?.hash ?? null, unread, noteAgreed: publicNote || !asksPublicNote });
   // The estimate for a revised deadline moves with the clock. It is not the
   // review deadline. Likewise, a dollar conversion is not a new fee.
   const facts = open && decisionQuote && record?.termsAvailable ? {
@@ -930,6 +945,7 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
         checkReview();
         await marketCall("jobs.confirmReview", { jobId: job.id, review: {
           action: decision, quoteId: terms.id, note: note.trim(), attachments: references, files: evidence,
+          ...(asksPublicNote && { publicNote: true as const }),
         } });
         if (decision === "change" && !await keepNote("")) setNoteError("Sent. Market could not clear the saved note.");
       } catch (error) {
@@ -979,7 +995,7 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
           {whole.request && (
             <>
               <h4>{buying ? "You asked for" : "The request"}</h4>
-              <blockquote className="market-request">{whole.request}</blockquote>
+              <blockquote className="market-request">{shownWords(whole.request)}</blockquote>
             </>
           )}
           <JobPartiesView job={whole}/>
@@ -1011,6 +1027,10 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
               : "Decide before review ends. This delivery can be paid if you do nothing."}</p>
             : <DeliveryReadWarning job={whole} />)}
           <TurnDownFacts job={job} now={now} />
+          {features.includes("worker-waiver-v1") && plain && !hasDisputeReceipt && !paused && !stale &&
+            !record?.draft && seen.role === "working" && seen.canDispute && seen.turnDown?.disputable &&
+            !seen.turnDown.disputed && <AcceptTurnDown key={scope + job.id + seen.turnDown.disputeEndsAt}
+              job={seen} now={now} busy={action.busy} run={action.run} />}
           {recordNote !== null && <p className="market-muted">{recordNote}</p>}
           {record && <ReviewHistory jobId={job.id} record={record} retry={retry} showGaps={showGaps} again={tryAgain} />}
           {record === null && showGaps && <p role="status">Review details are unavailable. <button className="market-link" onClick={retry}>Try again</button></p>}
@@ -1043,6 +1063,8 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
                 onChange={event => setFiles(Array.from(event.target.files ?? []))} />
             </label>
             <small>Anyone with the address can read these notes and files. Up to eight files, 256 KB total.</small>
+            {privateDelivery && <p className="market-warn">This job is private. This note and its files are not, so leave private details out.</p>}
+            {asksPublicNote && <PublicNoteConsent agreed={publicNote} disabled={action.busy} onChange={setPublicNote} />}
             {disputing && <small>The wallet publishes the note and new files after the dispute is confirmed.</small>}
             {references.map(file => <p className="market-delivery-address" key={file.uri}>{file.uri} · {file.hash}</p>)}
             {terms && <ReviewTerms action={decision} quote={terms} job={job} payers={payers} />}
@@ -1100,6 +1122,9 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, re
             {job.canRefund && plain && job.status === "delivered" && offered("reject") && (
               <button type="button" className="market-button" disabled={action.busy || !complete}
                 onClick={() => begin("reject")}>Turn it down</button>
+            )}
+            {onReview && plain && job.status === "needs_approval" && (
+              <button type="button" className="market-button market-button-primary" onClick={onReview}>Review</button>
             )}
             {job.canRefund && plain && job.status === "needs_approval" && (
               <button type="button" className="market-button" disabled={action.busy}
@@ -1178,7 +1203,7 @@ export function JobPartiesView({job}: {job: JobView & {parties?: import("../../.
   </>;
 }
 
-export function MarketJobs({ selectedTask, data, role, onRole, focusJobId, onFocused, onFindSomeone, refresh }: {
+export function MarketJobs({ selectedTask, data, role, onRole, focusJobId, onFocused, onFindSomeone, onReview, refresh }: {
   readonly data: MarketData;
   readonly role: "buying" | "working";
   readonly onRole: (role: "buying" | "working") => void;
@@ -1187,6 +1212,7 @@ export function MarketJobs({ selectedTask, data, role, onRole, focusJobId, onFoc
   readonly focusJobId: string | null;
   readonly onFocused: () => void;
   readonly onFindSomeone: () => void;
+  readonly onReview?: () => void;
   readonly refresh: () => void;
 }) {
   const look = timelineEnabled();
@@ -1223,9 +1249,11 @@ export function MarketJobs({ selectedTask, data, role, onRole, focusJobId, onFoc
   ) : (
     <ul className="market-jobs">
       {jobs.map((job) => (
-        <JobRow scope={scope} features={data.overview.capabilities ?? []} key={JSON.stringify([scope, job.id])} job={job}
+        <MarketBoundary key={JSON.stringify([scope, job.id])} what="This job" of={job} row>
+        <JobRow scope={scope} features={data.overview.capabilities ?? []} job={job}
           stale={data.jobsStale || data.staleJobIds?.has(job.id)} agentName={names.get(job.agentId) ?? null} walletNames={walletNames}
-          focused={job.id === focusJobId} onFocused={onFocused} refresh={refresh} recheckJobs={data.recheckJobs} payers={payers} workAsks={data.workAsks} />
+          focused={job.id === focusJobId} onFocused={onFocused} onReview={onReview} refresh={refresh} recheckJobs={data.recheckJobs} payers={payers} workAsks={data.workAsks} />
+        </MarketBoundary>
       ))}
     </ul>
   );

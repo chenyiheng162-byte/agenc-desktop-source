@@ -23,10 +23,11 @@ function setup(options: { budgetCents?: number; practice?: boolean; unavailable?
   };
   const removed: string[] = [];
   let changed = [{ path: "src/a.js", added: 2, removed: 1, op: "update" as const }];
+  let refused: string | undefined;
   const brought: string[] = [];
   const worktrees: WorktreeMaker = {
     create: async (source, jobId): Promise<JobWorktree> => ({ path: `/wt/${jobId}`, branch: `agenc/job-${jobId}`, base: "abc", sourceRoot: source }),
-    changes: async () => ({ files: changed, diff: changed.length > 0 ? "diff --git a/src/a.js b/src/a.js\n" : "", cut: false }),
+    changes: async () => refused !== undefined ? { files: [], diff: "", cut: false, refused } : ({ files: changed, diff: changed.length > 0 ? "diff --git a/src/a.js b/src/a.js\n" : "", cut: false }),
     bringIn: async (tree, target) => { brought.push(`${tree.path}->${target}`); },
     remove: async tree => { removed.push(tree.path); },
   };
@@ -40,7 +41,7 @@ function setup(options: { budgetCents?: number; practice?: boolean; unavailable?
   });
   const asks = () => events.flatMap(event => event.kind === "permission-request" ? [event.permission] : []);
   return { host, events, children, turns, asks, removed, brought, tick: (ms: number) => { now += ms; },
-    nothingChanged: () => { changed = []; } };
+    nothingChanged: () => { changed = []; }, notRead: (why: string) => { refused = why; } };
 }
 
 const base = { parentSessionId: "parent", parentCwd: "/project", agent: "claude-code" as const, text: "Add a test for add()", capCents: 50 };
@@ -214,6 +215,22 @@ describe("delegation host: worktrees left behind", () => {
     expect(u.host.get(b.job.id)).toMatchObject({ state: "cancelled", changes: "waiting", result: { files: [{ path: "src/a.js" }] } });
     expect(u.removed).toEqual([]);
     expect(await u.host.bringIn(b.job.id)).toEqual({ ok: true });
+  });
+});
+
+describe("delegation host: changes that were not read", () => {
+  it("stay in the job's worktree, and the job says why", async () => {
+    for (const state of ["delivered", "cancelled"] as const) {
+      const t = setup();
+      t.notRead("The job's changes were not read.");
+      const started = await t.host.delegate(base);
+      if (!started.ok) throw new Error("not started");
+      if (state === "delivered") childEnds(t.host, started.job.childSessionId!);
+      else await t.host.cancel(started.job.id);
+      await settle();
+      expect(t.host.get(started.job.id)).toMatchObject({ state, stateText: "The job's changes were not read.", changes: "none", worktree: `/wt/${started.job.id}` });
+      expect(t.removed).toEqual([]);
+    }
   });
 });
 

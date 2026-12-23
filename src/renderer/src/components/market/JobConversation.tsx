@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { useId, useRef, useState } from "react";
 import type { ConversationKind, JobMessage } from "../../../../vendor/agenc-wallet/job-exchange.js";
 
@@ -45,10 +46,10 @@ export function JobConversation({ entries, me, deadline, waiting, onSend, onEarl
       finally { setBusy(false); }
     }}>Earlier messages</button>}
     <ol>{entries.map(({ author, message }) => <li key={message.id} aria-current={message.id === target?.id ? "true" : undefined}><small>{author === me ? "You" : author} · {message.kind}</small>
-      <p>{message.body}</p>{author !== me && message.kind === "question" && <button type="button" className="market-link" onClick={() => { setReply(message.id); setDropped(false); }}>Reply</button>}
+      <p>{shownWords(message.body)}</p>{author !== me && message.kind === "question" && <button type="button" className="market-link" onClick={() => { setReply(message.id); setDropped(false); }}>Reply</button>}
       {author !== me && message.kind !== "ack" && <button type="button" className="market-link" disabled={busy} onClick={() => void send("ack", "Acknowledged", message.id)}>Acknowledge</button>}</li>)}</ol>
     {/* Cancel stays on the first line, above the text box, so a second click there cannot reach a send button. */}
-    {target && <p className="market-reply-target"><span id={targetId}>Replying to: “{excerpt(target.body)}”</span><button type="button" className="market-link" disabled={busy}
+    {target && <p className="market-reply-target"><span id={targetId}>Replying to: “{excerpt(shownWords(target.body))}”</span><button type="button" className="market-link" disabled={busy}
       onClick={() => { setReply(null); message.current?.focus(); }}>Cancel reply</button></p>}
     <div role="status">{dropped && <p>The question you were replying to is no longer shown. Your draft is kept.</p>}</div>
     <label>{target ? "Your reply" : "Your message"}<textarea ref={message} aria-describedby={target ? targetId : undefined} maxLength={8000} value={body} onChange={e => setBody(e.target.value)} /></label>

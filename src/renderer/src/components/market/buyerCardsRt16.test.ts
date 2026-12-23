@@ -138,7 +138,7 @@ describe("hire and post cards follow their jobs (rt16-b bug 4)", () => {
         }
         if (status === "needs_approval") {
           expect.soft(record.outcome).toBe("waiting");
-          expect.soft(dom.document.body.textContent).toContain("Waiting for you");
+          expect.soft(dom.document.body.textContent).toContain("Check Notifications in Market.");
           continue;
         }
         expect(record.outcome).toBe("answered");

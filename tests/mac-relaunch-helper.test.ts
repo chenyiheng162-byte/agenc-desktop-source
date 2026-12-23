@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { dirname, resolve, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RELAUNCH_HELPER_SOURCE, heldMessage, relaunchFiles, settleRelaunch, startRelaunchHelper, type RelaunchParameters } from "../src/main/macRelaunch.js";
 import { buildSync } from "esbuild";
@@ -149,7 +149,7 @@ setTimeout(() => { if (fs.readlinkSync(lock) === owner) fs.unlinkSync(lock); }, 
 
 async function lab(options: {
   newMode: Mode; stage?: boolean | "missing-executable" | "unstartable"; appLifetimeMs?: number; waitExitMs?: number; graceMs?: number;
-  failParking?: boolean; holder?: "leaves" | "stays" | "tree"; busyWaitMs?: number; lateHolder?: boolean; removeStagedAfterMs?: number;
+  failParking?: boolean; holder?: "leaves" | "stays" | "tree" | "bridge"; busyWaitMs?: number; lateHolder?: boolean; removeStagedAfterMs?: number;
   scanFailures?: { from?: number; only?: number[] }; manyHolders?: number; psName?: string; foreignLock?: boolean; contender?: "incoming" | "legacy" | "legacy-both"; remainingContent?: boolean; changeStageAfterReady?: boolean; interruptExchange?: "before" | "after";
 } = { newMode: "confirm" }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "agenc-relaunch-")));
@@ -226,8 +226,20 @@ process.exit(real.status ?? 1);
     await writeFile(join(root, "pids"), holder.pid + "\n");
     await writeFile(table, JSON.stringify(procs));
     holders.push(holder);
+  } else if (options.holder === "bridge") {
+    // An agent's Market bridge: the bundled Core's Node, started by the agent (this test).
+    const node = join(bundle, "Contents", "Resources", "agenc-core", "node_modules", ".agenc-node", "bin", "node");
+    await mkdir(dirname(node), { recursive: true });
+    await copyFile(process.execPath, node, constants.COPYFILE_FICLONE);
+    holder = spawn(node, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    procs[holder.pid!] = { ppid: process.pid, ucomm: "node", path: node };
+    await writeFile(join(root, "pids"), holder.pid + "\n");
+    await writeFile(table, JSON.stringify(procs));
+    holders.push(holder);
   } else if (options.holder) {
-    holder = spawn(appExecutable, ["-e", `setTimeout(() => {}, ${options.holder === "leaves" ? 2500 : 60_000})`], { stdio: "ignore" });
+    // One that leaves goes once the helper has said that it waits, so a slow computer changes nothing.
+    const leaves = `const look = setInterval(() => { let said = ''; try { said = require('node:fs').readFileSync(${JSON.stringify(log)}, 'utf8'); } catch {} if (!said.includes('waiting up to')) return; clearInterval(look); setTimeout(() => {}, 700); }, 50)`;
+    holder = spawn(appExecutable, ["-e", options.holder === "leaves" ? leaves : "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
     procs[holder.pid!] = { ppid: process.pid, ucomm: "HolderName", path: appExecutable };
     await writeFile(join(root, "pids"), holder.pid + "\n");
     await writeFile(table, JSON.stringify(procs));
@@ -530,6 +542,13 @@ describe("a program that still runs from the bundle after the app quit", () => {
     expect((await settleRelaunch({ root: f.staging, version: "0.1.0" })).held).toBeNull();
   }, 40_000);
 
+  it("knows an agent's Market bridge on the bundled Core's Node", async () => {
+    const f = await lab({ newMode: "confirm", holder: "bridge", busyWaitMs: 1000 });
+    const record = JSON.parse(await readFile(f.files.heldFile, "utf8"));
+    expect(record.kinds).toEqual(["agent"]);
+    expect(record.holders[0]).toMatchObject({ executable: "Contents/Resources/agenc-core/node_modules/.agenc-node/bin/node", ppid: process.pid, kind: "agent" });
+  }, 40_000);
+
   it("says a program when the kind is not known or mixed", () => {
     const plain = "The update did not install because a program was still using AgenC. Relaunch to try again.";
     expect(heldMessage({ kinds: [] })).toBe(plain);
@@ -758,14 +777,18 @@ catch { console.log(1234); }
     const files = relaunchFiles(stagingRoot(bundle));
     await mkdir(join(bundle, "Contents/MacOS"), { recursive: true });
     await copyFile(process.execPath, executable, constants.COPYFILE_FICLONE);
+    // Stage the incoming bundle before launching the old one, as the updater does.
+    // Recreating a running executable at its old pathname can fail on macOS.
+    const staged = join(stagingRoot(bundle), "staged", "0.1.26", "AgenC.app");
+    await mkdir(join(staged, "Contents/MacOS"), { recursive: true });
+    await copyFile(process.execPath, join(staged, "Contents/MacOS/AgenC"), constants.COPYFILE_FICLONE);
     const old = spawn(executable, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "ignore" });
     const exited = once(old, "exit");
     try {
       await once(old, "spawn");
       await mkdir(files.previous, { recursive: true });
       await rename(bundle, join(files.previous, "AgenC.app"));
-      await mkdir(join(bundle, "Contents/MacOS"), { recursive: true });
-      await copyFile(process.execPath, executable, constants.COPYFILE_FICLONE);
+      await rename(staged, bundle);
       await symlink(hostname() + "-" + old.pid, join(root, "SingletonLock"));
       await writeFile(files.swapFile, JSON.stringify({ from: "0.1.24", to: "0.1.26", bundle }));
       const boot = join(root, "boot.cjs");

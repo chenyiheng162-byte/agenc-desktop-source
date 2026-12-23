@@ -14,6 +14,7 @@ import {
 } from "../../../../shared/paidRoomAgents.js";
 import { useId, useState, type FormEvent } from "react";
 import { Select, type SelectOption } from "../Select.js";
+import { LockedSetting } from "./LockedSetting.js";
 import { businessRefusalView, roomMissing, usesOwnCredential } from "./paidAgentChoice.js";
 import type { MarketEarningState } from "../../../../shared/market.js";
 import { CODEX_PLAN_UNAVAILABLE, paidJobsOff } from "../../../../shared/paidAgent.js";
@@ -33,6 +34,10 @@ export function notSignedInLine(agent: OwnLogin, saved: boolean): string {
     ? `Paid jobs could not use your saved ${program} login. Open ${program} and sign in. If ${program} is not installed, install it first. Then pick another agent here, then ${choice} again.`
     : `${program} is not signed in on this computer. Open ${program} and sign in. After you sign in, click Check again.`;
 }
+
+/** In place of what the row says about a login: what the choice holds does not open, so nothing read that login. */
+export const LOCKED_CHOICE_LINE =
+  "What AgenC saved for this choice does not open, so this agent takes no paid jobs now. Nothing was deleted. You can choose AgenC Core here, then this agent again.";
 
 /** The agents the row offers. One that cannot be picked yet is listed but disabled, as the native list did. */
 export function paidAgentOptions(
@@ -78,6 +83,7 @@ export function PaidAgentRow({
   const unavailable = state.profiles?.find((p) => p.id === choice)?.unavailable;
   const keyLabel = state.profiles?.find((p) => p.id === editing)?.keyLabel;
   const inUse = state.choice !== "core" ? imageGroupOf(state.choice) : null;
+  const locked = state.choice !== "core" && !editing && !planOff ? state.locked : undefined;
   const rows = focused ? [focused] : [];
   for (const image of state.images ?? []) {
     if (
@@ -110,6 +116,11 @@ export function PaidAgentRow({
       else setError(result.message);
     } catch { setError("The login could not be checked. Try again."); }
     finally { setBusy(false); }
+  };
+  const readAgain = async () => {
+    const next = await window.agenc.marketEarning();
+    onSaved(next);
+    return next.paidAgent?.locked === undefined;
   };
   const cancel = () => {
     setEditing(null);
@@ -182,12 +193,14 @@ export function PaidAgentRow({
             </div>
           )}
           {(!ready || unavailable) && editing && !planOff && <button type="button" className="btn-secondary" disabled={busy} onClick={cancel}>Cancel</button>}
-          {ready && !planOff && state.choice !== "core" && ownLogin(state.choice) && !editing && !state.refused && <p>{OWN_LOGIN[state.choice].line}</p>}
+          {locked && <p className="setting-desc" role="status">{LOCKED_CHOICE_LINE}</p>}
+          {locked?.earlierKey && <LockedSetting onOpened={readAgain} />}
+          {ready && !planOff && !locked && state.choice !== "core" && ownLogin(state.choice) && !editing && !state.refused && <p>{OWN_LOGIN[state.choice].line}</p>}
           {/* Why the job room got no login the last time it asked, while that still applies (`loginLine`): never a silent refusal. */}
-          {ready && !planOff && state.choice !== "core" && !editing && !state.refused && state.loginLine !== undefined && (
+          {ready && !planOff && !locked && state.choice !== "core" && !editing && !state.refused && state.loginLine !== undefined && (
             <p className="market-paid-agent-login" role="status">{state.loginLine}</p>
           )}
-          {ready && !planOff && state.choice !== "core" && ownLogin(state.choice) && !editing && state.refused && (
+          {ready && !planOff && !locked && state.choice !== "core" && ownLogin(state.choice) && !editing && state.refused && (
             // The login's own line when signing in cannot help (a keyring store, Claude Code's overflow); else plain words.
             <p>{state.refusedLine ?? notSignedInLine(state.choice, true)}</p>
           )}

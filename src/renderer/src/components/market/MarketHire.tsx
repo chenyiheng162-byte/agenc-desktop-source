@@ -276,7 +276,8 @@ export function PostRequestForm({ form, main, shown, paused, offline, rpcBusy, c
     usdcEnabled && usdc && !reward ? "Enter a reward in USDC." : "";
   const now = useNow(1000);
   const uncertain = action.code === "NETWORK";
-  const blocked = shown === false || !!waiting || !!paused || action.busy || uncertain || !!list?.busy;
+  const locked = shown === false || !!paused || action.busy || uncertain;
+  const blocked = locked || !!waiting || !!list?.busy;
   const cancel = () => {
     if (list?.busy) return;
     if (!form || !revision.current) return onCancel();
@@ -318,7 +319,7 @@ export function PostRequestForm({ form, main, shown, paused, offline, rpcBusy, c
 
   return (
     <>
-    {list && <ReadyToPost list={list} disabled={blocked}
+    {list && <ReadyToPost list={list} disabled={locked} connectionPaused={!!waiting}
       canEdit={!attached && !privateInputs && !request && !reward && !form?.saved} />}
     <div className="market-post" role="group" aria-label="Post a request">
       <div className="market-hire-form" inert={list?.busy}>

@@ -107,7 +107,7 @@ it("keeps text field focus neutral across themes and gives workspace search one 
         };
         const surface=node=>{
           const s=getComputedStyle(node),r=node.getBoundingClientRect();
-          return {outline:s.outlineWidth,outlineStyle:s.outlineStyle,outlineColor:paint(s.outlineColor),
+          return {outline:s.outlineStyle==='none'?'0px':s.outlineWidth,outlineStyle:s.outlineStyle,outlineColor:paint(s.outlineColor),
             borders:['Top','Right','Bottom','Left'].map(side=>({width:s['border'+side+'Width'],style:s['border'+side+'Style'],color:paint(s['border'+side+'Color'])})),
             shadow:s.boxShadow,shadowColors:(s.boxShadow.match(/rgba?\([^)]*\)|color\(srgb[^)]*\)/g)??[]).map(paint),
             background:paint(s.backgroundColor),width:r.width,height:r.height};
@@ -162,7 +162,9 @@ it("keeps text field focus neutral across themes and gives workspace search one 
                 ],onPick:()=>{},onBrowse:()=>{},onClear:()=>{}}}/>
             </div></div>)),
           focusTrigger:()=>document.querySelector('.composer-ws').focus(),
-          snap:(selector='#tested-field')=>{
+          // With reduced motion a change still passes through one frame of a transition: what is measured is where it ends.
+          snap:async(selector='#tested-field')=>{
+            await Promise.all(document.getAnimations().filter(change=>change instanceof CSSTransition).map(change=>change.finished.catch(()=>{})));
             const field=document.querySelector(selector);
             return {focused:document.activeElement===field,visible:field.matches(':focus-visible'),value:field.value??field.textContent,
               field:surface(field),wrapper:surface(field.closest('.provider-warning-controls')??field.parentElement)};

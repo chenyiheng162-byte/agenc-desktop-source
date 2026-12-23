@@ -29,6 +29,7 @@ import { READ_GAP_MS, rereadMs } from "./components/market/readPace.js";
 import { verifyFileBytes } from "./components/market/readDeliveryPart.js";
 import { dismissedWork, keepWorkCards, withWorkOutcomes, workNeedsAnswer, workSlot, type WorkCard } from "./components/market/workQuoteExpiry.js";
 import { keepUsdc } from "./components/market/lastUsdc.js";
+import { keptMarketPlace } from "./components/market/openJobsMemory.js";
 import { isWindowVisible, onWindowShown, onWindowVisibility } from "./windowVisibility.js";
 import { watchMarketScreen } from "./marketPresence.js";
 import { createReadGate, decisionWatched, PERSON_READ_GAP_MS, shownReadDue } from "./readGate.js";
@@ -1397,13 +1398,18 @@ export async function businessCall<M extends keyof BusinessMethods>(method: M, p
   return answer.result as BusinessMethods[M]["result"];
 }
 
-let selectedJob: import("../../shared/market.js").MarketJobLink | null = null;
+let selectedJob: import("../../shared/market.js").MarketNoticeLink | null = null;
 const JOB_OPEN = "agenc:market-focus-job";
 export function selectMarketJob(link: unknown) {
-  if (!link || typeof link !== "object" || !("role" in link) || (link.role !== "buying" && link.role !== "working") ||
+  if (link === "notifications") selectedJob = link;
+  else if (!link || typeof link !== "object" || !("role" in link) || (link.role !== "buying" && link.role !== "working") ||
       !("jobId" in link) || typeof link.jobId !== "string" || !link.jobId || link.jobId.length > 160) return;
-  selectedJob = {jobId: link.jobId, role: link.role};
+  else selectedJob = {jobId: link.jobId, role: link.role};
   window.dispatchEvent(new Event(JOB_OPEN));
+}
+/** A button in Jobs made a card that waits for a yes. It is in Notifications: go there, unless the person left Jobs meanwhile. */
+export function showMadeCard(made: boolean): void {
+  if (made && keptMarketPlace()?.place === "jobs") selectMarketJob("notifications");
 }
 export function followMarketJob(show: (link: NonNullable<typeof selectedJob>) => void) {
   const read = () => {if (selectedJob) {const link = selectedJob; selectedJob = null; show(link);}};

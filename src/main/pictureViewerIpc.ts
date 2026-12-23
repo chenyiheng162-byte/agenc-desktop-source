@@ -1,6 +1,7 @@
 import { app, dialog, ipcMain, type IpcMainInvokeEvent } from "electron";
 import { copyFile, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, join } from "node:path";
+import { mediaFiles } from "./mediaFiles.js";
 
 function requireViewer(event: IpcMainInvokeEvent): void {
   if (process.env.AGENC_DESKTOP_TIMELINE !== "1" || event.senderFrame !== event.sender.mainFrame) throw new Error("Picture unavailable.");
@@ -17,8 +18,10 @@ export function registerPictureViewerIpc() {
   ipcMain.handle("agenc:savePicture", async (event, source: string | Uint8Array, mime?: string) => {
     requireViewer(event);
     let name: string;
+    let file: string | null = null;
     if (typeof source === "string") {
-      if (!isAbsolute(source)) throw new Error("Picture unavailable.");
+      file = await mediaFiles.find(source, 0);
+      if (file === null) throw new Error("Picture unavailable.");
       name = basename(source);
     } else {
       const extension = mime?.match(/^image\/(png|jpeg|webp|gif)$/)?.[1];
@@ -29,7 +32,7 @@ export function registerPictureViewerIpc() {
     }
     const choice = await dialog.showSaveDialog({ title: "Save picture", defaultPath: join(app.getPath("downloads"), name) });
     if (choice.canceled || !choice.filePath) return false;
-    if (typeof source === "string") await copyFile(source, choice.filePath);
+    if (file !== null) await copyFile(file, choice.filePath);
     else await writeFile(choice.filePath, source);
     return true;
   });

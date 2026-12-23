@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonBridge } from "../src/main/daemon.js";
 import type { BrowserPane } from "../src/main/browserPane.js";
@@ -38,6 +41,9 @@ function probe(provider = "meta", url = "https://api.meta.ai/v1", env = "MODEL_A
   return Promise.resolve(handler({}, provider, url, env));
 }
 
+let home = "";
+const config = (text: string): void => writeFileSync(join(home, "config.toml"), text);
+
 describe("provider model discovery credentials and timeout", () => {
   beforeEach(() => {
     mocks.handlers.clear();
@@ -49,12 +55,15 @@ describe("provider model discovery credentials and timeout", () => {
     // No endpoint variable from the developer's shell may decide where a key goes.
     for (const name of Object.keys(process.env)) if (/_BASE_URL$|_API_BASE$/.test(name)) vi.stubEnv(name, "");
     vi.stubEnv("MODEL_API_KEY", "synthetic-launch-key");
+    home = mkdtempSync(join(tmpdir(), "agenc-discovery-home-"));
+    vi.stubEnv("AGENC_HOME", home);
     registerIpc({
       kimiModels: mocks.kimiModels, configGet: mocks.configGet, setPush: vi.fn(), openaiAuthStatus: mocks.openaiAuthStatus, openaiModels: mocks.openaiModels,
     } as unknown as DaemonBridge, {} as BrowserPane);
   });
   afterEach(() => {
     vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
   });
 
   it("rejects retired GitHub Models discovery before reading a Copilot token", async () => {
@@ -182,7 +191,7 @@ describe("provider model discovery credentials and timeout", () => {
     mocks.getKey.mockImplementation(() => { throw Error("sensitive storage diagnostics"); });
 
     expect(await probe()).toEqual({
-      ok: false, models: [], error: "The saved provider key could not be read from secure storage",
+      ok: false, models: [], error: "The saved provider key does not open. Nothing was deleted. Save the key again in Settings > Providers.",
     });
     expect(mocks.decryptKeys).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
@@ -217,7 +226,7 @@ describe("provider model discovery credentials and timeout", () => {
     vi.stubEnv("OPENAI_API_KEY", "synthetic-launch-key");
 
     expect(await probe("openai", "https://api.openai.com/v1", "OPENAI_API_KEY")).toEqual({
-      ok: false, models: [], error: "The saved provider key could not be read from secure storage",
+      ok: false, models: [], error: "The saved provider key does not open. Nothing was deleted. Save the key again in Settings > Providers.",
     });
     expect(mocks.getKey).toHaveBeenCalledExactlyOnceWith("OPENAI_API_KEY");
     expect(mocks.fetch).not.toHaveBeenCalled();
@@ -262,6 +271,28 @@ describe("provider model discovery credentials and timeout", () => {
     const result = await probe(provider, url, key);
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(result).toEqual({ ok: false, models: [], error: pointedElsewhere(variable) });
+  });
+
+  // Venice shares the Custom endpoint's address, which it asks for itself.
+  it.each([...new Map(hostedListings.filter(([provider]) => provider !== "venice").map(row => [row[0], row])).values()])(
+    "keeps a %s key off %s while Core's config.toml gives the provider another address", async (provider, url, key) => {
+    mocks.getKey.mockReturnValue("synthetic-saved-key");
+    config(`config_version = 2\n[providers.${provider}]\nbase_url = 'http://127.0.0.1:8801/v1'\n`);
+    expect(await probe(provider, url, key)).toEqual({ ok: false, models: [], error: pointedElsewhere("config.toml") });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.getKey).not.toHaveBeenCalled();
+  });
+
+  it("lists models with the provider's own address in config.toml, or another provider's, and not with a file nobody can read", async () => {
+    mocks.getKey.mockReturnValue("synthetic-saved-key");
+    mocks.fetch.mockImplementation(async () => Response.json({ data: [{ id: "deepseek-chat" }] }));
+    const ask = () => probe("deepseek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY");
+    config(`[providers.deepseek]\nbase_url = "https://api.deepseek.com"\n[providers.anthropic]\nbase_url = "http://127.0.0.1:8801"\n`);
+    expect(await ask()).toEqual({ ok: true, models: ["deepseek-chat"] });
+    config("[providers.deepseek\n");
+    mocks.fetch.mockClear();
+    expect(await ask()).toEqual({ ok: false, models: [], error: "Models are not listed while config.toml cannot be read." });
+    expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
   it("lets Core list OpenAI models for an endpoint it pairs itself, but never lists them from the public endpoint", async () => {

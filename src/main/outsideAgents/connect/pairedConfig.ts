@@ -18,6 +18,8 @@ export async function pairConfig(
   input: PairInput,
   bridge: BridgeCommand,
   userData: string,
+  /** What `bridge` starts it with (bridgeRuntime.ts), kept with the invitation; null where that never changed. */
+  bridgeMark: string | null = null,
 ) {
   if (
     !input ||
@@ -52,7 +54,7 @@ export async function pairConfig(
     answer.result as MethodResult<"connections.invite">;
   const file = join(directory, invitation.id + ".pair.json");
   try {
-    writeFileSync(file, JSON.stringify(invitation), {
+    writeFileSync(file, JSON.stringify({ ...invitation, ...(bridgeMark === null ? {} : { bridge: bridgeMark }) }), {
       flag: "wx",
       mode: 0o600,
     });

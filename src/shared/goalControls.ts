@@ -20,3 +20,9 @@ export function supportsGoalContinuation(version: string | null | undefined, cap
   return values["workflow.continuation.v1"] === true && methods !== null && typeof methods === "object"
     && !Array.isArray(methods) && (methods as Record<string, unknown>)["run.start"] === true;
 }
+
+/** Core refuses a run.start field it does not know, so it names this one by itself. */
+export function supportsGoalLightMode(capabilities: unknown): boolean {
+  return capabilities !== null && typeof capabilities === "object"
+    && (capabilities as Record<string, unknown>)["run.start.lightMode"] === true;
+}

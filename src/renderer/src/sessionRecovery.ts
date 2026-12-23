@@ -190,6 +190,8 @@ export function unansweredUserItem(
       // turn: it has no empty answer to retry, and Retry would send the goal
       // as a chat message.
       if (item.id.startsWith("goal-ask:")) return undefined;
+      // A message that was not sent says why on its own row, with its own Retry.
+      if (item.delivery === "failed" && item.failure !== undefined) return undefined;
       // A manual stop is an intentional end state, not an empty answer.
       // The marker is relative to this user, so an older stop cannot hide a
       // genuinely unanswered newer prompt.

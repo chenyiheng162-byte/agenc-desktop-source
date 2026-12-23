@@ -1,5 +1,5 @@
 /**
- * "Desktop is quitting for an update." A Market bridge an outside agent started runs from the app's own binary, so it
+ * "Desktop is quitting for an update." A Market bridge an outside agent started runs from the app's own bundle, so it
  * would hold the update's bundle swap for as long as that agent keeps it open. Desktop leaves this owner-only file
  * just before it quits for an update; an idle bridge sees it (once Desktop is gone, within 150 s) and exits. The next Desktop
  * removes the file when it publishes its socket.

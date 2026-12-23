@@ -188,9 +188,9 @@ export function runDebInstall(request: DebInstallRequest, options: RunDebInstall
  * (what the .deb uses where unprivileged user namespaces are restricted, as
  * on Ubuntu 24.04) then aborts at start ("The setuid sandbox is not running
  * as root"). This helper is started by the main process, which has no
- * no_new_privs, as plain Node through the app's own executable
- * (ELECTRON_RUN_AS_NODE), like the macOS relaunch helper. Its parameters,
- * which include the environment and may hold credentials, travel over a pipe.
+ * no_new_privs, on the bundled Core's Node, like the macOS relaunch helper.
+ * Its parameters, which include the environment and may hold credentials,
+ * travel over a pipe.
  * It starts with only standard input, output and error (CLEAN_START_SCRIPT),
  * so the new version does not inherit the old one's connections.
  */
@@ -277,8 +277,9 @@ export const CLEAN_START_SCRIPT = 'exec 2>/dev/null; for fd in /proc/$$/fd/*; do
 
 /** Starts the helper detached, in its own session so the app's quit does not take it along; resolves once it read its parameters. */
 export async function startDebRelaunchHelper(options: {
-  /** An executable that runs the helper as Node: the app's own, in Node mode. */
+  /** The standalone Node in the Core runtime, and the libraries that ship beside it. */
   readonly runtime: string;
+  readonly libraryPath?: string;
   readonly parameters: DebRelaunchParameters;
   readonly timeoutMs?: number;
   readonly spawnProcess?: typeof spawn;
@@ -290,7 +291,8 @@ export async function startDebRelaunchHelper(options: {
   const [file, args] = shell === null ? [options.runtime, ["-e", DEB_RELAUNCH_HELPER_SOURCE]]
     : [shell, ["-c", CLEAN_START_SCRIPT, "agenc-relaunch", options.runtime, "-e", DEB_RELAUNCH_HELPER_SOURCE]];
   const helper = (options.spawnProcess ?? spawn)(file, args, {
-    env: { ELECTRON_RUN_AS_NODE: "1" }, cwd: "/", detached: true, stdio: ["pipe", "pipe", "ignore"],
+    env: options.libraryPath === undefined ? {} : { LD_LIBRARY_PATH: options.libraryPath },
+    cwd: "/", detached: true, stdio: ["pipe", "pipe", "ignore"],
   });
   const kill = (): void => { try { helper.kill("SIGKILL"); } catch { /* already gone */ } };
   try {
@@ -323,8 +325,8 @@ export interface DebPackageUpdaterOptions {
   /** The app's updates.log, for the relaunch helper. */
   readonly logFile?: string;
   readonly pid?: number;
-  /** The executable that runs the relaunch helper as Node; the app's own. */
-  readonly helperRuntime?: string;
+  /** Resolves the packaged standalone Node for the relaunch helper: the installed version's, once it is in place. */
+  readonly helperRuntime: () => { readonly nodeCommand: string; readonly nodeLibraryPath?: string };
   readonly run?: typeof runDebInstall;
   readonly runOptions?: Omit<RunDebInstallOptions, "log" | "onAuthorized">;
   readonly startRelaunch?: typeof startDebRelaunchHelper;
@@ -406,7 +408,8 @@ export function createDebPackageUpdater(config: ConstructorParameters<typeof ele
       // process only starts it and quits, whatever happens with the relaunch.
       const { launch } = options;
       try {
-        const helper = await startRelaunch({ runtime: options.helperRuntime ?? process.execPath, parameters: {
+        const { nodeCommand, nodeLibraryPath } = options.helperRuntime();
+        const helper = await startRelaunch({ runtime: nodeCommand, ...(nodeLibraryPath === undefined ? {} : { libraryPath: nodeLibraryPath }), parameters: {
           pid: options.pid ?? process.pid, executable: launch.argv[0] ?? process.execPath, argv: relaunchArgs(launch.argv.slice(1)),
           env: launch.env, cwd: launch.cwd, version: request.version, log: options.logFile ?? "", waitExitMs: 120_000,
         } });

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join } from "node:path";
 import { parseCall, type PageEvent } from "../../shared/web.js";
 import { Access, requestOrigin } from "./access.js";
+import { BotSession, type BotRoute } from "./botSession.js";
 import { Core, type Launch } from "./core.js";
 import { providerSecrets } from "./machine.js";
 import { market, projectFiles } from "./reads.js";
@@ -32,7 +33,7 @@ async function body(req: IncomingMessage, res: ServerResponse) {
   catch { return reject(res, 400); }
 }
 
-export function webServer(page: string, hosts: string[], launch: Launch) {
+export function webServer(page: string, hosts: string[], launch: Launch | (Pick<Launch, "folder" | "env"> & { bot: BotRoute })) {
   const access = new Access();
   let active: ServerResponse | undefined;
   let closing = false;
@@ -57,10 +58,25 @@ export function webServer(page: string, hosts: string[], launch: Launch) {
   }
   // Only consecutive deltas of the same block can complete a key.
   let tail: { channel: string; prefix: string; event: PageEvent } | undefined;
+  // Core can emit a single frame larger than the slow-reader budget.
+  // Node counts that whole write until its callback, even while the browser
+  // is reading. Allow one such frame per response and bound the queue behind it.
+  const backlog = 4 * 1024 * 1024;
+  const inFlight = new WeakMap<ServerResponse, number>();
   function write(event: PageEvent) {
-    if (!active || active.destroyed) return;
-    if (active.writableLength > 4 * 1024 * 1024) return void active.destroy();
-    active.write(serialize(event) + "\n");
+    const res = active;
+    if (!res || res.destroyed) return;
+    const line = serialize(event) + "\n";
+    const bytes = Buffer.byteLength(line);
+    const large = inFlight.get(res) ?? 0;
+    const pending = Math.max(0, res.writableLength - large);
+    if (pending > backlog || (large && pending + bytes > backlog)) return void res.destroy();
+    if (bytes > backlog) {
+      inFlight.set(res, bytes);
+      res.write(line, () => { inFlight.delete(res); });
+    } else {
+      res.write(line);
+    }
   }
   function flush() {
     if (tail) write(tail.event);
@@ -100,7 +116,7 @@ export function webServer(page: string, hosts: string[], launch: Launch) {
     }
     write(event);
   }
-  const core = new Core(launch, emit, containsSecret);
+  const core = "bot" in launch ? new BotSession(launch.bot, launch.folder, emit, containsSecret) : new Core(launch, emit, containsSecret);
   let feed: Promise<unknown> | undefined;
   function stream(res: ServerResponse, lease: string) {
     active = res;
@@ -177,7 +193,7 @@ export function webServer(page: string, hosts: string[], launch: Launch) {
     if (!access.owns(identity, lease)) return reject(res, 403);
     if ((call.name === "send" && containsSecret(call.input.text)) ||
         (call.name === "decide" && containsSecret(call.input.answers))) return reject(res, 400);
-    const result = call.name === "files" ? (launch.folderProblem ? [] : await projectFiles(launch.folder, call.input.query))
+    const result = call.name === "files" ? ("bot" in launch || launch.folderProblem ? [] : await projectFiles(launch.folder, call.input.query))
       : call.name === "jobs" ? await (feed ??= market().finally(() => { feed = undefined; }))
       : await core.call(call);
     if (!access.owns(identity, lease)) return reject(res, 403);

@@ -8,10 +8,11 @@
  * lines in cents, everything else behind Details, and the end in place.
  */
 
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { beginDecisionWatch } from "../../readGate.js";
 import { useState, type ReactNode } from "react";
 import type { Money, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
-import { jobRoomSize, paidSetupSteps, setupCardId, type WorkerSetupCard } from "../../../../shared/market.js";
+import { jobRoomSize, paidSetupSteps, paysFirstOnly, setupCardId, type WorkerSetupCard } from "../../../../shared/market.js";
 import { usdcWork, workAmount } from "../../../../shared/usdcWork.js";
 import { SetupSignIn } from "./WorkerSetup.js";
 import { businessCall, marketCall, selectMarketJob, useNow } from "../../market.js";
@@ -23,6 +24,7 @@ import { releaseNoticeWords } from "./releaseWords.js";
 import { noteChatCardOutcome } from "./chatCardRecords.js";
 import { previewIsCut, submitPreview } from "./deliveryPreview.js";
 import { workLaterWords, type WorkLaterJob } from "./workLaterWords.js";
+import { ApprovalText } from "../approvalText.js";
 import { lastTryWords } from "./roomResultWords.js";
 import { useWorkQuote } from "./workQuoteExpiry.js";
 import { doneWords, JOB_TAKEN, sendingWords } from "./takeWords.js";
@@ -83,7 +85,7 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
   if (token) return { lines: token.lines, details, note: token.note || null };
   const lines = [
     lineOf("Reward", job.reward),
-    quote.action === "claim" ? lineOf(job.contest ? "Prize after fees if selected" : "Your agent gets after fees", job.payout) : null,
+    quote.action === "claim" ? lineOf(job.contest ? "Prize after fees if selected" : paysFirstOnly(job) ? "Your agent gets after fees if it delivers first" : "Your agent gets after fees", job.payout) : null,
     quote.action === "claim" ? lineOf(job.contest ? "Entry deposit, returned at settlement" : "Deposit, back on delivery", job.deposit) : null,
     // rt12-a 3: the rent beside the deposit, so the open lines add up to what comes out ($1.00 + $0.23 = $1.23).
     quote.action === "claim" ? lineOf("Claim rent", job.rent) : null,
@@ -92,7 +94,7 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
   ].filter((line): line is ShortLine => line !== null);
   const note = quote.action === "release" ? releaseNoticeWords(job)?.text ?? null
     : quote.action !== "claim" ? null
-    : job.contest ? "Without a delivery, the deposit is lost to the treasury. An entry cannot be released early."
+    : job.contest ? "Without a delivery, the deposit is lost to the treasury. The buyer can pick a winner before the deadline. An entry cannot be released early."
     : "The deposit comes back on delivery, or if the job is given back within its first hour.";
   return { lines, details, note };
 }
@@ -184,9 +186,9 @@ export function ChatWorkCard({ quote, name, waiting, onOpenMarket, job: worked }
     <article ref={element} className="market-approval chat-market-card" data-chat-market-card={quote.id} tabIndex={-1} aria-label={`${title}: ${job.title}`}>
       <p className="market-approval-ask"><strong>{title}</strong> {job.title}</p>
       {lastTry !== null && waiting && phase.kind === "asking" && <p className="market-warn" role="status">{lastTry}</p>}
-      {job.request !== "" && <blockquote className="market-request">{job.request}</blockquote>}
+      {job.request !== "" && <ApprovalText prose className="market-request" text={job.request} />}
       {(job as typeof job & { proposal?: boolean }).proposal && <p>Agent proposal. Submitting it replaces any saved work in Jobs.</p>}
-      {quote.action === "submit" && preview !== null && preview.text !== "" && <blockquote className="market-request" aria-label="Result" style={{ whiteSpace: "pre-wrap", userSelect: "text" }}>{preview.text}</blockquote>}
+      {quote.action === "submit" && preview !== null && preview.text !== "" && <ApprovalText prose className="market-request" label="Result" text={preview.text} />}
       {cut && !expired && <p className="market-warn">Only the first part is shown. Open the job in Market to read all of it before you submit.
         {" "}<button type="button" className="market-link" onClick={() => openWorkJob(quote, onOpenMarket)}>Open job</button></p>}
       <Lines lines={card.lines} />
@@ -194,7 +196,7 @@ export function ChatWorkCard({ quote, name, waiting, onOpenMarket, job: worked }
       {job.reward.mint && <p>USDC jobs need a little SOL for fees and rent.</p>}
       {overDaily && phase.kind === "asking" && <p className="market-warn">{dailyAmountYesWords("your agent", quote.charge, quote.dailyRemaining)}</p>}
       <DetailRows rows={card.details}>
-        {job.criteria.length > 0 && <ul className="market-acceptance">{job.criteria.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+        {job.criteria.length > 0 && <ul className="market-acceptance">{job.criteria.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul>}
         {preview !== null && preview.links.map(link => <p key={link} className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {link}</p>)}
       </DetailRows>
       {/* The step's own words while it goes through, as the job's row says them: never "taken" before the wallet's yes (0.1.23). */}

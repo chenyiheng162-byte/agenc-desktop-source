@@ -9,7 +9,9 @@
  * with a Retry. Never a grey button and one static line.
  */
 
+import { plainName, shownWords } from "../../../../shared/strangersWords.js";
 import { jobTitle } from "../../../../shared/jobTitle.js";
+import { MarketBoundary } from "./MarketBoundary.js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApprovalView, JobView, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 import { setupCardId, type MarketOfferAsk, type WorkerSetupCard } from "../../../../shared/market.js";
@@ -18,13 +20,15 @@ import { MarketError, readOfferOutcome, servicePaymentNote, useNow } from "../..
 import { approvalButton, CardReadyNote, hireMovesNow, RestartMarket, useCardGuard } from "./parts.js";
 import { MarketTicker } from "./MarketTicker.js";
 import {
-  chatOfCard, doneWords, elapsedWords, plannedSteps, POST_LIMIT_WORDS, requiredFileSettlementNote, shortApprovalCard, shortOfferCard, SLOW_STEP_MS, type ShortCard,
+  briefReviewNote, chatOfCard, doneWords, elapsedWords, plannedSteps, POST_LIMIT_WORDS, requiredFileSettlementNote, shortApprovalCard, shortOfferCard, SLOW_STEP_MS, unpricedNote, type ShortCard,
 } from "./chatCardWords.js";
 import { approvalCardKey, liveApproval } from "./chatCardLive.js";
 import { offerUnpriced } from "./offerUnpriced.js";
 import { ChatSetupCard, ChatWorkCard } from "./ChatWorkCards.js";
 import { approvalResult, chatCardRecords, chatCardRecordWords, marketAnswer, marketAnswerWords, noteChatCard, noteChatCardAway, noteChatCardOutcome, noteWorkJobs } from "./chatCardRecords.js";
 import { dismissedWork, workSlot } from "./workQuoteExpiry.js";
+import { readableText } from "../../../../shared/exactText.js";
+import { ApprovalText } from "../approvalText.js";
 import { workJobId, workLaterWords } from "./workLaterWords.js";
 import { buyerLaterWords } from "./buyerLaterWords.js";
 import { noteBuyerCardJob, noteBuyerJobs } from "./chatCardRecords.js";
@@ -157,7 +161,7 @@ const RECORD_REQUEST_WORDS = 12;
 
 /** The request's own words, short and without its end mark: "One short sentence about the sea". */
 export function recordRequestWords(request: string | null | undefined): string | null {
-  const text = (request ?? "").replace(/\s+/gu, " ").trim();
+  const text = plainName(request ?? "");
   if (text === "") return null;
   const words = text.split(" ");
   const cut = words.length > RECORD_REQUEST_WORDS ? `${words.slice(0, RECORD_REQUEST_WORDS).join(" ").replace(/[.,;:!?]+$/u, "")}...` : text.replace(/[.!?]+$/u, "");
@@ -201,7 +205,11 @@ export function messageKey(id: string): string {
   return id.replace(/^(?:user|message)-/, "");
 }
 
-export function ChatMarketCards({ sessionId, at, last = false, userIds, latestUserId }: {
+export function ChatMarketCards(props: ChatMarketCardsProps): ReactNode {
+  return <MarketBoundary what="A card of Market" of={useContext(MarketChatCardsContext)}><CardsOfChat {...props} /></MarketBoundary>;
+}
+
+interface ChatMarketCardsProps {
   readonly sessionId: string;
   readonly at?: string | null;
   readonly last?: boolean;
@@ -209,7 +217,9 @@ export function ChatMarketCards({ sessionId, at, last = false, userIds, latestUs
   readonly userIds?: readonly string[];
   /** The newest user message: a card seen first now belongs to its turn. */
   readonly latestUserId?: string | null;
-}): ReactNode {
+}
+
+function CardsOfChat({ sessionId, at, last = false, userIds, latestUserId }: ChatMarketCardsProps): ReactNode {
   const cards = useContext(MarketChatCardsContext);
   // A card stays where it was after its request leaves the queue, so its end ("Live", or what went wrong) is read here.
   const [kept, setKeptState] = useState<KeptCards>(() => keptCards.get(sessionId) ?? { session: sessionId, offers: [], approvals: [] });
@@ -531,7 +541,7 @@ export function ChatOfferCard({ ask, waiting, onDecide, onOpenMarket }: {
   return (
     <article className="market-approval chat-market-card" data-chat-market-card={ask.id} tabIndex={-1} aria-label={`${ask.agentName} ${OFFER_ASKS[ask.kind](ask.name)}`}>
       <p className="market-approval-ask"><strong>{ask.agentName}</strong> {OFFER_ASKS[ask.kind](ask.name)}</p>
-      <blockquote className="market-request">{ask.description}</blockquote>
+      <ApprovalText prose className="market-request" text={ask.description} />
       <ShortFigures card={card} />
       {ask.roomSetup && <p className="market-muted">{ask.roomSetup.downloadBytes > 0 ? "Downloads the job room once. " : ""}Paid hires run in a sealed job room, away from your files.{ask.roomSetup.switchOn ? " Turns on Take jobs for this computer." : ""}</p>}
       {ask.funding?.approvalText != null && phase.kind === "asking" && <p className="market-warn">{ask.funding.approvalText}</p>}
@@ -595,8 +605,10 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
   const card = shortApprovalCard(approval, hireMovesNow(approval));
   const paymentNote = servicePaymentNote(approval);
   const fileNote = waiting ? requiredFileSettlementNote(approval) : null;
+  const reviewNote = waiting ? briefReviewNote(approval) : null;
+  const priceNote = waiting ? unpricedNote(approval) : null;
   const service = approval.service;
-  const what = service === null ? `wants to post a ${approval.contestCosts ? "contest" : "request"}` : `wants to hire ${service.name}`;
+  const what = service === null ? `wants to post a ${approval.contestCosts ? "contest" : "request"}` : `wants to hire ${readableText(service.name)}`;
   const priced = approvalButton(approval, phase.kind === "failed" ? "Retry" : "Approve");
   const steps = [service === null ? "Posting the request" : `Hiring ${service.name}`];
   const answer = async (approve: boolean): Promise<void> => {
@@ -630,13 +642,15 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
   return (
     <article className="market-approval chat-market-card" data-chat-market-card={approval.id} tabIndex={-1} aria-label={`${approval.agentName} ${what}`}>
       <p className="market-approval-ask"><strong>{approval.agentName}</strong> {what}</p>
-      <blockquote className="market-request">{approval.request}</blockquote>
+      <ApprovalText prose className="market-request" text={approval.request} />
       <ShortFigures card={card} />
+      {priceNote && <p className="market-muted">{priceNote}</p>}
       {paymentNote && <p className="market-muted">{paymentNote}</p>}
       {fileNote && <p className="market-warn">{fileNote}</p>}
+      {reviewNote && <p className="market-warn">{reviewNote}</p>}
       {approval.contestOverBudget && <p className="market-warn">This is more than the agent may still spend today. Your yes allows it once.</p>}
       {waiting && approval.spendLimitExceeded && <p className="market-warn">{POST_LIMIT_WORDS}</p>}
-      <Details card={card}>{approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}</Details>
+      <Details card={card}>{approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul> : null}</Details>
       {phase.kind === "working" && <Steps steps={steps} current={0} since={phase.since} />}
       {phase.kind === "done" && <p className="chat-market-done" role="status">{later ?? phase.words} <button type="button" className="market-link" onClick={onOpenMarket}>Follow it in Market</button></p>}
       {phase.kind === "failed" && <p className={waiting ? "market-error" : "market-muted"} role={waiting ? "alert" : undefined}>{phase.message}</p>}

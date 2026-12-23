@@ -11,9 +11,10 @@
 import { isOutsideChatId } from "../../../shared/outsideAgents.js";
 import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { exactText, readableText, spellOutHidden } from "../../../shared/exactText.js";
 import { approvalPath } from "./approvalPath.js";
+import { ApprovalText, approvalSubject, approvalTerms } from "./approvalText.js";
 import { Markdown } from "./Markdown.js";
-import { summarizeToolInput } from "../deniedAction.js";
 
 import { useComposerAnchoredBox } from "./composerSheet.js";
 import { planApprovalOf, planFileName, planPreview } from "./planApproval.js";
@@ -26,7 +27,7 @@ import type {
   PermissionDecisionPayload,
 } from "../../../shared/types.js";
 import { subAgentRequestTitle } from "../../../shared/subAgentApproval.js";
-import { isDefaultPermissionReason, toolDisplayName, withPlainToolName } from "../../../shared/toolNames.js";
+import { asksAboutFileWrites, isDefaultPermissionReason, isKnownTool, toolDisplayName, wholeReason, withPlainToolName } from "../../../shared/toolNames.js";
 import { coreSessionChoice, coreSessionGrant } from "../coreSessionGrant.js";
 
 export function describeInput(input: unknown): string | null {
@@ -59,7 +60,7 @@ function lineCountOf(text: string): number {
  * malformed preview) still warns rather than reading as safe by omission.
  * Edit-style tools never carry one: their input already shows the change.
  */
-function fileWriteStatus(
+export function fileWriteStatus(
   toolName: string | undefined,
   preview: PendingPermission["fileWritePreview"],
   inline: boolean,
@@ -74,6 +75,29 @@ function fileWriteStatus(
   if (preview.kind === "unavailable") return `Could not read the current file: ${preview.reason}`;
   const lines = lineCountOf(preview.content);
   return `Overwrites an existing file (${lines} ${lines === 1 ? "line" : "lines"}).`;
+}
+
+/** Core's sentence for a wider run, which the agent's own words follow. They are said to be the agent's, never the app's. */
+const AGENT_ADDS = /^((?:Run outside the sandbox|Allow extra sandbox permissions|Allow network access) for this command(?:; workspace limits remain)?\.) (?!This permission is separate from approval)(?=\S)/;
+
+/**
+ * The request's own reason. Core's often only restates which tool asked ("Permission required to use exec_command"): the
+ * heading says it, the chip names it, so that one is left out.
+ */
+export function statedReason(permission: Pick<PendingPermission, "reason" | "toolName">, subject: string | null): string | null {
+  const reason = permission.reason?.trim();
+  return reason && !/^tool requires user interaction\.?$/i.test(reason) && !isDefaultPermissionReason(reason, permission.toolName)
+    && reason !== subject?.trim() ? readableText(withPlainToolName(reason, permission.toolName)).replace(AGENT_ADDS, "$1 The agent says: ") : null;
+}
+
+/** The call says something about itself that a card can show or leave out. */
+function hasArguments(input: unknown): boolean {
+  return typeof input === "string" ? input.trim().length > 0 : input !== null && typeof input === "object" && Object.keys(input).length > 0;
+}
+
+/** Codex names the files of a change in `paths`, which the inline card lists. */
+function namesPaths(input: unknown): boolean {
+  return input !== null && typeof input === "object" && Array.isArray((input as { paths?: unknown }).paths);
 }
 
 const stroke = {
@@ -130,13 +154,18 @@ const ONCE_ONLY_CHOICES: readonly Choice[] = PERMISSION_CHOICES
   .filter(choice => choice.decision.behavior === "deny" || choice.decision.scope === "once")
   .map(choice => ({ ...choice, shortcut: choice.decision.behavior === "deny" ? 2 : 1 }));
 
+const DENY_ONLY_CHOICES: readonly Choice[] = ONCE_ONLY_CHOICES
+  .filter(choice => choice.decision.behavior === "deny").map(choice => ({ ...choice, shortcut: 1 }));
+
 /** The answers a card offers, named for where the request came from. */
 export function permissionChoicesFor(
-  permission: Pick<PendingPermission, "goalRun"> & { readonly sessionId?: string },
+  permission: Pick<PendingPermission, "goalRun" | "onceOnly" | "cannotAllow"> & { readonly sessionId?: string },
 ): readonly Choice[] {
+  if (permission.cannotAllow === true) return DENY_ONLY_CHOICES;
   // The person's own Claude Code or Codex asks: Desktop answers that one
   // request and grants nothing beyond what the CLI's own settings would.
-  if (isOutsideChatId(permission.sessionId)) return ONCE_ONLY_CHOICES;
+  // The same for an agent's words to other people, wherever they are asked for.
+  if (permission.onceOnly === true || isOutsideChatId(permission.sessionId)) return ONCE_ONLY_CHOICES;
   return permission.goalRun !== undefined ? GOAL_RUN_CHOICES : PERMISSION_CHOICES;
 }
 
@@ -182,11 +211,11 @@ const PlanText = memo(function PlanText({
     <>
       {/* A plan is read, not browsed: its links show their target and never open,
           and math, charts and diagrams show their whole source. */}
-      <Markdown text={preview.formatted} inertLinks literalRich />
+      <Markdown text={readableText(preview.formatted)} inertLinks literalRich />
       {preview.plain.length > 0 && (
         <>
           <p className="plan-sheet-note">The rest of the plan is shown as plain text.</p>
-          <pre className="plan-sheet-plain">{preview.plain}</pre>
+          <pre className="plan-sheet-plain">{readableText(preview.plain)}</pre>
         </>
       )}
       {preview.hidden > 0 && (
@@ -249,9 +278,13 @@ export function PermissionDialog({
   ) => void;
 }): ReactNode {
   const present = (node: ReactNode, host: HTMLElement | undefined): ReactNode => inline ? node : createPortal(node, host!);
+  const subject = approvalSubject(permission.input);
   // An overwrite opens its preview by default: seeing it must not require a
-  // click, since "Allow once" is reachable without ever opening Details.
-  const opensByDefault = (): boolean => !inline && permission.fileWritePreview?.kind === "existing";
+  // click, since "Allow once" is reachable without ever opening Details. So
+  // does a call the card itself cannot put into words: a tool it does not
+  // know, or one whose input names nothing it shows.
+  const opensByDefault = (): boolean => !inline && permission.fileWritePreview?.kind === "existing"
+    || hasArguments(permission.input) && (!isKnownTool(permission.toolName ?? "") || subject === null && !changePreview && !namesPaths(permission.input));
   const [showInput, setShowInput] = useState(opensByDefault);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -270,10 +303,8 @@ export function PermissionDialog({
     return describeInput(Object.fromEntries(Object.entries(permission.input).filter(([key]) =>
       key !== "__agencSessionAllowedRoots" && key !== "__agencSessionAllowedRootsSig")));
   }, [permission.input, inline]);
-  // Command chains stay intact. CSS clips the one-line preview; the full
-  // input is available in the disclosure before the user makes a decision.
-  const inputSummary = summarizeToolInput(permission.input);
-  const summary = inputSummary === pathInPreview ? null : inputSummary;
+  // The whole command, file or address, never clipped: the yes is about all of it.
+  const summary = subject === pathInPreview ? null : subject;
   const writeStatus = fileWriteStatus(permission.toolName, permission.fileWritePreview, inline === true);
   const questions = askQuestionsOf(permission);
   const current = questions[step];
@@ -283,13 +314,9 @@ export function PermissionDialog({
   // whose it is, or it reads as the parent asking for something it never ran.
   const subAgentTitle = subAgentRequestTitle(permission);
   const reason = permission.reason?.trim();
-  // Core's own reason often only restates which tool asked ("Permission
-  // required to use exec_command"): the heading says it, the chip names it.
   const duplicateJobReason = inline && permission.jobWorktree && reason?.startsWith("AgenC requested permissions to write ")
     && reason.endsWith("but you haven't granted it yet.") && (pathInPreview || permission.toolName === "apply_patch");
-  const meaningfulReason = reason && !duplicateJobReason && !/^tool requires user interaction\.?$/i.test(reason)
-    && !isDefaultPermissionReason(reason, permission.toolName) && reason !== summary
-    ? withPlainToolName(reason, permission.toolName) : null;
+  const meaningfulReason = duplicateJobReason ? null : statedReason(permission, summary);
 
   useEffect(() => {
     setShowInput(opensByDefault());
@@ -374,13 +401,13 @@ export function PermissionDialog({
       <div
         ref={sheetRef}
         className="perm-sheet ask-sheet"
-        {...(inline ? { role: "group", "aria-label": current?.question } : {})}
+        {...(inline ? { role: "group", "aria-label": readableText(current.question) } : {})}
         style={inline || box === null ? undefined : { ...box, position: "fixed" }}
       >
         <div className="perm-sheet-head">
           {(!inline || !current.header) && <span className="perm-sheet-target">Question</span>}
           {current.header !== undefined && (
-            <span className="perm-sheet-reason">{current.header}</span>
+            <span className="perm-sheet-reason">{readableText(current.header)}</span>
           )}
           {questions.length > 1 && (
             <span className="ask-pager">
@@ -388,7 +415,7 @@ export function PermissionDialog({
             </span>
           )}
         </div>
-        <div className="ask-question">{current.question}</div>
+        <div className="ask-question">{readableText(current.question)}</div>
         {(current.options ?? []).map((option, index) => (
           <button
             key={option.label}
@@ -400,12 +427,12 @@ export function PermissionDialog({
             onClick={() => (isMulti ? togglePicked(index) : answerWith(option.label))}
           >
             <span className="perm-choice-icon ask-index" aria-hidden={inline || undefined}>{index + 1}</span>
-            <span className="perm-choice-label">{option.label}</span>
+            <span className="perm-choice-label">{readableText(option.label)}</span>
             {option.description !== undefined && (
-              <span className="perm-choice-hint">{option.description}</span>
+              <span className="perm-choice-hint">{readableText(option.description)}</span>
             )}
             {option.preview !== undefined && (
-              <pre className="perm-choice-preview">{option.preview}</pre>
+              <pre className="perm-choice-preview">{exactText(option.preview)}</pre>
             )}
           </button>
         ))}
@@ -426,7 +453,7 @@ export function PermissionDialog({
           {/* An agent that takes only its options (Codex's isOther false) gets no box for own words. */}
           {current.isOther !== false && <input
             type="text"
-            aria-label={inline ? `Answer to ${current.question}` : undefined}
+            aria-label={inline ? `Answer to ${readableText(current.question)}` : undefined}
             placeholder="or type your own answer"
             value={freeText}
             onChange={(event) => setFreeText(event.target.value)}
@@ -555,10 +582,12 @@ export function PermissionDialog({
     : summary !== null && (summary === inputRecord.file_path || summary === inputRecord.path) ? approvalPath(summary, cwd) : summary;
   const visibleSummary = inline ? changePreview ? null : location : summary;
   const repeatedTarget = inline && (location || changePreview) && /^AgenC requested permissions .*but you haven't granted it yet\.?$/is.test(reason ?? "");
-  const unknownMcpTarget = inline && /^Approve only if you trust this tool to perform no filesystem writes\. AgenC cannot determine write targets for MCP tool "[^"]+" on server "[^"]+"\. Allow once approves this call; allow for session approves this tool's calls for this session\. The current filesystem and network sandbox stays enabled\.?$/i.test(reason ?? "");
+  const unknownMcpTarget = inline && asksAboutFileWrites(reason ?? "");
+  const whole = wholeReason(permission);
   const visibleReason = unknownMcpTarget ? "Write targets unknown" : repeatedTarget ? null : meaningfulReason;
+  const terms = approvalTerms(permission.input, cwd, permission.toolName);
   const outside = isOutsideChatId(permission.sessionId) || isOutsideChatId(permission.subAgent?.sessionId);
-  const availableChoices = onceOnly ? ONCE_ONLY_CHOICES : inline && outside
+  const availableChoices = permission.cannotAllow === true ? permissionChoicesFor(permission) : onceOnly ? ONCE_ONLY_CHOICES : inline && outside
     ? permission.allowsChatScope ? PERMISSION_CHOICES : ONCE_ONLY_CHOICES
     : permissionChoicesFor(permission);
   const allowed = [...availableChoices];
@@ -597,14 +626,16 @@ export function PermissionDialog({
           <span className="permission-request-tool" title={permission.toolName}>{toolDisplayName(permission.toolName)}</span>
         )}
       </div>
-      {visibleSummary !== null && <div id={summaryId} className="permission-request-summary" title={visibleSummary}>{visibleSummary}</div>}
-      {visibleReason !== null && <p className="permission-request-reason" title={visibleReason}>{visibleReason}</p>}
+      {visibleSummary !== null && <ApprovalText id={summaryId} text={visibleSummary} />}
+      {terms.map(term => <p key={term} className="permission-request-term">{term}</p>)}
+      {whole !== undefined ? <p className="permission-request-words">{readableText(whole)}</p>
+        : visibleReason !== null && <p className="permission-request-reason" title={visibleReason}>{visibleReason}</p>}
       {/* Always visible, never only inside the collapsed Details below: an
           overwrite must not be approvable without this on screen. */}
       {inline && fileWrite && preview?.kind !== "missing" && preview?.kind !== "existing" && !permission.existingWriteTarget && <p className="permission-request-write-status">May overwrite existing contents</p>}
       {inline && preview?.kind === "unavailable" && <p className="permission-request-write-status">{preview.reason}</p>}
       {(!inline || !fileWrite) && writeStatus !== null && <p className="permission-request-write-status">{writeStatus}</p>}
-      {inline && typeof inputRecord.grantRoot === "string" && <div className="permission-request-summary">Write access: {approvalPath(inputRecord.grantRoot, cwd)}</div>}
+      {inline && typeof inputRecord.grantRoot === "string" && <div className="permission-request-summary">Write access: {spellOutHidden(approvalPath(inputRecord.grantRoot, cwd))}</div>}
       {changePreview}
       {input !== null && (!inline || showInput) && <div id={inputId} className={`perm-sheet-drawer ${showInput ? "open" : ""}`} aria-hidden={!showInput} inert={!showInput}>
         <div>
@@ -613,11 +644,11 @@ export function PermissionDialog({
           {permission.fileWritePreview?.kind === "existing" && (
             <div className="perm-sheet-file-preview">
               <div className="perm-sheet-file-preview-label">Current content</div>
-              <pre className="perm-sheet-input perm-sheet-file-preview-body">{permission.fileWritePreview.content}</pre>
+              <pre className="perm-sheet-input perm-sheet-file-preview-body">{exactText(permission.fileWritePreview.content)}</pre>
             </div>
           )}
           {unknownMcpTarget && <p>{reason}</p>}
-          <pre className="perm-sheet-input">{input}</pre>
+          <pre className="perm-sheet-input">{exactText(input)}</pre>
         </div>
       </div>}
       <div className="permission-request-footer">

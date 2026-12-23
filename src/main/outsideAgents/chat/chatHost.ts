@@ -54,6 +54,7 @@ import type { TurnEnd, WireChatTurn, WirePart } from "../../../shared/chatTurn.j
 import { OutsideTurnBuilder } from "./turnBuilder.js";
 import { builtinLogin, type TerminalLogin } from "../signIn.js";
 import { agentTitle } from "../../../shared/chatTitle.js";
+import { hideCredentials } from "../../logRedaction.js";
 
 export { OUTSIDE_SESSION_PREFIX };
 
@@ -323,6 +324,12 @@ export class OutsideChatHost {
 
   chats(): OutsideChatInfo[] {
     return this.#visibleChats().map(chat => ({ sessionId: chat.stored.sessionId, harness: chat.stored.harness }));
+  }
+
+  /** The folders Claude Code already ran in for one of these chats. */
+  claudeFolders(): string[] {
+    return [...this.#chats.values()].filter(({ stored }) => stored.harness === "claude-code" && stored.agentSessionId !== null)
+      .map(({ stored }) => stored.cwd);
   }
 
   owns(sessionId: unknown): boolean {
@@ -1057,9 +1064,11 @@ export class OutsideChatHost {
     if (pending === undefined) return false;
     const chat = this.#chats.get(pending.sessionId);
     // The plan sheet's "No, keep planning" is sent as an allow that revises: for the agent it is a no.
-    const answer = decision.behavior === "allow" && decision.exitPlan?.action !== "revise" ? "allow" : "deny";
+    // A card that offers no yes gets none, whatever the window sends, and the agent hears why.
+    const cannotAllow = pending.permission.cannotAllow === true;
+    const answer = decision.behavior === "allow" && !cannotAllow && decision.exitPlan?.action !== "revise" ? "allow" : "deny";
     chat?.turn?.answers.set(pending.askId, answer);
-    const feedback = pending.permission.toolName === "ExitPlanMode" && decision.behavior === "allow"
+    const feedback = cannotAllow ? pending.permission.reason : pending.permission.toolName === "ExitPlanMode" && decision.behavior === "allow"
       && decision.exitPlan?.action === "revise" ? decision.exitPlan.feedback : undefined;
     const sessionApproval = answer === "allow" && decision.behavior === "allow" && decision.scope === "session" && pending.permission.allowsChatScope;
     let answers: Record<string, string> | undefined;
@@ -1076,7 +1085,11 @@ export class OutsideChatHost {
     }
     if (answer === "allow" && chat !== undefined && pending.permission.toolName === "ExitPlanMode" && chat.engine !== null) this.#leavePlan(chat);
     const answered = chat?.engine?.answer(pending.askId, sessionApproval ? "allow-session" : answer, feedback, answers) ?? false;
-    if (!answered) this.#closePending(pendingId, { behavior: "deny", reason: "The agent no longer waits for this." });
+    if (!answered) {
+      // The agent went or withdrew the ask first: nobody heard this answer, so the turn keeps none.
+      chat?.turn?.answers.delete(pending.askId);
+      this.#closePending(pendingId, { behavior: "deny", reason: "This request is no longer active." });
+    }
     return answered;
   }
 
@@ -1294,6 +1307,8 @@ export class OutsideChatHost {
           operationId: turn.operationId, clientMessageId: turn.clientMessageId, turnId: turn.turnId,
           toolName: event.toolName, permissions: [],
           ...(this.#options.timeline && event.allowsChatScope && (!claudeFile || knownTarget) ? { allowsChatScope: true } : {}),
+          ...(event.onceOnly ? { onceOnly: true } : {}),
+          ...(event.cannotAllow ? { cannotAllow: true } : {}),
           ...(event.toolName === "Write" ? target : {}),
           ...(event.input !== undefined ? { input: event.input } : {}),
           // A plan to approve (Claude Code's ExitPlanMode): the sheet shows it and approves exactly it.
@@ -1442,7 +1457,8 @@ export class OutsideChatHost {
     const stopped = status === "interrupted" || turn.stopRequested;
     const authRequired = turn.builder !== null && cause === "auth";
     const signIn = chat.stored.harness === "dsh" ? DSH_SIGN_IN : "Not signed in";
-    const message = authRequired ? signIn : error ?? `${agentLabel(chat.stored.harness)} could not finish.`;
+    // The words can be the agent's own error output.
+    const message = authRequired ? signIn : error === undefined ? `${agentLabel(chat.stored.harness)} could not finish.` : hideCredentials(error);
     if (chat.stored.harness === "dsh" && !stopped && (status === "completed" || authRequired)) {
       this.#options.dshLogin?.(status === "completed");
     }

@@ -19,9 +19,10 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 
 import { spawnPathEnv } from "./daemon/cli.js";
+import { withoutAiKeys } from "./providerEnvOverrides.js";
 
 import { startWithoutInheritedDescriptors } from "./inheritedDescriptors.js";
-import { readModelDownload, type ModelDownload } from "./ollamaManifest.js";
+import { manifestUrl, readModelDownload, type ModelDownload } from "./ollamaManifest.js";
 
 import {
   LOCAL_MODEL_CONTEXT_TOKENS,
@@ -87,7 +88,7 @@ const defaultExec = async (
     timeout: timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
     windowsHide: true,
-    env: spawnPathEnv(),
+    env: withoutAiKeys(spawnPathEnv(), command === "ollama" ? ["OLLAMA_API_KEY"] : []),
   });
   return stdout;
 };
@@ -181,7 +182,8 @@ export function candidateFromRegistryRow(
   const installCommand = asText(record["install_command"]);
   if (installCommand.length === 0) return null;
   const tag = tagFromInstallCommand(installCommand);
-  if (tag === null) return null;
+  // Ollama also takes names on other servers. Offered here are only those of its own registry, where a size can be read.
+  if (tag === null || manifestUrl(tag) === null) return null;
 
   const model = asText(record["model"]);
   if (model.length === 0) return null;
@@ -508,7 +510,8 @@ export async function startLocalRuntime(
     command,
     args,
   ) => {
-    const env = spawnPathEnv();
+    // The server stays when the app is gone.
+    const env = withoutAiKeys(spawnPathEnv(), ["OLLAMA_API_KEY"]);
     const start = startWithoutInheritedDescriptors(command, args, env);
     const child = spawn(start.command, start.args, {
       detached: true,

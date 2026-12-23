@@ -9,7 +9,7 @@ import {
 } from "./defaultSessionModel.js";
 
 export interface GoalModelSource {
-  readonly settings: DefaultSessionModelSettings;
+  readonly settings: DefaultSessionModelSettings & { readonly defaultLightMode?: boolean };
   readonly snapshot: DefaultSessionModelSnapshot;
   /** Absent for the home composer, even while its narration chat is created. */
   readonly session?: Parameters<typeof resolveActiveSessionModel>[0]["session"];
@@ -35,9 +35,11 @@ export function sendGoalStart(
   request: Omit<GoalRunRequest, "provider" | "model">,
   readSource: () => GoalModelSource,
 ): Promise<{ readonly runId: string }> {
-  const { provider, model } = goalStartModel(readSource());
+  const source = readSource();
+  const { provider, model } = goalStartModel(source);
   return start({
     ...request,
+    ...(source.settings.defaultLightMode !== undefined ? { lightMode: source.settings.defaultLightMode } : {}),
     ...(provider.length > 0 ? { provider } : {}),
     ...(model.length > 0 && model !== "default" ? { model } : {}),
   });

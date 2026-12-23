@@ -51,7 +51,7 @@ function welcome(answers: Array<string | null>, activeSessionId: string | null =
     useCallback: (fn: unknown) => fn,
     remote: null, settings, draftSettings: settings, snapshot: null,
     welcomeAgent: "agenc", welcomeModelUsable: true,
-    createAgentChat: vi.fn(), commitSessionNavigation: vi.fn(), sendPrompt: vi.fn(),
+    createAgentChat: vi.fn(), commitSessionNavigation: vi.fn(), sendPrompt: vi.fn(), moveChatDraft: vi.fn(),
     configuredProjectCwd: () => "/work/project", changeSettings: vi.fn(), divertToGoal: () => undefined,
     homeModesRef: { current: [] }, setHomeModes: vi.fn(), setModesBySession: vi.fn(), composerModesAfterSend,
     stripModePrefixes, dispatch: vi.fn(), setCreateError: vi.fn(), nextPermissionRef: { current: null },

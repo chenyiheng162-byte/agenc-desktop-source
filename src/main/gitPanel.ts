@@ -40,14 +40,24 @@ import type {
 } from "../shared/gitPanel";
 export { defaultCommitMessage } from "../shared/commitMessage";
 import { searchPathFolders } from "../shared/commandLaunch";
-import { guardedGitOptions, isNetworkRemote, projectProgramSetting } from "./gitConfigGuard";
+import {
+  checkoutRefusal, guardedGitCallerEnvironment, guardedGitEnvironment, guardedGitOptions, isNetworkRemote, projectGitSettings,
+  type ProjectGitSettings,
+} from "./gitConfigGuard";
+import { scrubProviderSecrets } from "./providerEnvOverrides.js";
+import { changedPaths, contentsId, folderContents, type FolderContents, type WorktreeSetupQuestion } from "./worktreeSetup.js";
 
 const MAX_FILES = 500;
 const MAX_DIFF_BYTES = 512 * 1024;
+const MAX_LISTED_BYTES = 32 * 1024 * 1024;
 const MAX_UNTRACKED_COUNT_BYTES = 1024 * 1024;
 const OLD_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 const SETUP_TIMEOUT_MS = 15 * 60 * 1000;
 const SETUP_TAIL = 4000;
+/** How long the first message of a chat waits for its worktree's setup: for the person's answer, and again for the script. */
+const SETUP_HOLD_MS = 5 * 60 * 1000;
+/** How many states of a project the person let its setup script run with are kept (one per branch, say). */
+const SETUP_STATES = 10;
 /** Ignored folders a cleanup may delete with a worktree: output that is rebuilt, never written by hand. */
 const REBUILDABLE = new Set(["node_modules", "dist", "build", "out", "target", ".next", ".nuxt", ".turbo", ".cache", ".parcel-cache",
   "coverage", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".gradle", "DerivedData", ".build", "vendor"]);
@@ -83,6 +93,13 @@ export interface GitPanelServiceOptions {
   /** Where editors are searched for. Tests replace it. */
   readonly fileExists?: (file: string) => Promise<boolean>;
   readonly now?: () => number;
+  /**
+   * Asks the person whether a new worktree's setup script may run (worktreeSetup.ts). The signal takes the question
+   * away again. Absent, or null for an answer: it does not run.
+   */
+  readonly askSetup?: (question: WorktreeSetupQuestion, signal: AbortSignal) => Promise<boolean | null>;
+  /** Tests use a shorter one. */
+  readonly setupHoldMs?: number;
   /** Which push addresses are allowed. Tests allow a temporary folder; the app never does. */
   readonly remoteAllowed?: (url: string) => boolean;
 }
@@ -106,6 +123,8 @@ export interface GitPanelService {
   setSetupScript(cwd: unknown, script: unknown): Promise<GitSetupState>;
   /** The git workflow made a worktree for a new chat: record it, run the setup script. */
   worktreeCreated(created: { sourceRoot: string; cwd: string; branch: string; base: string }): Promise<void>;
+  /** The setup of a worktree while a chat there has to wait for it, or null. */
+  setupEnded(cwd: string): Promise<void> | null;
 }
 
 class PanelError extends Error {}
@@ -244,24 +263,22 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
   const now = options.now ?? Date.now;
   const stateFile = path.join(options.storageDirectory, "panel-state.json");
   const disabledHooks = path.join(options.storageDirectory, "no-hooks");
-  const baseEnv = { ...(options.env ?? process.env) };
-  const keepForNetwork: Record<string, string> = {};
-  for (const key of Object.keys(baseEnv)) {
-    if (!key.startsWith("GIT_")) continue;
-    // A push may need the person's own ssh or askpass program.
-    if (["GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS"].includes(key) && baseEnv[key]) keepForNetwork[key] = baseEnv[key]!;
-    if (key !== "GIT_CONFIG_NOSYSTEM") delete baseEnv[key];
-  }
-  Object.assign(baseEnv, { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" });
+  const gitEnv = (offline: boolean) => ({ ...guardedGitEnvironment(options.env ?? process.env, offline), GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" });
+  const baseEnv = gitEnv(false);
+  const offlineEnv = gitEnv(true);
+  /** Checkouts whose own settings change how git reaches a remote: git gets no transport there, and those settings put back. */
+  const rewired = new Map<string, ProjectGitSettings>();
   const setupRuns = new Map<string, GitSetupRun>();
+  const settingUp = new Map<string, Promise<void>>();
+  const setupHoldMs = options.setupHoldMs ?? SETUP_HOLD_MS;
 
   async function git(cwd: string, args: readonly string[], accepted: readonly number[] = [0], extra: {
-    network?: boolean; timeout?: number; maxBuffer?: number;
+    timeout?: number; maxBuffer?: number;
   } = {}): Promise<GitRunResult> {
-    const env = extra.network ? { ...baseEnv, ...keepForNetwork } : baseEnv;
+    const own = rewired.get(cwd);
     const result = await run("git", ["--no-pager", ...guardedGitOptions(disabledHooks),
-      "-c", "core.quotePath=false", "-c", "color.ui=false", ...args], {
-      cwd, env, timeout: extra.timeout ?? 20_000, ...(extra.maxBuffer ? { maxBuffer: extra.maxBuffer } : {}),
+      "-c", "core.quotePath=false", "-c", "color.ui=false", ...(own?.without ?? []), ...args], {
+      cwd, env: own ? offlineEnv : baseEnv, timeout: extra.timeout ?? 20_000, ...(extra.maxBuffer ? { maxBuffer: extra.maxBuffer } : {}),
     }).catch(() => { throw new PanelError(`Git could not run ${args[0]} here.`); });
     if (!accepted.includes(result.code)) {
       const failure = new PanelError(`Git ${args[0]} failed.`);
@@ -318,7 +335,9 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
 
   /** The project's own config names a program for git to run: refuse rather than run it on a click. */
   async function refuseProjectPrograms(cwd: string): Promise<void> {
-    const key = projectProgramSetting(await out(cwd, ["config", "--list", "--show-scope", "-z"], [0, 1]));
+    const own = projectGitSettings(await out(cwd, ["config", "--list", "--show-scope", "-z"], [0, 1]));
+    if (own.remote === null) rewired.delete(cwd); else rewired.set(cwd, own);
+    const key = own.program;
     if (key) throw new PanelError(`This project's own git settings name a program for git to run (${key}). The panel does not run it. Use a terminal for this project.`);
   }
 
@@ -328,12 +347,21 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
     let cwd: string;
     try { cwd = await fs.realpath(folder); } catch { throw new PanelError("This chat's folder no longer exists."); }
     let root: string;
-    try { root = await fs.realpath((await out(cwd, ["rev-parse", "--show-toplevel"])).trim()); }
-    catch { throw new PanelError("This folder is not a git project."); }
+    let gitDir: string;
+    try {
+      const [top, dir] = (await out(cwd, ["rev-parse", "--show-toplevel", "--absolute-git-dir"])).split("\n");
+      root = await fs.realpath(top);
+      gitDir = dir;
+    } catch { throw new PanelError("This folder is not a git project."); }
+    const elsewhere = await checkoutRefusal(cwd, root, gitDir);
+    if (elsewhere) throw new PanelError(`${elsewhere}. Use a terminal for this project.`);
     await refuseProjectPrograms(root);
     const commonDir = await fs.realpath((await out(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim());
     const main = parseWorktrees(await out(root, ["worktree", "list", "--porcelain"]))[0];
     const projectRoot = main ? await fs.realpath(main.path).catch(() => main.path) : root;
+    // The main checkout shares these settings.
+    const own = rewired.get(root);
+    if (own === undefined) rewired.delete(projectRoot); else rewired.set(projectRoot, own);
     return { cwd, root, commonDir, projectRoot, key: createHash("sha256").update(commonDir).digest("hex") };
   }
 
@@ -349,7 +377,7 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
   async function changedFiles(repo: Checkout): Promise<{ files: GitChangedFile[]; truncated: boolean }> {
     const listed = parseStatus(await out(repo.root, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=all"]));
     const head = await headCommit(repo.root);
-    const counts = parseNumstat(await out(repo.root, ["diff", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", head ?? await emptyTree(repo.root)]));
+    const counts = parseNumstat(await out(repo.root, ["diff", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", head ?? await emptyTree(repo.root)]));
     const truncated = listed.length > MAX_FILES;
     const files: GitChangedFile[] = [];
     for (const file of listed.slice(0, MAX_FILES)) {
@@ -380,6 +408,86 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
   async function setupState(repo: Checkout): Promise<GitSetupState> {
     const state = await readState();
     return { script: state.setup[repo.key] ?? null, run: lastSetupRun(state, repo.root) };
+  }
+
+  /** A new worktree, its repository and the project's name in the state file. */
+  interface SetupPlace { root: string; commonDir: string; key: string }
+  /** What the person last let a project's setup script run with, and the ids of the states before. */
+  interface SetupAllowed { version: 1; script: string; states: string[]; files: [string, string][] }
+  const allowedFile = (key: string) => path.join(options.storageDirectory, "setup-allowed", `${key}.json`);
+  async function setupAllowed(key: string, script: string): Promise<SetupAllowed | null> {
+    try {
+      const allowed = JSON.parse(await fs.readFile(allowedFile(key), "utf8")) as SetupAllowed;
+      return allowed.version === 1 && allowed.script === script && Array.isArray(allowed.states) && Array.isArray(allowed.files) ? allowed : null;
+    } catch { return null; }
+  }
+  async function keepAllowed(key: string, allowed: SetupAllowed): Promise<void> {
+    const file = allowedFile(key);
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(allowed), { mode: 0o600 });
+    await fs.rename(`${file}.tmp`, file);
+  }
+
+  /**
+   * What the setup script can start: the worktree's files, and what a git that it starts takes from the repository. Of
+   * the repository's settings all but those of its branches, which every new branch and push changes.
+   */
+  async function setupContents(root: string, commonDir: string): Promise<FolderContents | null> {
+    const files = await folderContents(root);
+    if (files === null) return null;
+    const contents = new Map(files);
+    const listing = (await out(root, ["config", "--list", "--show-scope", "-z"])).split("\0");
+    const settings = listing.filter((_, at) => at % 2 === 1 && ["local", "worktree"].includes(listing[at - 1]) && !/^branch\./i.test(listing[at]));
+    contents.set(".git/config", createHash("sha256").update(settings.join("\0")).digest("base64url"));
+    contents.set(".git/info/attributes", await fs.readFile(path.join(commonDir, "info", "attributes"), "utf8").catch(() => ""));
+    const elsewhere = settings.filter((setting) => /^core\.hookspath\n/i.test(setting)).map((setting) => path.resolve(root, setting.slice(setting.indexOf("\n") + 1)));
+    for (const folder of [path.join(commonDir, "hooks"), ...elsewhere.filter((folder) => !inside(folder, root))]) {
+      const hooks = await folderContents(folder).catch(() => new Map<string, string>());
+      if (hooks === null) return null;
+      for (const [file, hash] of hooks) contents.set(`${folder === path.join(commonDir, "hooks") ? ".git/hooks" : folder}/${file}`, hash);
+    }
+    // A submodule's folder is empty here. The commit it stands for is in the index.
+    for (const entry of (await git(root, ["ls-files", "-s", "-z"], [0], { maxBuffer: MAX_LISTED_BYTES })).stdout.split("\0")) {
+      if (entry.startsWith("160000 ")) contents.set(entry.slice(entry.indexOf("\t") + 1), entry.slice(0, entry.indexOf("\t")));
+    }
+    return contents;
+  }
+
+  /**
+   * Whether the setup script may run with what a new worktree holds: as the person last let it, or because they say so
+   * now. Otherwise why not, in words for its step in the chat.
+   */
+  async function setupRefusal({ root, commonDir, key }: SetupPlace, script: string, waiting: () => void): Promise<string | null> {
+    const contents = await setupContents(root, commonDir);
+    const id = contents && contentsId(contents);
+    const allowed = await setupAllowed(key, script);
+    if (id === null || allowed?.states.includes(id) !== true) {
+      waiting();
+      const late = new AbortController();
+      const timer = setTimeout(() => late.abort(), setupHoldMs);
+      const question = { script, changed: contents && allowed && changedPaths(new Map(allowed.files), contents) };
+      const answer = await Promise.race([
+        options.askSetup?.(question, late.signal) ?? null,
+        new Promise<null>((resolve) => { late.signal.addEventListener("abort", () => resolve(null)); }),
+      ]).catch(() => null).finally(() => clearTimeout(timer));
+      if (answer !== true) return answer === false ? "You started this chat without it." : "You did not answer, so it did not run.";
+      // The answer is about what was there when it was asked.
+      if (contents !== null) {
+        const now = await setupContents(root, commonDir);
+        if (now === null || contentsId(now) !== id) return "The worktree changed while you were asked, so it did not run.";
+      }
+    }
+    if (contents !== null && id !== null) {
+      await keepAllowed(key, { version: 1, script, files: [...contents],
+        states: [...(allowed?.states ?? []).filter((state) => state !== id), id].slice(-SETUP_STATES) });
+    }
+    return null;
+  }
+
+  /** What the setup script gets of Desktop's environment: the person's, without AgenC's own variables and the model providers' keys. */
+  function setupEnvironment(root: string): NodeJS.ProcessEnv {
+    const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AGENC_|ELECTRON_|VITE_)/.test(name)));
+    return { ...scrubProviderSecrets(own), AGENC_WORKTREE: root };
   }
 
   function lastSetupRun(state: PanelState, root: string): GitSetupRun | null {
@@ -475,43 +583,58 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
     return { repo, plan: { remove, keep: kept }, heads };
   }
 
-  function runSetup(root: string, script: string): void {
+  /** Sets a new worktree up. Resolves when that has ended, or when it takes longer than a chat waits for it. */
+  function runSetup(place: SetupPlace, script: string): Promise<void> {
+    const { root } = place;
+    let ended = (): void => {};
+    const end = new Promise<void>((resolve) => { ended = resolve; });
     const started = new Date(now()).toISOString();
     let tail = "";
     const append = (chunk: Buffer | string) => { tail = (tail + chunk.toString()).slice(-SETUP_TAIL); };
     let finished = false;
-    const finish = (passed: boolean, note?: string) => {
+    const finish = (outcome: "passed" | "failed" | "skipped", note?: string) => {
       if (finished) return;
       finished = true;
+      ended();
       if (note) append(`${tail && !tail.endsWith("\n") ? "\n" : ""}${note}\n`);
-      const run: GitSetupRun = { state: passed ? "passed" : "failed", startedAt: started, endedAt: new Date(now()).toISOString(), tail };
+      const run: GitSetupRun = { state: outcome, startedAt: started, endedAt: new Date(now()).toISOString(), tail };
       setupRuns.set(root, run);
       void updateState(state => { if (state.made[root]) state.made[root].setupRun = run; }).catch(() => {});
     };
-    setupRuns.set(root, { state: "running", startedAt: started, tail: "" });
+    const running = (note: string) => setupRuns.set(root, { state: "running", startedAt: started, tail: note });
+    running("");
     void (async () => {
       const full = path.join(root, script);
       const real = await fs.realpath(full).catch(() => null);
-      if (real === null || !inside(real, root)) { finish(false, `The setup script ${script} is not in this worktree. Commit it first.`); return; }
+      if (real === null || !inside(real, root)) { finish("failed", `The setup script ${script} is not in this worktree. Commit it first.`); return; }
       const stat = await fs.stat(real);
-      if (!stat.isFile()) { finish(false, `The setup script ${script} is not a file.`); return; }
+      if (!stat.isFile()) { finish("failed", `The setup script ${script} is not a file.`); return; }
+      const refusal = await setupRefusal(place, script, () => { running("Waiting for your answer."); });
+      if (refusal !== null) { finish("skipped", refusal); return; }
+      running("");
       let command = real;
       let args: string[] = [];
       if (platform === "win32") {
         if (/\.ps1$/i.test(real)) { command = "powershell.exe"; args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", real]; }
         else if (/\.(cmd|bat)$/i.test(real)) { command = process.env.ComSpec ?? "cmd.exe"; args = ["/d", "/c", real]; }
       } else if ((stat.mode & 0o111) === 0) { command = "/bin/sh"; args = [real]; }
-      const child = spawn(command, args, { cwd: root, env: { ...process.env, AGENC_WORKTREE: root }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const child = spawn(command, args, { cwd: root, env: setupEnvironment(root), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       const timer = setTimeout(() => child.kill("SIGTERM"), SETUP_TIMEOUT_MS);
+      const hold = setTimeout(ended, setupHoldMs);
+      const exited = (code: number | null, signal: NodeJS.Signals | null) => {
+        clearTimeout(timer);
+        clearTimeout(hold);
+        if (signal) finish("failed", `The setup script was stopped after ${SETUP_TIMEOUT_MS / 60000} minutes.`);
+        else finish(code === 0 ? "passed" : "failed", code === 0 ? undefined : `The setup script ended with code ${code}.`);
+      };
       child.stdout?.on("data", append);
       child.stderr?.on("data", append);
-      child.once("error", () => { clearTimeout(timer); finish(false, "The setup script could not start."); });
-      child.once("close", (code, signal) => {
-        clearTimeout(timer);
-        if (signal) finish(false, `The setup script was stopped after ${SETUP_TIMEOUT_MS / 60000} minutes.`);
-        else finish(code === 0, code === 0 ? undefined : `The setup script ended with code ${code}.`);
-      });
-    })().catch(() => finish(false, "The setup script could not start."));
+      child.once("error", () => { clearTimeout(timer); clearTimeout(hold); finish("failed", "The setup script could not start."); });
+      child.once("close", exited);
+      // A program the script left running keeps its output open. The script itself has ended.
+      child.once("exit", (code, signal) => { setTimeout(() => exited(code, signal), 1_000); });
+    })().catch(() => finish("failed", "The setup script could not start."));
+    return end;
   }
 
   const objectId = (id: unknown): id is string => typeof id === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id);
@@ -590,7 +713,7 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
       } else {
         const base = await headCommit(repo.root) ?? await emptyTree(repo.root);
         const paths = entry.from ? [literal(entry.from), literal(file)] : [literal(file)];
-        text = (await git(repo.root, ["diff", "-M", "--no-ext-diff", "--no-textconv", base, "--", ...paths], [0],
+        text = (await git(repo.root, ["diff", "-M", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", base, "--", ...paths], [0],
           { maxBuffer: MAX_DIFF_BYTES * 4 })).stdout;
       }
       return fileDiff(file, text);
@@ -721,6 +844,8 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
         const repo = await checkout(input);
         const branch = (await out(repo.root, ["branch", "--show-current"])).trim();
         if (!branch) return { ok: false, message: "This checkout is not on a branch, so there is nothing to push." };
+        const changed = rewired.get(repo.root)?.remote;
+        if (changed !== undefined) return { ok: false, message: `This project's own git settings change how git reaches its remote (${changed}). Push from a terminal instead.` };
         await git(repo.root, ["check-ref-format", "--branch", branch]);
         const remotes = (await out(repo.root, ["remote"])).split("\n").map((line) => line.trim()).filter(Boolean);
         const upstream = await upstreamOf(repo.root, branch);
@@ -742,7 +867,7 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
         const target = `refs/heads/${branch}`;
         // An explicit refspec without "+": a push that is not a fast forward is refused by git.
         const args = ["push", "--porcelain", ...(upstream ? [] : ["--set-upstream"]), remote, `refs/heads/${branch}:${target}`];
-        const pushed = await git(repo.root, args, [0, 1, 128], { network: true, timeout: 120_000 });
+        const pushed = await git(repo.root, args, [0, 1, 128], { timeout: 120_000 });
         const shortTarget = target.replace(/^refs\/heads\//, "");
         if (pushed.code === 0) return { ok: true, message: `Pushed ${branch} to ${remote}/${shortTarget}.` };
         if (/\[rejected\]|non-fast-forward|fetch first/.test(pushed.stdout + pushed.stderr)) {
@@ -773,20 +898,14 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
         if (!ready.signedIn) return { ok: false, message: ready.message };
         const branch = (await out(repo.root, ["branch", "--show-current"])).trim();
         if (!branch) return { ok: false, message: "This checkout is not on a branch." };
+        const changed = rewired.get(repo.root)?.remote;
+        if (changed !== undefined) return { ok: false, message: `This project's own git settings change how git reaches its remote (${changed}). Open the pull request from a terminal instead.` };
         const sync = await aheadBehind(repo.root);
         if (!sync.upstream) return { ok: false, message: "Push this branch first, then open the pull request." };
         if (sync.ahead > 0) return { ok: false, message: "Push your latest commits first, then open the pull request." };
-        const ghEnv: NodeJS.ProcessEnv = { ...process.env, ...(options.env ?? {}), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
-        for (const key of Object.keys(ghEnv)) if (key.startsWith("GIT_") && !(key in keepForNetwork)) delete ghEnv[key];
         // gh runs git itself: the same guard through git's environment config.
-        const guard = guardedGitOptions(disabledHooks).filter((_, index) => index % 2 === 1);
-        ghEnv.GIT_CONFIG_COUNT = String(guard.length);
-        guard.forEach((pair, index) => {
-          const cut = pair.indexOf("=");
-          ghEnv[`GIT_CONFIG_KEY_${index}`] = pair.slice(0, cut);
-          ghEnv[`GIT_CONFIG_VALUE_${index}`] = pair.slice(cut + 1);
-        });
-        ghEnv.GIT_TERMINAL_PROMPT = "0";
+        const ghEnv: NodeJS.ProcessEnv = { ...guardedGitCallerEnvironment(options.env ?? process.env, disabledHooks),
+          GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" };
         const upstream = await upstreamOf(repo.root, branch);
         const head = upstream ? upstream.merge.replace(/^refs\/heads\//, "") : branch;
         const ghRun = (args: string[]) => run("gh", args, { cwd: repo.root, env: ghEnv, timeout: 60_000 })
@@ -904,7 +1023,8 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
 
     async setupRun(input) {
       const cwd = await fs.realpath(absoluteFolder(input));
-      return lastSetupRun(await readState(), cwd);
+      const run = lastSetupRun(await readState(), cwd);
+      return run?.state === "running" && settingUp.has(cwd) ? { ...run, holds: true } : run;
     },
 
     async setSetupScript(input, scriptInput) {
@@ -934,8 +1054,10 @@ export function createGitPanelService(options: GitPanelServiceOptions): GitPanel
           ...(script ? { setupRun: { state: "running", startedAt: new Date(now()).toISOString(), tail: "" } } : {}),
         };
       });
-      if (script) runSetup(created.cwd, script);
+      if (script) settingUp.set(created.cwd, runSetup({ root: created.cwd, commonDir, key }, script).finally(() => settingUp.delete(created.cwd)));
     },
+
+    setupEnded: (cwd) => settingUp.get(cwd) ?? null,
   };
   return api;
 }

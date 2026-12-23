@@ -42,7 +42,7 @@ await chmod(join(project, 'payload/bin/agenc'), 0o755);
 await cp(join(root, 'packaging/snap/agenc.desktop'), join(project, 'payload/share/applications/agenc.desktop'));
 await cp(join(root, 'packaging/snap/relocate.py'), join(project, 'snap/local/relocate.py'));
 await cp(join(root, 'packaging/snap/electron-addon.gypi'), join(project, 'snap/local/electron-addon.gypi'));
-await cp(join(root, 'build/icons/icon_512.png'), join(project, 'snap/gui/icon.png'));
+await cp(join(root, 'build/icons/512x512.png'), join(project, 'snap/gui/icon.png'));
 const config = yaml.load(await readFile(join(root, 'packaging/snap/snapcraft.yaml'), 'utf8'));
 config.version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 if (process.env.AGENC_ALLOW_NON_MAIN_BUILD === '1') config.version += '-test';

@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, copyFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -62,8 +63,11 @@ it("pages all 301 services through the installed stdio bridge", async () => {
     };
     const bridgeAssets = manifest.extraResources.find(asset => asset.to === "outside-agents");
     if (!bridgeAssets?.filter?.includes("market-bridge.mjs")) throw new Error("Missing packaged Market bridge.");
+    // A clean checkout runs the tests before it has a build. The build copies these files from the sources.
+    const built = join(repo, bridgeAssets.from);
+    const from = existsSync(built) ? built : join(repo, "src/main/outsideAgents");
     for (const name of bridgeAssets.filter) {
-      await copyFile(join(repo, bridgeAssets.from, name), join(installed, name));
+      await copyFile(join(from, name), join(installed, name));
     }
     let launch: string[] = [];
     const connections = new MarketConnections({

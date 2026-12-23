@@ -110,8 +110,6 @@ describe("composer workspace band", () => {
     expect(ipcSource).toContain(
       "BrowserWindow.fromWebContents(event.sender)",
     );
-    expect(ipcSource).toContain(
-      "dialog.showOpenDialog(owner, options)",
-    );
+    expect(ipcSource).toMatch(/openDialog\(owner, \{\s+properties: \["openDirectory"/);
   });
 });

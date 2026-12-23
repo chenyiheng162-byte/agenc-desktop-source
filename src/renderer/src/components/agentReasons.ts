@@ -8,6 +8,8 @@ export const AGENT_REASON_MAX = 30;
 
 const RULES: ReadonlyArray<readonly [RegExp, (match: RegExpExecArray) => string]> = [
   [/^Antigravity needs a Gemini API key/, () => "Needs a Gemini API key."],
+  [/^Your Gemini API key is for another server/, () => "Its key is for another server."],
+  [/^config\.toml cannot be read/, () => "config.toml cannot be read."],
   [/^Add (an? .+? key) in Settings > Providers\.$/, (m) => `Needs ${m[1]!.replace(/^an? /, "a ").replace(/ \(.*\)/, "")}.`],
   [/^Hermes has .+ switched off in config\.yaml\./, () => "Hermes has it switched off."],
   [/^Hermes sends its .+ key to another address set in config\.yaml\./, () => "Hermes uses its own endpoint."],

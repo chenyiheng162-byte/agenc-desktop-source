@@ -4,6 +4,8 @@ import type { BusinessMethods } from "./business.js";
 import type { ChildHireMethods } from "./child-hire.js";
 import type { ExchangeMethods } from "./exchange-methods.js";
 import type { ConnectionMethods } from "./connections.js";
+import type { LimitsMethods } from "./limits.js";
+import type { OwnerGuardMethods } from "./owner-guard.js";
 import type { DiscoveryQuery, DiscoveryPage } from "./discovery.js";
 // The request/response table of the wallet service. One entry per method;
 // the server and the client are both typed from it, so they cannot drift.
@@ -43,18 +45,39 @@ export interface SellerOfferInput {
 
 export type ServiceOfferInput = SellerOfferInput;
 
+/** A service as a look at it showed it: the terms an order for it is held to. */
+export interface SeenService {
+  /** In base units: lamports, or units of `mint`. */
+  price: string;
+  mint?: string;
+  /** The description, by its fingerprint. Left out when the look had none. */
+  specHash?: string;
+  /** Null for a service without a delivery period. */
+  deliverySecs?: number | null;
+}
+
 /** Automatic room-result reads wait out the wallet's RPC pause, including Retry-After. */
 interface WorkWatch { workWatch?: true; scopedWork?: true }
 
-export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingMethods, BusinessMethods, ChildHireMethods, ExchangeMethods {
+export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingMethods, BusinessMethods, ChildHireMethods, ExchangeMethods, LimitsMethods, OwnerGuardMethods {
   "work.list": {
-    params: WorkWatch & { agentId: string; offset?: number; task?: string; resultWatch?: boolean };
+    /** facts: answer `open` alone. Only for an agent whose bot works by hand, any other wallet leaves it out. */
+    params: WorkWatch & { agentId: string; offset?: number; task?: string; resultWatch?: boolean; facts?: boolean };
     /** shortOfMoney: open jobs this page left out only because the agent's own money cannot pay the claim deposit and rent; needs is the least more money that takes one of them, and add that amount in dollars rounded up to a cent. */
     /** next names a page of one listing; pass it back as offset. relisted: that listing was gone, so these jobs are page 1 of a new listing and replace every job read before. */
     result: { roomFailure?: string; eligibility?:{task:string;code:string;message:string;retryable:boolean}; relisted?: true;
       shortOfMoney?: { jobs: number; needs: Money; add: string };
       /** Least additional USDC needed for one excluded deposit. SOL costs are separate. */
       shortOfUsdc?: { jobs: number; add: string };
+      /** Every open job in SOL or USDC by what one scan of the marketplace says of it, without an exact look. `own`: an order for a service of this agent. */
+      open?: { task: string; reward: Money; deadline: number; contest: boolean; own: boolean }[];
+      /**
+       * For an agent whose bot works by hand: jobs on this page it cannot take, each with the reason an exact look at it gives. At most 100. The title is the buyer's.
+       * `listing`: an order for one of its own services. Those come first here and in `jobs`, where the agent picks its orders itself.
+       */
+      leftOut?: { task: string; title?: string; reward?: Money; listing?: string; code: string; message: string; retryable: boolean }[];
+      /** For an agent whose bot works by hand: the marketplace's clock as it was read for this answer (unix seconds). Every time of a job is by this clock. */
+      now?: number;
       jobs: import("./types.js").WorkerJobView[]; next: number | null; held: import("./types.js").WorkerJobView | null };
   };
   "work.quote": {
@@ -132,6 +155,11 @@ export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingM
   "agents.retire": { params: { agentId: string }; result: AgentView };
 
   "market.find": { params: DiscoveryQuery; result: DiscoveryPage };
+  /**
+   * Hire a service as an agent. It is paid at once only inside the agent's own allowance and at a price the order names:
+   * `expectedPriceLamports`, a ceiling (`maxPriceCents`, `displayedLimitCents`) or `seen`. An order that names none waits
+   * for the person with the current price.
+   */
   "market.hire": {
     params: {
       childPolicyDigest?:string;
@@ -150,13 +178,21 @@ export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingM
       expectedSpecHash?: string;
       /** Existing panel guard when the explicit buyer ceiling is higher than the displayed-price limit. */
       displayedLimitCents?: number;
+      /** What the agent's last look at the service showed. Refuse if it changed since. A retry may carry a newer look. */
+      seen?: SeenService;
       /** Checks the delivery must pass, written for the provider to read. */
       acceptance?: string[];
       /** Exact delivery deadline, in Unix seconds. */
       deadline?: number;
+      /** Time to look at the delivery before it is paid by itself. Below an hour the order waits for the person. */
       reviewWindowSecs?: number;
       /** Makes a retried call return the same job instead of hiring twice. */
       idempotencyKey?: string;
+      /**
+       * Only a quote: it waits for the owner, also inside the agent's own allowance. A host asks for one to show the exact
+       * figures without sending anything.
+       */
+      askOwner?: true;
     };
     result: { job: JobView; approval: ApprovalView | null };
   };
@@ -191,6 +227,8 @@ export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingM
       reviewWindowSecs?: number;
       /** Makes a retried call return the same job instead of posting twice. */
       idempotencyKey?: string;
+      /** As in market.hire: only a quote, which waits for the owner. */
+      askOwner?: true;
     };
     result: { job: JobView; approval: ApprovalView | null };
   };
@@ -289,6 +327,17 @@ export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingM
     params: { jobId: string; rating?: number; ratingQuoteId?: string; quoteId?: string; shown?: import("./job-exchange.js").ShownDelivery };
     result: { job: JobView };
   };
+  /** Separate owner route. An older wallet must reject a pin it cannot enforce. */
+  "jobs.approveBoundPost": {
+    params: {
+      jobId: string; quoteId: string; shown: import("./job-exchange.js").ShownDelivery;
+      binding: {
+        main: string; task: string; provider: string; jobSpecHash: string;
+        workerAuthority: string; treasury: string; expiresAt: number;
+      };
+    };
+    result: { job: JobView };
+  };
   "jobs.reviewRecord": { params: { jobId: string; termsOnly?: boolean; before?: string }; result: import("./reviews.js").ReviewRecord };
   "jobs.draftReview": {
     params: { jobId: string; action: import("./reviews.js").ReviewAction; note: string; attachments?: import("./reviews.js").ReviewAttachment[] };
@@ -308,6 +357,10 @@ export interface WalletMethods extends ConnectionMethods, MoneyMethods, ListingM
    * Owner only. Dispute a buyer's turn-down of a delivery one of this wallet's
    * agents made, posting the bond (`JobView.turnDown.bond`). Never an agent's call.
    */
+  "jobs.turnDownQuote": { params: { jobId: string }; result: {
+    id: string; jobId: string; worker: string; buyer: string; task: string; feeLamports: string; deadline: number; expiresAt: number;
+  } | null };
+  "jobs.acceptTurnDown": { params: { jobId: string; id: string; waiveDispute: true }; result: { signature: string } };
   "jobs.dispute": { params: { jobId: string }; result: { job: JobView } };
   "jobs.rate": { params: { jobId: string; score: number; ratingQuoteId?: string }; result: { job: JobView } };
 
@@ -388,7 +441,7 @@ export type MethodResult<M extends WalletMethod> = WalletMethods[M]["result"];
  * wallets, change its own rules, approve its own request, or withdraw.
  */
 export const AGENT_METHODS: readonly WalletMethod[] = [
-  "agents.self", "jobs.inbox", "jobs.dismiss", "listings.inquiries", "listings.message", "jobs.ratingQuote", "earn.operation", "jobs.readDeliveryChunk", "jobs.exchange", "jobs.acknowledgeDeliveryChunk",
+  "agents.self", "jobs.inbox", "jobs.dismiss", "listings.inquiries", "listings.message", "jobs.ratingQuote", "earn.operation", "earn.attend", "earn.withdraw", "jobs.readDeliveryChunk", "jobs.exchange", "jobs.acknowledgeDeliveryChunk",
   "work.list",
   "work.quote",
   "work.write",

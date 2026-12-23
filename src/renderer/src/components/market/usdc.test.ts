@@ -697,6 +697,17 @@ describe("Market Home balance", () => {
     expect(view).not.toContain("$30.61 to spend");
   });
 
+  it("refreshes the main and agent balances after a deposit without quoting a transfer", async () => {
+    const { view, overview, quote, press } = await mountHome(balances("0", "0"));
+    overview.mockResolvedValue(balances("1000000", "14250000"));
+    await press("Refresh balances");
+    expect(overview).toHaveBeenCalledExactlyOnceWith({ fresh: true });
+    expect(view.textContent).toContain("1.00 USDC");
+    expect(view.textContent).toContain("14.25 USDC");
+    expect(quote).not.toHaveBeenCalled();
+    expect(view.textContent).toContain("Refresh balances");
+  });
+
   it("keeps token support separate from market eligibility and unread balances", async () => {
     const { view, press } = await mountHome(balances(null, null, false));
     await press("Add money");
