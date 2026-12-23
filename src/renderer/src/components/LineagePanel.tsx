@@ -59,16 +59,24 @@ export function LineagePanel({
   const current = openChildId ?? chatNodeId(focusId);
   const listed = rows.some(({ node }) => node.id === current);
   const list = useRef<HTMLUListElement>(null);
-  /** Focus the current row and scroll the list to it. Only the list moves, and nothing opens. */
+  /** Focus the current row and scroll the list to its title. Only the list moves, and nothing opens. */
   const findCurrent = (): void => {
     const box = list.current;
     const row = box?.querySelector<HTMLElement>('.lineage-row[aria-current="true"]');
     if (!box || !row) return;
     row.focus({ preventScroll: true });
     const view = box.getBoundingClientRect();
+    // A scrollbar that takes up room hides that much of the list.
+    const right = view.right - (box.offsetWidth - box.clientWidth || 0);
+    const bottom = view.bottom - (box.offsetHeight - box.clientHeight || 0);
     const at = row.getBoundingClientRect();
     if (at.top < view.top) box.scrollTop -= view.top - at.top;
-    else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom;
+    else if (at.bottom > bottom) box.scrollTop += at.bottom - bottom;
+    // A deeply nested title can sit off to one side of the list.
+    const name = row.querySelector<HTMLElement>(".lineage-title")?.getBoundingClientRect();
+    if (!name) return;
+    if (name.left < view.left) box.scrollLeft -= view.left - name.left;
+    else if (name.right > right) box.scrollLeft += Math.min(name.right - right, name.left - view.left);
   };
   return (
     <aside className="lineage-panel" aria-label="Lineage" data-timeline="lineage">
@@ -79,7 +87,7 @@ export function LineagePanel({
           type="button"
           className="lineage-find"
           aria-disabled={listed ? undefined : true}
-          title={listed ? undefined : "The current chat is not in this list"}
+          title={listed ? undefined : "The current item is not in this list"}
           onClick={findCurrent}
         >
           Find current
@@ -103,6 +111,8 @@ export function LineagePanel({
                 aria-current={node.id === current ? "true" : undefined}
                 title={node.title}
                 onClick={() => onOpen(node.open)}
+                // Enter still held from Find current must not go on to open the row it focused.
+                onKeyDown={(event) => { if (event.key === "Enter" && event.repeat) event.preventDefault(); }}
               >
                 <span className="lineage-indent" style={{ width: `${depth * 16}px` }} aria-hidden="true" />
                 <AgentMark kind={node.agent.kind} />

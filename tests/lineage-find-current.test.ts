@@ -122,13 +122,50 @@ describe("Find current in the lineage panel", () => {
     expect(body.scrollTop).toBe(0);
   });
 
+  it("scrolls sideways to a nested title and clears the scrollbars", async () => {
+    await panel("root", "child-2");
+    const box = list();
+    const title = rowNamed("child-2").querySelector("span.lineage-title")!;
+    const across = (left: number, right: number) => () => ({ x: left, y: 0, top: 0, bottom: 0, left, right, width: right - left, height: 0 });
+    // The list shows 0 to 300 across and 100 to 300 down, less a 15px scrollbar on two sides.
+    box.getBoundingClientRect = () => ({ x: 0, y: 100, top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 });
+    Object.assign(box, { offsetWidth: 300, clientWidth: 285, offsetHeight: 200, clientHeight: 185 });
+    const to = async (rowTop: number, left: number, right: number): Promise<number[]> => {
+      Object.assign(box, { scrollLeft: 200, scrollTop: 0 });
+      rowNamed("child-2").getBoundingClientRect = rect(rowTop, rowTop + 34);
+      title.getBoundingClientRect = across(left, right);
+      await press();
+      return [box.scrollLeft, box.scrollTop];
+    };
+
+    expect(await to(266, 368, 468)).toEqual([383, 15]);
+    expect(await to(150, -180, -80)).toEqual([20, 0]);
+    expect(await to(150, 100, 200)).toEqual([200, 0]);
+    // A title wider than the list shows from its start.
+    expect(await to(150, 40, 400)).toEqual([240, 0]);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("ignores an auto-repeated Enter on a row, but not a new press", async () => {
+    await panel("root");
+    await press();
+    const enter = async (repeat: boolean): Promise<boolean> => {
+      const event = Object.assign(new MiniEvent("keydown", { key: "Enter" }), { repeat });
+      await act(async () => { rowNamed("chat:root").dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    expect(await enter(true)).toBe(true);
+    expect(await enter(false)).toBe(false);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["chat", "gone", null],
     ["sub-agent", "root", "gone"],
   ])("does nothing when the current %s has no row", async (_name, focusId, childId) => {
     await panel(focusId, childId);
     expect(find().getAttribute("aria-disabled")).toBe("true");
-    expect(find().getAttribute("title")).toBe("The current chat is not in this list");
+    expect(find().getAttribute("title")).toBe("The current item is not in this list");
     find().focus();
     list().scrollTop = 25;
     await press();
