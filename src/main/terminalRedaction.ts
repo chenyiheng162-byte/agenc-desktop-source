@@ -178,8 +178,13 @@ function secretRanges(text: string, withholdTail = false, typedInput: readonly s
     else { if (withholdTail) ranges.push({ start: begin.start, end: text.length, marker: "[redacted private key]" }); break; }
   }
   add(/\bBearer\s+([^\s,;'"\\]+)/gi, 1);
-  add(/\b(?:sk-ant-|sk-|xai-|ghp_|gho_|github_pat_|glpat-|xox[BP]-)[A-Za-z0-9_-]{8,}\b/gi);
-  add(/\bAKIA[0-9A-Z]{16}\b/g);
+  add(/\b(?:sk-ant-|sk-|xai-|gh[oprsu]_|github_pat_|glpat-|xox[abeprs]-)[A-Za-z0-9_-]{8,}\b/gi);
+  // Shorter starts, which ordinary names share: only with a long body of letters and digits.
+  add(/\b(?:npm_|hf_|gsk_|[rs]k_(?:live|test)_|dckr_pat_|pypi-AgE)[A-Za-z0-9]{20,}[A-Za-z0-9_-]*/g);
+  add(/\bA(?:KIA|SIA)[0-9A-Z]{16}\b/g);
+  // A signed web token (three parts), and the password in an address.
+  add(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g);
+  add(/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]{0,200}:([^\s/@]{1,500})@/gi, 1);
   add(/\bAIza[A-Za-z0-9_-]{12,}\b/g);
   add(new RegExp(`\\b(?:export\\s+|env\\s+|set\\s+)?${NAME}\\s*=\\s*(${VALUE})`, "gi"), 1);
   add(new RegExp(`"${NAME}"\\s*:\\s*(${VALUE})`, "gi"), 1);

@@ -1,1 +1,14 @@
-{"name":"dsh-room","private":true,"dependencies":{"@deepseek-ai/dsh":"0.3.0-rc.2"}}
+{
+  "name": "dsh-room",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.2"
+  },
+  "overrides": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/core": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "fflate": "0.8.4",
+    "tar": "8.1.12"
+  }
+}

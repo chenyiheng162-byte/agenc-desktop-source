@@ -11,6 +11,8 @@ const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/u);
 const reference = z.object({ hostId: z.string().uuid(), sessionId: id }).strict();
 const storedHost = sshHostInput.extend({ id: z.string().uuid() });
 const transcript = z.object({ sessionId: id, messages: z.array(z.object({ role: z.string().max(32), text: z.string().max(1024 * 1024), clientMessageId: z.string().optional() })).max(10000), activeTurn: z.object({ turnId: id }).optional() });
+/** What a person reads before a yes. A request longer than this is not allowed from here. */
+const MAX_APPROVAL_INPUT = 100_000;
 type TransportFactory = (host: SshHostInput, notification: (value: JsonObject) => void, close: (code: string) => void) => AgencTransport;
 interface LiveHost { client: AgencClient; transport: AgencTransport; approvals: Map<string, SshApproval>; selectedSessionId: string | null;
   notify: (message: JsonObject) => void; turns: Map<string, AgencClient> }
@@ -75,10 +77,11 @@ export class SshManager {
         if (!isJsonObject(params) || typeof params.requestId !== "string" || typeof params.sessionId !== "string") return;
         if (message.method === "event.permission_request") {
           if (live.approvals.size >= 64) return;
+          const input = JSON.stringify(params.input ?? {}, null, 2);
           live.approvals.set(params.requestId, { requestId: params.requestId, sessionId: params.sessionId,
             toolName: typeof params.toolName === "string" ? params.toolName.slice(0, 200) : "Tool permission",
             reason: typeof params.reason === "string" ? params.reason.slice(0, 2000) : "",
-            input: JSON.stringify(params.input ?? {}).slice(0, 12000) });
+            input: input.slice(0, MAX_APPROVAL_INPUT), ...(input.length > MAX_APPROVAL_INPUT ? { cut: true } : {}) });
         } else if (["event.tool_result", "event.permission_resolved"].includes(String(message.method))) live.approvals.delete(params.requestId);
       };
       const transport = this.factory({ label: host.label, target: host.target, ...(host.port ? { port: host.port } : {}), ...(host.coreHome ? { coreHome: host.coreHome } : {}) }, notification, (code) => {
@@ -162,6 +165,7 @@ export class SshManager {
     const body = reference.extend({ requestId: id, allow: z.boolean() }).parse(input), live = this.#client(body.hostId);
     const pending = live.approvals.get(body.requestId);
     if (!pending || pending.sessionId !== body.sessionId) throw new Error("SSH_APPROVAL_EXPIRED");
+    if (body.allow && pending.cut) throw new Error("SSH_APPROVAL_TOO_LONG");
     if (body.allow) await live.client.request("tool.approve", { sessionId: body.sessionId, requestId: body.requestId, scope: "once" });
     else await live.client.request("tool.deny", { sessionId: body.sessionId, requestId: body.requestId, reason: "Denied in Desktop SSH connection" });
     live.approvals.delete(body.requestId);

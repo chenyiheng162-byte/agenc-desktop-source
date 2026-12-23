@@ -1,3 +1,4 @@
+.chat-find-host { container-type: inline-size; }
 .chat-find-host:not(:empty) {
   position: relative;
   z-index: 3;
@@ -50,6 +51,13 @@
   cursor: pointer;
 }
 .scoped-find button:hover { background: var(--hover); }
+.scoped-find .scoped-find-option { font-size: 12px; font-weight: 600; }
+.scoped-find .scoped-find-option[aria-pressed="true"] { background: var(--hover); box-shadow: inset 0 0 0 1px var(--link); }
 .scoped-find :focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+/* Beside a side panel the buttons leave the words no room: the field gets a line of its own. */
+@container (max-width: 360px) {
+  .scoped-find { flex-wrap: wrap; justify-content: flex-end; }
+  .scoped-find input { flex: 1 0 100%; }
+}
 ::highlight(chat-find) { background-color: #ffe29a; color: #281c00; }
 ::highlight(chat-find-active) { background-color: #863700; color: white; }

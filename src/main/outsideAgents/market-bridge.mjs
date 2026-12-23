@@ -435,7 +435,7 @@ function runExternal(agent, desktopData, paired = null) {
 const UPDATING = "AgenC is updating. Start the Market tools again when it is back.";
 
 /**
- * This bridge runs from the app's own binary, so while it stays open it holds an update's bundle swap. When the
+ * This bridge runs from the app's own bundle, so while it stays open it holds an update's bundle swap. When the
  * Desktop that wrote `leaving.json` (it is quitting for an update) is gone and no newer Desktop has published a
  * socket, the bridge leaves once no call is under way. The agent then sees its Market server end and starts it again
  * (Claude Code: /mcp; Codex: a new session); the next start answers from the updated app. The announcement counts

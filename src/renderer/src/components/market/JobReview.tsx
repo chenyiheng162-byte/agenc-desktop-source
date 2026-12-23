@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JobView, Money } from "../../../../vendor/agenc-wallet/types.js";
 import type { ReviewAction, ReviewAttachment, ReviewQuote, ReviewRecord } from "../../../../vendor/agenc-wallet/reviews.js";
@@ -298,7 +299,7 @@ export function ReviewHistory({ jobId, record, retry, showGaps = true, again = f
       <small>{date(entry.at)}</small>
       {entry.deliveryNotice && <p role="alert">{entry.deliveryNotice}</p>}
       {entry.signature !== uploading && <>
-        {entry.action !== "approve" && <blockquote className="market-request">{entry.note ?? "The original note could not be verified."}</blockquote>}
+        {entry.action !== "approve" && <blockquote className="market-request">{entry.note === null ? "The original note could not be verified." : shownWords(entry.note)}</blockquote>}
         {entry.action !== "approve" && entry.note === null && <p><button className="market-link" onClick={retry}>Try again</button></p>}
         {entry.evidenceUri && <p>{entry.evidenceVerified ? "Verified evidence." : "Evidence that could not be verified."}</p>}
       </>}
@@ -312,9 +313,9 @@ export function ReviewHistory({ jobId, record, retry, showGaps = true, again = f
           {entry.deliveryNotice && entry.appliedDelivery && <p className="market-delivery-address">Affected delivery {entry.appliedDelivery.submissionCount} · {entry.appliedDelivery.deliveryHash}</p>}
           {entry.deliveryNotice && !entry.appliedDelivery && entry.paidDeliveryHash && <p className="market-delivery-address">Paid delivery · {entry.paidDeliveryHash}</p>}
           {entry.action !== "approve" && <p className="market-delivery-address">Review fingerprint · {entry.hash}</p>}
-          {entry.evidenceUri && entry.signature !== uploading && <p className="market-delivery-address">{entry.evidenceVerified ? "Verified evidence" : "Unverified evidence address"} · {entry.evidenceUri}</p>}
+          {entry.evidenceUri && entry.signature !== uploading && <p className="market-delivery-address">{entry.evidenceVerified ? "Verified evidence" : "Unverified evidence address"} · {shownWords(entry.evidenceUri)}</p>}
           {entry.attachments.map(file => <div key={file.uri + file.hash} className="market-delivery-link">
-            <span className="market-delivery-address">{file.uri}</span>
+            <span className="market-delivery-address">{shownWords(file.uri)}</span>
             <small>{file.hash}</small>
           </div>)}
         </details>}

@@ -62,11 +62,14 @@ export interface GitSetupState {
 }
 
 export interface GitSetupRun {
-  readonly state: "running" | "passed" | "failed";
+  /** Skipped: the person did not let it run. */
+  readonly state: "running" | "passed" | "failed" | "skipped";
   readonly startedAt: string;
   readonly endedAt?: string;
   /** The last lines of its output, plain text. */
   readonly tail: string;
+  /** A message in this worktree's chat waits for it. */
+  readonly holds?: boolean;
 }
 
 export interface GitFileDiff {

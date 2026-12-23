@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { ComposerFileResults } from "../shared/composerCatalog.js";
+import { guardedGitEnvironment, guardedGitOptions } from "./gitConfigGuard.js";
 
 const MAX_FILES = 20_000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -12,10 +13,11 @@ const cache = new Map<string, { at: number; files: Promise<ComposerFileResults> 
 
 function list(cwd: string, gitDir?: string): Promise<ComposerFileResults | null> {
   return new Promise((resolve) => {
-    const args = ["-c", "core.fsmonitor=false", ...(gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : []), "-C", cwd,
+    // Names only, no contents: git runs no filter here, so a project whose settings name one can still be searched.
+    const args = [...guardedGitOptions(devNull), ...(gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : []), "-C", cwd,
       "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ".",
       ":(exclude)**/.env.*", ":(exclude).env.*", ...SKIP.flatMap(name => [`:(exclude)${name}/**`, `:(exclude)**/${name}/**`, `:(exclude)${name}`, `:(exclude)**/${name}`])];
-    const child = spawn("git", args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn("git", args, { env: guardedGitEnvironment(process.env, true), windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     const paths = new Set<string>();
     let pending = "", bytes = 0, limited = false;
     const stop = (): void => { limited = true; child.kill(); };

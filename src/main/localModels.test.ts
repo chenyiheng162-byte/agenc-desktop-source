@@ -111,6 +111,14 @@ describe("turning a registry row into a candidate", () => {
     expect(candidateFromRegistryRow(HUGGINGFACE_ROW)).toBeNull();
   });
 
+  it("takes only names of Ollama's own registry, the ones a size is read for", () => {
+    const row = (tag: string) => candidateFromRegistryRow({ ...OLLAMA_ROW, install_command: `ollama pull ${tag}` });
+    for (const tag of ["yi", "smollm2:1.7b-instruct-q5_0", "someone/model:latest"]) expect(row(tag)?.tag).toBe(tag);
+    for (const tag of [
+      "models.example/library/yi:6b", "models.example:8443/yi", "http://models.example/yi:6b", "a/b/c:6b", "../yi:6b", "yi:6b?x=1", "yi:6b#x", "--insecure",
+    ]) expect(row(tag), tag).toBeNull();
+  });
+
   it("drops rubbish rather than throwing", () => {
     expect(candidateFromRegistryRow(null)).toBeNull();
     expect(candidateFromRegistryRow("yi")).toBeNull();

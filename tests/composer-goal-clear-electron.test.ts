@@ -27,10 +27,10 @@ const script = ts.transpileModule(`${declarations.join("\n")}\n({ clearComposer,
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
-interface Push { readonly text?: string; readonly replace?: boolean; readonly nonce: number }
+interface Push { readonly text?: string; readonly replace?: boolean; readonly nonce?: number; readonly chat?: string }
 
-/** App's push state and callbacks. Taking a push drops it, as App's onComposeConsumed does. */
-function appComposer(): { readonly clearComposer: () => void; readonly returnPromptToComposer: (text: string) => void; readonly take: () => Push } {
+/** App's push state and callbacks. Taking a push drops it, as App's onComposeConsumed does. A chat's own text is set by its id. */
+function appComposer(): { readonly clearComposer: (chat: string) => void; readonly returnPromptToComposer: (text: string, chat?: string) => void; readonly take: () => Push } {
   let pushed: Push | null = null;
   const callbacks = runInNewContext(script, {
     useCallback: (fn: unknown) => fn,
@@ -38,7 +38,8 @@ function appComposer(): { readonly clearComposer: () => void; readonly returnPro
     setBrowserContext: (update: Push | null | ((current: Push | null) => Push | null)) => {
       pushed = typeof update === "function" ? update(pushed) : update;
     },
-  }) as { clearComposer: () => void; returnPromptToComposer: (text: string) => void };
+    setChatDraft: (chat: string, text: string) => { pushed = { chat, text }; },
+  }) as { clearComposer: (chat: string) => void; returnPromptToComposer: (text: string, chat?: string) => void };
   return {
     ...callbacks,
     take: () => {
@@ -57,15 +58,15 @@ it("empties the composer once each Goal starts, from the welcome screen and in a
   expect(declarations.some((line) => line.startsWith("const clearComposer ="))).toBe(true);
   // From the welcome screen: the new chat gets the Goal back, then run.start accepts it.
   const welcome = appComposer();
-  welcome.returnPromptToComposer(goal);
+  welcome.returnPromptToComposer(goal, "welcome");
   const handBack = welcome.take();
-  welcome.clearComposer();
+  welcome.clearComposer("welcome");
   const welcomeStart = welcome.take();
   // In an open chat: the person types each Goal, and each run.start empties the box.
   const chat = appComposer();
-  chat.clearComposer();
+  chat.clearComposer("chat");
   const firstStart = chat.take();
-  chat.clearComposer();
+  chat.clearComposer("chat");
   const secondStart = chat.take();
   const pushes = JSON.stringify({ handBack, welcomeStart, firstStart, secondStart });
 
@@ -74,6 +75,7 @@ it("empties the composer once each Goal starts, from the welcome screen and in a
     import { createRoot } from 'react-dom/client';
     import { flushSync } from 'react-dom';
     import { Composer } from './src/renderer/src/components/Composer.tsx';
+    import { setChatDraft } from './src/renderer/src/chatDrafts.ts';
     import { settingsCache } from './src/renderer/src/settingsData.ts';
     settingsCache.plugins = { plugins: [], skills: [] };
     const pushes = ${pushes};
@@ -82,8 +84,9 @@ it("empties the composer once each Goal starts, from the welcome screen and in a
     const settle = () => new Promise(done => setTimeout(done, 60));
     async function show(chat, inject) {
       flushSync(() => root.render(<div className="app"><main className="main">
-        <Composer key={chat} running={false} onSend={() => false} onStop={() => {}} {...(inject ? { inject } : {})} onInjectConsumed={() => {}} />
+        <Composer key={chat} projectSessionId={chat} running={false} onSend={() => false} onStop={() => {}} {...(inject?.nonce ? { inject } : {})} onInjectConsumed={() => {}} />
       </main></div>));
+      if (inject?.chat) setChatDraft(chat, inject.text);
       await settle();
       return draft();
     }

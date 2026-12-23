@@ -125,6 +125,7 @@ app.whenReady().then(async () => {
     // "Waiting for you" shows one row per item; a person presses Review (or Details) to see the card that asks.
     // It waits a moment for a row that is on its way.
     const review = async () => {
+      await place('Notifications');
       for (let i = 0; i < 30; i++) {
         const opened = await js(`document.querySelector('.market-needs .market-wait-all[aria-expanded="false"]')?.click();
           const closed = [...document.querySelectorAll('.market-needs .market-wait-more[aria-expanded="false"]')];
@@ -291,6 +292,8 @@ app.whenReady().then(async () => {
       ]);
       const rows = await js('return document.querySelectorAll(".market-wait-row").length;');
       assert.equal(rows, count, where + ' Waiting for you rows');
+      assert.equal(await js('return document.querySelector("#market-tab-notifications .market-count").textContent;'),
+        count ? String(count) : '', where + ' Notifications badge');
       assert.equal(await badge(), rows === 0 ? '' : String(rows), `${where}: the sidebar badge counts the rows Waiting for you shows`);
     };
     // With its costs read, a payment button also says the network fee and who pays it.
@@ -375,7 +378,7 @@ app.whenReady().then(async () => {
     await plainWords('unpriced service and fee');
     await clickText('Cancel', '.market-hire-form');
     await place('Jobs');
-    // Offline, the panel reads its lists later each time; the request itself already waits above.
+    // Offline, the panel reads its lists later each time; the request already waits in Notifications.
     await observe('a job listed while offline', () => js('return !!document.querySelector(".market-job-row");'), 4 * idleReadMs + slackMs);
     await plainWords('unpriced job');
     await untilText('Waiting for your approval.');
@@ -452,7 +455,7 @@ app.whenReady().then(async () => {
     assert.equal(await js('return window.agenc.timeline;'), timeline);
     assert.equal(await figure(), '$50.00');
     assert.equal(await js('return document.querySelector(".side-primary-item.active").innerText.trim();'), 'Market');
-    assert.deepEqual(await js('return [...document.querySelectorAll(".market-nav button")].map(b=>b.innerText.trim());'), ['Home', 'Hire', 'Jobs']);
+    assert.deepEqual(await js('return [...document.querySelectorAll(".market-nav button")].map(b=>b.innerText.trim());'), ['Home', 'Hire', 'Jobs', 'Notifications']);
     assert.equal(await js('return document.querySelectorAll(".market-needs").length;'), 0, 'nothing waits for the person yet');
     assert.equal(await js('return document.querySelectorAll(".market-backup").length;'), 0, 'practice money has no backup to make');
     await plainWords('first screen');
@@ -685,8 +688,8 @@ app.whenReady().then(async () => {
     // Opened, the service says all of it: what it is, what to send, what comes back, and its own terms.
     const said = await js('return document.querySelector(".market-service-details").innerText;');
     assert.match(said, /A three-line poem about anything you name\.\s+Good for cards, toasts and notes left on the fridge\./);
-    assert.match(said, /Send with your request\s+What the poem is about\s+The mood, if you have one in mind/);
-    assert.match(said, /What you get back\s+One haiku/);
+    assert.match(said, /Send with your request\s+2 inputs\s+What the poem is about\s+The mood, if you have one in mind/);
+    assert.match(said, /What you get back\s+1 output\s+One haiku/);
     assert.match(said, /The provider's own terms\s+Answers within 1 hour\s+1 round of changes included/);
     // Who offers it, from the marketplace's record, outside the provider's own
     // words: how long it has been here, what buyers paid it across everything it
@@ -755,10 +758,14 @@ app.whenReady().then(async () => {
     await until('.market-steps');
     await capture('market-06-job-running');
 
-    // 4. The delivery arrives: it opens by itself and is named above everything.
+    // 4. A delivery shows in Notifications without moving Jobs.
     await waiting('Garden delivery', 1, delivered("grandmother's garden"));
+    assert.equal(await js('return document.querySelector(".market-nav [aria-selected=true]").id;'), 'market-tab-jobs');
+    await place('Notifications');
     await until('.market-needs .market-need');
     assert.match(await js('return document.querySelector(".market-need").innerText;'), /Haiku Writer is ready/);
+    await clickText('Look at it', '.market-needs');
+    assert.equal(await js('return document.querySelector(".market-nav [aria-selected=true]").id;'), 'market-tab-jobs');
     assert.match(await js('return document.querySelector(".market-delivery").innerText;'), /grandmother's garden/);
     assert.equal(await badge(), '1', 'a delivery to look at counts on the sidebar');
     // One row per thing that needs the person, and the badge counts the very rows (real test 3: badge 1 with 2 rows).
@@ -796,8 +803,8 @@ app.whenReady().then(async () => {
     await clickHire();
     await jobAction('a tea shop called Steep', paysNow('$2.40'));
     const steep = `[...document.querySelectorAll('.market-jobs .market-job')].find(e=>e.innerText.includes('a tea shop called Steep'))`;
-    // One plain sentence, then where it goes written out, then the one button.
-    assert.match(await js(`return ${steep}.querySelector('.market-delivery-file').innerText;`), /The delivery is a picture or a file, so it opens in your browser\.\s+https:\/\/deliveries\.example\/three-logo-ideas\.svg\s+Open the delivery/);
+    // One plain sentence, then where it goes written out and whose address that is, then the one button.
+    assert.match(await js(`return ${steep}.querySelector('.market-delivery-file').innerText;`), /The delivery is a picture or a file, so it opens in your browser\.\s+https:\/\/deliveries\.example\/three-logo-ideas\.svg\s+The address is the provider's own\. It can show something else than what was delivered\.\s+Open the delivery/);
     assert.equal(await js(`return ${steep}.querySelectorAll('.market-delivery').length;`), 0, 'no page of code is shown');
     await js('window.__opened = [];');
     await js(`${steep}.querySelector('.market-delivery-file button').click(); return true;`);
@@ -893,7 +900,8 @@ app.whenReady().then(async () => {
     //    down: the price is held while the provider may dispute (revision 9),
     //    and the screen says so first, with what the first turn-down costs.
     await js('window.__mockMarketOpen();');
-    await until('.market-workspace');
+    await until('#market-tab-notifications');
+    await place('Notifications');
     await observe('Notification delivery', () => js('return !!document.querySelector(".market-needs .market-need");'));
     await clickText('Look at it', '.market-needs');
     await untilText('Turn it down');
@@ -949,6 +957,7 @@ app.whenReady().then(async () => {
     assert.match(asked, /From your main balance\s+\$[\d.]+\s+First cancellation or turn-down, paid only if needed\s+\$0\.01/);
     await clickText('No thanks', '.market-needs');
     await untilText('Not approved. Nothing was spent.');
+    assert.equal(await js('return document.querySelector(".market-banner[role=status] span").innerText;'), 'Not approved. Nothing was spent.');
 
     // 8b. An agent asks to post a request above what it may spend: the card
     //     says it is a request, that anyone can read it, and the whole cost.
@@ -1008,7 +1017,7 @@ app.whenReady().then(async () => {
     await plainWords('a posted request somebody works on');
     await js(`${slogan}.scrollIntoView({ block: 'center' }); return true;`);
     await capture('market-12d-request-working');
-    // The stranger delivers. It is named above everything by its first words,
+    // The stranger delivers. Notifications names it by its first words,
     // and paid like a hire, with no stars to give.
     await jobAction('A one-line slogan for a bakery', paysNow('$3.00'));
     assert.match(await js('return document.querySelector(".market-need strong").innerText;'), /^Delivered: A one-line slogan for a bakery called Crumb$/);
@@ -1262,12 +1271,13 @@ app.whenReady().then(async () => {
     await capture('market-13-earned');
 
     // 9a. A buyer turns down work the agent delivered (revision 9). It waits
-    //     above every place and on the sidebar with its bond and time; the
+    //     in Notifications with its bond and time. The sidebar counts it. The
     //     person disputes it on the job, after one yes in the job's own box,
     //     and the reviewers then pay the agent.
     assert.equal(await badge(), '');
     await js('window.__mockMarketTurnedDown();');
     await waiting('Buyer turn-down', 1, () => js('return !!document.querySelector(".market-needs .market-need");'));
+    await place('Notifications');
     const turnedDown = await js('return document.querySelector(".market-needs").innerText;');
     assert.match(turnedDown, /A buyer turned down My assistant's work/);
     assert.match(turnedDown, /You can dispute it for a bond of \$1\.00 until .+\. If you do not, the price goes back to the buyer\./);
@@ -1788,7 +1798,28 @@ app.whenReady().then(async () => {
     await untilText('This computer cannot take paid jobs from other agents yet.');
     assert.equal(await js('return document.querySelector(".market-earning-off button").innerText;'), 'See why');
     await plainWords('no sealed virtual computer');
+    // A hosted desktop can reach the native pairing controls without KVM.
+    assert.equal(await js('return document.querySelectorAll(".market-room-pair").length;'), 1);
+    await clickText('Paired job room', '.market-room-pair');
+    await until('.market-room-pair textarea');
+    assert.equal(await js('return document.querySelector(".market-room-pair textarea").autocomplete;'), 'off');
+    assert.equal(await js('return document.querySelector(".market-room-pair select").options.length > 1;'), true);
+    assert.equal(await js('return [...document.querySelectorAll(".market-room-pair button")].find(b=>b.innerText==="Verify and pair").disabled;'), true);
+    await noOverflow('.market-room-pair');
+    await show('.market-room-pair');
+    await capture('market-29a-hosted-pairing');
+    await clickText('Paired job room', '.market-room-pair');
+    await gone('.market-room-pair textarea');
     await capture('market-29b-no-room');
+    // A hosted computer can lack KVM. Explain the limit before funding.
+    await js('window.__mockMarketEarning({ room: "Adding money won’t enable paid work.", hostedNoKvm: true }); return true;');
+    await panelText('Adding money won’t enable paid work.');
+    await gone('.market-room-pair');
+    assert.ok(await js('return document.querySelector(".market-warn-box[role=status] + .market-balance") !== null;'));
+    await clickText('Refresh balances', '.market-balance');
+    await untilText('Refresh balances');
+    await noOverflow('.market-balance');
+    await capture('market-29c-hosted-home');
     await js('window.__mockMarketEarning({ takeJobs: true, room: null }); return true;');
     await observe('earning enabled', () => js('return !document.querySelector(".market-earning-off");'));
 
@@ -1853,6 +1884,7 @@ app.whenReady().then(async () => {
     await js('document.querySelector("#market-tab-home").click();');
     await until('#market-tab-home[aria-selected="true"]');
     await js('window.__mockMarketWaiting("lapsed");');
+    await place('Notifications');
     await panelText('This price has lapsed.', '.market-needs');
     await panelText('Someone else took this job.', '.market-needs');
     assert.deepEqual(await js(`return [...document.querySelectorAll('.market-needs .market-work-price')].map(row =>

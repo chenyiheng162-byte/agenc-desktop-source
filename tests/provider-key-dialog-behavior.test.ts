@@ -55,7 +55,7 @@ it("keeps the provider key dialog compact and masked with one focus border and n
             masked:style.webkitTextSecurity,focused:document.activeElement===input,focusedButton:document.activeElement?.closest('button')?.textContent.trim()??null,
             padding:dialogStyle.padding,titleSize:getComputedStyle(dialog.querySelector('h2')).fontSize,
             descriptionSize:getComputedStyle(dialog.querySelector('.dialog-sub')).fontSize,blur:dialogStyle.backdropFilter,
-            input:{...rect(input),borderWidth:style.borderWidth,borderStyle:style.borderStyle,outlineStyle:style.outlineStyle,outlineWidth:style.outlineWidth,shadow:style.boxShadow},
+            input:{...rect(input),borderWidth:style.borderWidth,borderStyle:style.borderStyle,outlineStyle:style.outlineStyle,outlineWidth:style.outlineStyle==='none'?'0px':style.outlineWidth,shadow:style.boxShadow},
             buttons:buttons.map(button=>({text:button.textContent.trim(),disabled:button.disabled,...rect(button)})),
             error:[...dialog.querySelectorAll('.secret-error')].map(node=>node.textContent),
             inside:bounds.x>=0&&bounds.right<=innerWidth&&bounds.y>=0&&bounds.bottom<=innerHeight,

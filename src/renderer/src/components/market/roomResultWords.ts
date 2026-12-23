@@ -36,8 +36,8 @@ export function workingJobText(job: JobView, asks: readonly WorkerQuote[] | unde
   // A step the person said yes to waits for the network: the wallet's own words for it, never "working" or "ready".
   if (job.role === "working" && job.sending !== undefined) return words;
   const waiting = submitWaitingFor(job, asks, now);
-  if (waiting?.job.proposal) return "Agent proposal in Waiting for you. For your saved delivery, choose Review submission in Jobs.";
-  if (waiting?.job.ownDeliveryText !== undefined) return "Your delivery is ready. Review it in Waiting for you.";
+  if (waiting?.job.proposal) return "Agent proposal in Notifications. For your saved delivery, choose Review submission in Jobs.";
+  if (waiting?.job.ownDeliveryText !== undefined) return "Your delivery is ready. Review it in Notifications.";
   if (waiting || resultReadyNow(job, now)) return ROOM_RESULT_READY;
   // The wallet words a delivered contest for its buyer; the worker's own row says what its entry waits for.
   if (job.role === "working" && job.terms?.contest && job.status === "delivered") return "Your agent's entry is in. The buyer picks the winner.";

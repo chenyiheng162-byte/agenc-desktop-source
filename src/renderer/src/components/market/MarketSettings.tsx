@@ -1,3 +1,4 @@
+import { LockedSetting } from "./LockedSetting.js";
 import { PaidAgentRow } from "./PaidAgentRow.js";
 import { marketCall, marketMessage, timeAgo, useNow } from "../../market.js";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -326,6 +327,9 @@ export function marketConnectionLine(state: MarketConnectionState | null, unread
     return `Saved: ${state.saved}. While AGENC_MARKET_RPC_URL is set, Market connects through ${state.environment} instead.`;
   }
   if (state.environment !== null) return `Set by AGENC_MARKET_RPC_URL. Market connects through ${state.environment}.`;
+  if (state.saved !== null && state.locked !== undefined) {
+    return `Saved: ${state.saved}. It does not open, so Market connects through AgenC's connection. Nothing was deleted. You can remove it and add it again.`;
+  }
   if (state.saved !== null) return `Set. Market connects through ${state.saved}.`;
   if (adding) return "Paste a Helius key, or the https address of any Solana RPC provider.";
   return "Included with AgenC, with daily limits.";
@@ -581,6 +585,12 @@ export function MarketSettings(): ReactNode {
     }
   };
 
+  const readAgain = async (): Promise<boolean> => {
+    const next = await window.agenc.marketConnection();
+    if (mounted.current) setState(next);
+    return next.locked === undefined;
+  };
+
   const saved = state?.saved ?? null;
   const choice = adding || saved !== null ? "own" : "agenc";
   const choose = (next: string): void => {
@@ -613,6 +623,7 @@ export function MarketSettings(): ReactNode {
           <div className="setting-text">
             <div className="setting-title" id={`${id}-title`}>{MARKET_ROWS.connection.name}</div>
             <div className="setting-desc market-connection-line" id={`${id}-line`}>{marketConnectionLine(state, unreadable, adding)}</div>
+            {state?.locked?.earlierKey && <LockedSetting onOpened={readAgain} />}
           </div>
           {state !== null && (
             <div className="setting-control">

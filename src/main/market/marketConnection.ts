@@ -406,6 +406,20 @@ export function savedConnectionHost(userDataPath: string): string | null {
   return readStored(userDataPath)?.host ?? null;
 }
 
+/** The kept address that did not open when Market last wanted it, as its profile's file holds it. */
+let notOpened: { readonly userDataPath: string; readonly sealed: string } | null = null;
+
+/**
+ * Whether the address kept for this profile did not open when Market last wanted it: another key sealed it, or the OS
+ * keychain did not hand it out. Null while it opened, and before anything wanted it: Settings asks this, and must not
+ * unlock anything by itself.
+ */
+export function savedConnectionLocked(userDataPath: string): "sealed" | "keychain" | null {
+  const stored = readStored(userDataPath);
+  if (stored === null || notOpened?.userDataPath !== userDataPath || notOpened.sealed !== stored.sealed) return null;
+  return inKeychain(stored) ? "keychain" : "sealed";
+}
+
 /**
  * The address kept for this profile, or null when there is none. Throws
  * {@link MarketConnectionError} when one is kept but cannot be read back.
@@ -423,10 +437,13 @@ export function loadSavedConnection(options: ConnectionStoreOptions): string | n
   } catch {
     url = undefined;
   }
-  if (url === undefined) {
+  // With another key it can also open to noise.
+  if (url === undefined || !/^https:\/\//i.test(url)) {
+    notOpened = { userDataPath: options.userDataPath, sealed: stored.sealed };
     throw new MarketConnectionError("Your own Solana connection could not be read from this computer's secure storage.");
   }
-  return /^https:\/\//i.test(url) ? url : null;
+  notOpened = null;
+  return url;
 }
 
 /**

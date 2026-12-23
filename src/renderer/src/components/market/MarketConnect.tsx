@@ -14,6 +14,8 @@ import { timeAgo, type MarketData } from "../../market.js";
 
 export interface MarketConnectionsApi {
   readonly agents: readonly MarketConnectionView[];
+  /** Clients paired by hand with an earlier AgenC Desktop that may no longer start, by connection id. */
+  readonly earlierPairs?: readonly string[];
   readonly busy: boolean;
   readonly error: string | null;
   connect(agent: ConnectAgentId): Promise<boolean>;
@@ -66,6 +68,7 @@ export function useMarketConnections(onChanged: () => void): MarketConnectionsAp
   };
   return {
     agents: state.agents,
+    ...(state.earlierPairs === undefined ? {} : { earlierPairs: state.earlierPairs }),
     busy,
     error,
     connect: (agent) => change(() => api!.marketConnect(agent)),
@@ -131,7 +134,7 @@ export function ConnectChoices({ api, onDone }: { readonly api: MarketConnection
   return (
     <div className="market-connect" aria-labelledby="market-connect-title">
       <strong id="market-connect-title">Connect your agent</strong>
-      <PairedClients />
+      <PairedClients earlier={api.earlierPairs} />
       {open.length === 0 ? (
         <span className="market-muted">All agents connected</span>
       ) : (

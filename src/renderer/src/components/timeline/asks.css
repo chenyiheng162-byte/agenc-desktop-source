@@ -21,8 +21,8 @@ html:root .tl-ask .perm-sheet, html:root .tl-ask .perm-sheet.permission-request,
   transform: none;
   animation: none;
 }
-.tl-ask .permission-request-summary { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; }
-.tl-ask .permission-request-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-ask .permission-request-summary { max-height: none; }
+.tl-ask .permission-request-reason { max-height: none; }
 .tl-ask .plan-sheet-body { max-height: none; overflow: visible; margin: 0; }
 .tl-ask .ask-sheet { overflow: visible; }
 .tl-ask .perm-sheet-target { text-transform: none; }

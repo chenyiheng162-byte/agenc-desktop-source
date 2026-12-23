@@ -34,10 +34,11 @@ import { DownloadPageUpdater } from "./downloadPageUpdater.js";
 import { UpdateVersionStore } from "./updateVersionStore.js";
 import { inspectMacBundle, MAC_SYSTEM_TOOLS, stagingRoot, type MacBundleInstall } from "./macBundleInstall.js";
 import { MacBundleUpdater, tidyStaging } from "./macBundleUpdater.js";
-import { resolvePrivateCoreRuntime } from "./privateCoreRuntime.js";
+import { resolvePrivateCoreRuntime, type PrivateCoreLaunchContract } from "./privateCoreRuntime.js";
 import { heldMessage, settleRelaunch } from "./macRelaunch.js";
 import { announceLeaving, clearLeaving } from "./outsideAgents/connect/leaving.js";
 import { LAUNCH_SNAPSHOT, type LaunchSnapshot } from "./launchSnapshot.js";
+import { withMarketRpc } from "./marketRpcVariable.js";
 import type { DownloadResponse } from "./updateDownload.js";
 import {
   CHANNEL_FILE_NOT_FOUND,
@@ -436,6 +437,13 @@ export async function resolveUpdateAvailability(environment: UpdateEnvironment):
   return { channel };
 }
 
+/** The bundled Core's Node, which waits for this process to quit and starts the updated app. */
+function updateHelperRuntime(): PrivateCoreLaunchContract {
+  const runtime = resolvePrivateCoreRuntime();
+  if (!runtime) throw new Error("The update helper needs the bundled Node runtime.");
+  return runtime;
+}
+
 /** One value for every install: the updater's staging id identifies nobody. */
 export const UPDATE_REQUEST_HEADERS: Readonly<Record<string, string>> = { "x-user-staging-id": "00000000-0000-0000-0000-000000000000" };
 
@@ -517,11 +525,7 @@ export async function createAppUpdater(options: CreateAppUpdaterOptions): Promis
         fetcher: options.fetchManifest ?? fetchWithChromium, download: streamWithChromium, tools: MAC_SYSTEM_TOOLS, log, versionStore,
         launch: options.launch ?? LAUNCH_SNAPSHOT, pid: process.pid,
         profile, inspector,
-        helperRuntime: () => {
-          const runtime = resolvePrivateCoreRuntime();
-          if (!runtime) throw new Error("The update helper needs the bundled Node runtime.");
-          return runtime.nodeCommand;
-        },
+        helperRuntime: () => updateHelperRuntime().nodeCommand,
         logFile: join(profile, "updates.log"), quit: () => app.quit(), rollback,
         leaving: () => announceLeaving(app.getPath("userData")),
       });
@@ -553,7 +557,7 @@ export async function createAppUpdater(options: CreateAppUpdaterOptions): Promis
       const native = process.platform === "darwin" ? new electronUpdater.MacUpdater(config)
         : process.platform === "win32" ? new electronUpdater.NsisUpdater(config)
           : deb ? createDebPackageUpdater(config, { log, launch: options.launch ?? LAUNCH_SNAPSHOT, quit: () => app.quit(),
-            logFile: join(app.getPath("userData"), "updates.log") })
+            logFile: join(app.getPath("userData"), "updates.log"), helperRuntime: updateHelperRuntime })
             : new electronUpdater.AppImageUpdater(config);
       if (deb && channel.fallbackPage) {
         // A desktop that cannot show the administrator prompt continues from
@@ -591,6 +595,11 @@ export async function createAppUpdater(options: CreateAppUpdaterOptions): Promis
         }
         return supported(info);
       };
+      if (!deb) {
+        // electron-updater starts the new version with this process's own environment. The .deb goes by the launch snapshot.
+        const install = native.quitAndInstall.bind(native);
+        native.quitAndInstall = (silent, runAfter) => withMarketRpc(() => install(silent, runAfter));
+      }
       driver = native;
     }
   } catch (error) {

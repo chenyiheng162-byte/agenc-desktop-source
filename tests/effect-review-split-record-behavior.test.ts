@@ -57,7 +57,7 @@ async function drive(timeline: boolean): Promise<Result> {
       app.whenReady().then(async()=>{let win;try{
         win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{offscreen:true,backgroundThrottling:false,sandbox:true}});
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
-        const until=async s=>{for(let i=0;i<150;i++){if(await js('return '+s))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
+        const until=async s=>{for(let i=0;i<150;i++){if(await js('return !!('+s+')'))return;await new Promise(r=>setTimeout(r,30));}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-600)'));};
         const reread=(mode,reason)=>js('window.fixture.mode='+JSON.stringify(mode)+';window.fixture.reason='+JSON.stringify(reason)+';window.dispatchEvent(new CustomEvent("agenc:effect-reviews-changed",{detail:{sessionId:"mock-session-1"}}));return true;');
         const result={};
         const snap=async name=>{

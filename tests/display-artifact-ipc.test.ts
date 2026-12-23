@@ -7,12 +7,13 @@ import type { BrowserPane } from "../src/main/browserPane.js";
 import type { AgencPreloadApi } from "../src/preload/index.js";
 
 const mocks = vi.hoisted(() => ({ handlers: new Map<string, (event: unknown, ...args: unknown[]) => unknown>(), exposed: null as unknown, invoke: vi.fn(),
+  writeText: vi.fn<(text: string) => Promise<void>>(),
   shell: { showItemInFolder: vi.fn(), openPath: vi.fn(async () => "") },
   execFile: vi.fn((...args: unknown[]) => { (args.at(-1) as (error: Error | null) => void)(null); }) }));
 vi.mock("node:child_process", async importOriginal => ({ ...await importOriginal<typeof import("node:child_process")>(), execFile: mocks.execFile }));
 vi.mock("electron", async () => ({
   app: { getPath: (await import("node:os")).tmpdir, getVersion: () => "test" },
-  BrowserWindow: { getAllWindows: () => [] }, Menu: {}, clipboard: {}, dialog: {}, nativeTheme: {}, shell: mocks.shell,
+  BrowserWindow: { getAllWindows: () => [] }, Menu: {}, clipboard: { writeText: mocks.writeText }, dialog: {}, nativeTheme: {}, shell: mocks.shell,
   ipcMain: { handle: (name: string, handler: (event: unknown, ...args: unknown[]) => unknown) => mocks.handlers.set(name, handler) },
   ipcRenderer: { on: vi.fn(), invoke: mocks.invoke },
   contextBridge: { exposeInMainWorld: (_name: string, api: unknown) => { mocks.exposed = api; } },
@@ -34,6 +35,23 @@ beforeEach(() => {
   mocks.shell.showItemInFolder.mockClear(); mocks.shell.openPath.mockClear();
   mocks.invoke.mockImplementation((channel: string, ...args: unknown[]) => Promise.resolve().then(() => mocks.handlers.get(channel)!({}, ...args)));
   registerIpc({ readDisplayArtifact, setPush: vi.fn() } as unknown as DaemonBridge, {} as BrowserPane);
+});
+
+it("reports clipboard success only after the native write and propagates a refusal", async () => {
+  const api = mocks.exposed as AgencPreloadApi;
+  let finish!: () => void;
+  mocks.writeText.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+  const copied = vi.fn();
+  const write = api.clipboardWrite("caption").then(copied);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(mocks.writeText).toHaveBeenCalledExactlyOnceWith("caption");
+  expect(copied).not.toHaveBeenCalled();
+  finish();
+  await write;
+  expect(copied).toHaveBeenCalledOnce();
+
+  mocks.writeText.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+  await expect(api.clipboardWrite("caption")).rejects.toThrow("Clipboard unavailable");
 });
 
 it("preload forwards the requested occurrence metadata to the guarded artifact read", async () => {

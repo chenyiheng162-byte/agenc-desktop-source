@@ -60,9 +60,11 @@
  * (measured on 0.169.0).
  */
 
+import { commandLine } from "../../../shared/exactText.js";
 import type { PermissionMode } from "../../../shared/types.js";
 import { emitPictures, generatedPicture } from "../../chatPictures.js";
 import { fileTextBlocks, type PromptFiles } from "./attachments.js";
+import { codexMarketAsk } from "./marketToolAsk.js";
 import {
   Emitter, OutsideAuthRequired, finiteCount, isRecord, toolOutputText,
   safeCliName,
@@ -89,6 +91,8 @@ export interface CodexEngineOptions {
    * so its commands run with `danger-full-access` (see harnesses.ts).
    */
   readonly externallySandboxed: boolean;
+  /** The no-window ChatGPT route must never spend a stored API key or silently use a different provider. */
+  readonly requireChatGPT?: boolean;
   readonly clientVersion: string;
   readonly requestTimeoutMs?: number;
   readonly timeline?: boolean;
@@ -290,6 +294,12 @@ export class CodexEngine implements OutsideAgentEngine {
     this.#busy = true;
     try {
       await this.#ensureThread();
+      if (this.#options.requireChatGPT) {
+        const status = await this.#request("account/read", { refreshToken: false }, 5000);
+        if (!this.#openaiProvider || !isRecord(status.account) || status.account.type !== "chatgpt") {
+          throw new OutsideAuthRequired("Sign in to Codex with ChatGPT on this computer.");
+        }
+      }
       const command = this.#options.timeline && attachments === undefined ? codexCommand(text) : null;
       if (command !== null) { await this.#runCommand(command); return; }
       if (attachments && !await this.acceptsImages()) throw new Error("This Codex model does not accept pictures.");
@@ -609,7 +619,7 @@ export class CodexEngine implements OutsideAgentEngine {
     const thread = isRecord(result.thread) ? result.thread : null;
     if (thread === null || typeof thread.id !== "string") throw new Error("Codex did not open a conversation.");
     this.#openaiProvider = (result.modelProvider ?? thread.modelProvider) === "openai";
-    if (this.#options.timeline && this.#openaiProvider) {
+    if (this.#options.timeline && this.#openaiProvider && !this.#options.requireChatGPT) {
       // Codex cannot resume a new thread until its first turn. Keep the old identity until this local check passes.
       const account = await this.#request("account/read", { refreshToken: false }, 1500).catch(() => null);
       if (account?.requiresOpenaiAuth === true && account.account === null) throw new OutsideAuthRequired("Not signed in");
@@ -738,10 +748,16 @@ export class CodexEngine implements OutsideAgentEngine {
       this.#respond(rpcId, approvalResult(method, params, "deny"));
       return;
     }
+    // This chat's own Market server: reading needs no card, words to other people are shown in one (marketToolAsk.ts).
+    const market = codexMarketAsk(method, params);
+    if (market === "run") {
+      this.#respond(rpcId, approvalResult(method, params, "allow"));
+      return;
+    }
     this.#askSeq += 1;
     const askId = `codex-ask-${this.#askSeq}`;
     this.#asks.set(askId, { rpcId, method, params, allowsChatScope: ask.allowsChatScope === true });
-    this.#events.emit({ type: "permission", askId, ...ask });
+    this.#events.emit({ type: "permission", askId, ...ask, ...market });
   }
 
   /** An event of the turn, or of the child thread being read. */
@@ -1189,6 +1205,8 @@ function exitMessage(process: AgentProcess): string {
   return tail !== undefined ? `Codex stopped: ${tail.replace(/\x1b\[[0-9;]*m/g, "").slice(0, 300)}` : "Codex stopped.";
 }
 
+const REQUEST_IDS: ReadonlySet<string> = new Set(["threadId", "turnId", "itemId", "approvalId", "startedAtMs", "reason", "availableDecisions"]);
+
 /** What a card shows for one of Codex's requests; "decline" for one Desktop refuses without asking; null for one it cannot answer. */
 export function describeAsk(method: string, params: Json, timeline = false, paths?: readonly string[]):
   { toolName: string; input?: unknown; reason?: string; callId?: string; allowsChatScope?: true } | "decline" | null {
@@ -1197,12 +1215,15 @@ export function describeAsk(method: string, params: Json, timeline = false, path
   switch (method) {
     case "item/commandExecution/requestApproval":
       return { toolName: "exec_command", input: {
-        ...(typeof params.command === "string" ? { command: unwrapShell(params.command) } : {}),
+        // A request that names no command is shown as Codex sent it, without its ids.
+        ...(typeof params.command === "string" ? { command: unwrapShell(params.command) }
+          : Object.fromEntries(Object.entries(params).filter(([key, value]) => value !== null && !REQUEST_IDS.has(key)))),
         ...(typeof params.cwd === "string" ? { cwd: params.cwd } : {}),
+        ...(isRecord(params.additionalPermissions) ? { additionalPermissions: params.additionalPermissions } : {}),
       }, ...reason, ...callId };
     case "execCommandApproval":
       return { toolName: "exec_command", input: {
-        ...(Array.isArray(params.command) ? { command: params.command.filter((word): word is string => typeof word === "string").join(" ") } : {}),
+        ...(Array.isArray(params.command) ? { command: commandLine(params.command.filter((word): word is string => typeof word === "string")) } : {}),
         ...(typeof params.cwd === "string" ? { cwd: params.cwd } : {}),
       }, ...reason };
     case "item/fileChange/requestApproval": {

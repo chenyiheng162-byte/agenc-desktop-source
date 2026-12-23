@@ -54,7 +54,7 @@ export const paidJobsOff = (agent: unknown): boolean => agent === "codex-plan" &
  * while Claude Code's login had 12 minutes left and Claude Code renews it only in its last 5 (`CLAUDE_RENEWS_IN_LAST_MS`).
  * No words of a provider, a program or a file travel with it (review: a planted refusal file reached the log and Market).
  */
-export const ROOM_LOGIN_CODES = ["wait", "sign-in", "refused", "not-renewed", "replace", "ends", "no-key", "unknown"] as const;
+export const ROOM_LOGIN_CODES = ["wait", "sign-in", "refused", "not-renewed", "replace", "ends", "no-key", "storage", "unknown"] as const;
 export type RoomLoginCode = (typeof ROOM_LOGIN_CODES)[number];
 export interface RoomLoginReason {
   readonly code: RoomLoginCode;
@@ -77,8 +77,17 @@ function loginName(agent: PaidRoomAgent): string {
     : agent === "antigravity-business" ? "Antigravity" : paidRoomAgents[agent];
 }
 
+/**
+ * Desktop's own storage is why: it cannot be used now, or what it holds for the choice does not open. Until 0.1.38 the
+ * room's check said "Check your DeepSeek key in dsh" then, while dsh was signed in (issue 56). It names no agent's
+ * login, and fits a job program's one line (`NO_DELIVERY_LINE_CHARS`).
+ */
+const STORAGE_LINE =
+  "AgenC could not read its own saved choice for paid jobs. Quit AgenC and open it again. If this stays, choose AgenC Core in Settings > Market, then your agent again.";
+
 /** The words for a reason, made here from the code: never text that came with it. */
 export function roomLoginWords(reason: RoomLoginReason): string {
+  if (reason.code === "storage") return STORAGE_LINE;
   const name = loginName(reason.agent);
   if (reason.agent === "dsh" && (reason.code === "sign-in" || reason.code === "no-key" || reason.code === "replace"))
     return "Check your DeepSeek key in dsh. Open dsh web and go to Settings > Models.";
@@ -117,15 +126,15 @@ export function roomLoginTime(at: number): string {
 const LOGIN_NAMES = [...new Set(["Claude Code", "Codex", "Antigravity", ...Object.values(paidRoomAgents)])]
   .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
 
-const SIGN_IN_LINES = new Set(Object.keys(paidRoomAgents).filter(isPaidRoomAgent)
-  .map(agent => roomLoginWords({ code: "sign-in", agent })));
+const WHOLE_LINES = new Set([STORAGE_LINE, ...Object.keys(paidRoomAgents).filter(isPaidRoomAgent)
+  .map(agent => roomLoginWords({ code: "sign-in", agent }))]);
 
 /**
  * True when `line` is exactly the words of one reason (`roomLoginWords`) for an agent of the closed list. Matched whole,
  * so a job's stderr line that a stranger's task shaped never passes as one.
  */
 export function isRoomLoginLine(line: string): boolean {
-  if (SIGN_IN_LINES.has(line)) return true;
+  if (WHOLE_LINES.has(line)) return true;
   return new RegExp(`^(?:Paid jobs wait for (?:${LOGIN_NAMES}) to renew its login(?: at about [0-9]{1,2}:[0-9]{2}(?: [AP]M)?)?\\.` +
     `|Paid jobs cannot use the (?:${LOGIN_NAMES}) login\\. Settings > Market says why\\.` +
     `|Desktop could not renew the (?:${LOGIN_NAMES}) login\\. It tries again before the next job\\.` +

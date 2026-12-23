@@ -163,6 +163,12 @@ export function plainSettings(env: NodeJS.ProcessEnv): Record<string, string> {
   return kept;
 }
 
+/**
+ * A service manager adds the session's own variables to those a unit names. These would change what Node does before
+ * the service's program runs, so every unit names them empty.
+ */
+const NO_NODE_SETTINGS: Readonly<Record<string, string>> = { NODE_OPTIONS: "", NODE_COMPILE_CACHE: "", OPENSSL_CONF: "" };
+
 /** The `systemd-run` arguments for a spec: a transient user service. */
 export function systemdRunArgs(spec: BackgroundSpec): string[] {
   return [
@@ -176,7 +182,7 @@ export function systemdRunArgs(spec: BackgroundSpec): string[] {
     "--property=KillSignal=SIGTERM",
     "--property=TimeoutStopSec=20",
     "--property=UMask=0077",
-    ...Object.entries(spec.env).map(([name, value]) => `--setenv=${name}=${value}`),
+    ...Object.entries({ ...spec.env, ...NO_NODE_SETTINGS }).map(([name, value]) => `--setenv=${name}=${value}`),
     "--",
     ...spec.command,
   ];
@@ -272,7 +278,7 @@ function xml(text: string): string {
 /** The launchd property list for a spec. */
 export function launchdPlist(spec: BackgroundSpec): string {
   const strings = (values: readonly string[]): string => values.map((value) => `    <string>${xml(value)}</string>`).join("\n");
-  const env = Object.entries(spec.env)
+  const env = Object.entries({ ...spec.env, ...NO_NODE_SETTINGS })
     .map(([name, value]) => `    <key>${xml(name)}</key>\n    <string>${xml(value)}</string>`)
     .join("\n");
   const log = join(spec.folder, `${spec.name}.log`);

@@ -25,7 +25,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OutsideAgentId } from "../../shared/outsideAgents.js";
 import { isRecord, type AgentProcess } from "./chat/engine.js";
-import { bubblewrapCommand, confinementAvailable, dshHomePath, outsideAgentEnv, seatbeltCommand, type ConfinementPlan } from "./confinement.js";
+import { bubblewrapCommand, checkPlan, confinementAvailable, outsideAgentEnv, seatbeltCommand } from "./confinement.js";
 import type { OutsideAgentLauncherDeps } from "./launcher.js";
 import { runPiped } from "./ownSession.js";
 
@@ -61,7 +61,7 @@ export function codexAccountState(result: unknown): SignInState {
 }
 
 type CheckDeps = Pick<OutsideAgentLauncherDeps, "platform" | "detect" | "tmpRoot" | "home" | "walletSocketDir" | "userDataPath"
-  | "extraDenied" | "baseEnv" | "uid" | "confinementToolForTests"> & {
+  | "extraDenied" | "baseEnv" | "placeEnv" | "uid" | "confinementToolForTests"> & {
   readonly spawnPiped: NonNullable<OutsideAgentLauncherDeps["spawnPiped"]>;
   readonly clientVersion: string;
   readonly timeoutMs?: number;
@@ -92,9 +92,7 @@ export async function readSignInState(deps: CheckDeps, harness: CheckedAgent): P
   const dir = await mkdtemp(join(deps.tmpRoot, "agenc-signin-"));
   try {
     const baseEnv = deps.baseEnv();
-    const plan: ConfinementPlan = { harness, home: deps.home, dshHome: dshHomePath(deps.home, baseEnv.DSH_HOME), cwd: dir, configDir: dir, controlSocketDir: dir,
-      walletSocketDir: deps.walletSocketDir, userDataPath: deps.userDataPath, uid: deps.uid ?? process.getuid?.() ?? 0,
-      ...(deps.extraDenied ? { extraDenied: deps.extraDenied } : {}) };
+    const plan = checkPlan(deps, harness, dir, baseEnv);
     // Codex: the update check is a network call the answer does not need (the chat's launch turns it off the same way),
     // and so is its analytics (analytics.enabled, documented in its config reference).
     const args = harness === "claude-code" ? ["auth", "status", "--json"]

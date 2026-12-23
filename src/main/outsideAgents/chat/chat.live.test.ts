@@ -338,7 +338,7 @@ describe.skipIf(!wanted.some(item => item.startsWith("record-") || item.startsWi
   for (const harness of ["claude-code", "codex"] as HarnessId[]) {
     it.skipIf(!wanted.includes(`record-${harness}`))(`${harness}: records a turn with a plan, an edit, a command and a picture (timeline on)`, async () => {
       recorded.length = 0;
-      const logo = join(import.meta.dirname, "..", "..", "..", "..", "build", "icons", "icon_128.png");
+      const logo = join(import.meta.dirname, "..", "..", "..", "..", "build", "icons", "128x128.png");
       const { host, events, session } = await setup(harness, { timeline: true, project: dir => {
         writeFileSync(join(dir, "logo.png"), readFileSync(logo));
       } });

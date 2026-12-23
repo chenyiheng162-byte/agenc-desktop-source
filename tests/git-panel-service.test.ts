@@ -3,11 +3,11 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { createGitPanelService, defaultCommitMessage, defaultRun, parseNumstat, parseStatus, type ProcessRunner } from "../src/main/gitPanel";
 import { createGitWorkflowService } from "../src/main/gitWorkflow";
 import { worktreeBranchSlug } from "../src/shared/worktreeName";
-import { isNetworkRemote, projectProgramSetting } from "../src/main/gitConfigGuard";
+import { isNetworkRemote, projectGitSettings, projectProgramSetting } from "../src/main/gitConfigGuard";
 
 const exec = promisify(execFile);
 let temporary: string;
@@ -26,6 +26,7 @@ function panel(extra: Partial<Parameters<typeof createGitPanelService>[0]> = {})
     storageDirectory: path.join(storage, "panel"),
     env: environment,
     openTerminalFolders: () => terminals,
+    askSetup: async () => true,
     ...extra,
   });
 }
@@ -238,9 +239,13 @@ describe("push and pull request", () => {
 
   it("opens a pull request through gh only when it is signed in and the branch is pushed", async () => {
     const calls: string[][] = [];
+    const environments: NodeJS.ProcessEnv[] = [];
+    process.env.AGENC_PANEL_PROBE = "of this process";
+    onTestFinished(() => { delete process.env.AGENC_PANEL_PROBE; });
     const run: ProcessRunner = async (command, args, options) => {
       if (command !== "gh") return defaultRun(command, args, options);
       calls.push([...args]);
+      environments.push(options.env);
       if (args[1] === "list") return { code: 0, stdout: "[]", stderr: "" };
       return { code: 0, stdout: "Creating draft pull request\nhttps://github.com/o/r/pull/7\n", stderr: "" };
     };
@@ -256,6 +261,9 @@ describe("push and pull request", () => {
     const opened = await service.openPullRequest(root);
     expect(opened).toEqual({ ok: true, message: "Opened a draft pull request.", url: "https://github.com/o/r/pull/7" });
     expect(calls.at(-1)).toEqual(["pr", "create", "--head", "feature", "--fill", "--draft"]);
+    // gh starts with the environment the panel was given, and with nothing of this process beside it.
+    expect(calls.length).toBeGreaterThan(0);
+    expect(environments.every(env => env.HOME === environment.HOME && env.AGENC_PANEL_PROBE === undefined)).toBe(true);
     const missing = panel({ githubStatus: async () => ({ installed: false }) });
     expect(await missing.github()).toMatchObject({ installed: false, message: expect.stringContaining("Install the GitHub CLI") });
   });
@@ -383,8 +391,8 @@ describe("what the agent may have planted", () => {
     for (const url of ["/tmp/evil.git", "../evil", "file:///tmp/evil.git", "ext::sh -c touch% /tmp/x", "C:\\repo", "fd::3"]) expect(isNetworkRemote(url)).toBe(false);
     const listing = (key: string, value: string) => `local\0${key}\n${value}\0`;
     expect(projectProgramSetting(listing("gpg.ssh.defaultKeyCommand", "./x"))).toBe("gpg.ssh.defaultkeycommand");
-    expect(projectProgramSetting(listing("protocol.ext.allow", "always"))).toBe("protocol.ext.allow");
-    expect(projectProgramSetting(listing("url./tmp/x.insteadOf", "https://github.com/"))).toBe("url./tmp/x.insteadof");
+    expect(projectGitSettings(listing("protocol.ext.allow", "always")).remote).toBe("protocol.ext.allow");
+    expect(projectGitSettings(listing("url./tmp/x.insteadOf", "https://github.com/")).remote).toBe("url./tmp/x.insteadof");
     expect(projectProgramSetting(listing("core.fsmonitor", "./watch.sh"))).toBe("core.fsmonitor");
     expect(projectProgramSetting(listing("core.fsmonitor", "true"))).toBeNull();
     expect(projectProgramSetting(listing("core.hooksPath", ".husky"))).toBeNull();

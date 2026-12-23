@@ -46,6 +46,8 @@ export type McpConnect =
     readonly kind: "cli";
     readonly add: (cliPath: string, bridge: BridgeCommand) => CliCommand;
     readonly remove: McpRemoval;
+    /** The settings files its user's entries are in. Read only to see whether Desktop's own entry is there. */
+    readonly settings: (env: NodeJS.ProcessEnv) => readonly string[];
     /** The agent saying the entry is already gone: fine for Disconnect. */
     readonly alreadyGone: RegExp;
     /** The first version whose own CLI has these commands. */
@@ -64,7 +66,7 @@ export interface ConnectAgentSpec {
   /** Its own wallet agent's scope. */
   readonly scope: string;
   readonly mcp: McpConnect;
-  /** Where the entry lands (for the person and the report; Desktop reads it only for a "file" removal). */
+  /** Where the entry lands (for the person and the report; Desktop reads it only for a "file" removal and for `mcp.settings`). */
   readonly configFile: string;
   readonly login: { readonly kind: LoginKind; readonly text: string };
   /** One plain line for the connected agent's More, when it uses Market only in some places. */
@@ -88,6 +90,13 @@ const ALREADY_GONE = /not found|no mcp server|does not exist|no such|no global m
 const xdgConfig = (env: NodeJS.ProcessEnv): string => env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.length > 0
   ? env.XDG_CONFIG_HOME : join(env.HOME ?? homedir(), ".config");
 
+/** `path` in the folder that `variable` names, else in `folder` of the home folder. */
+const inHome = (variable: string, folder: string, path: string) => (env: NodeJS.ProcessEnv): readonly string[] =>
+  [join(env[variable]?.trim() || join(env.HOME ?? homedir(), folder), path)];
+
+const openCodeSettings = (env: NodeJS.ProcessEnv): readonly string[] =>
+  ["opencode.jsonc", "opencode.json", "config.json"].map(name => join(xdgConfig(env), "opencode", name));
+
 const scopeOf = (id: ConnectAgentId): string => `${OUTSIDE_AGENT_SCOPE_PREFIX}${id}`;
 
 export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> = {
@@ -99,6 +108,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", "--scope", "user", BRIDGE_SERVER_NAME,
         ...envFlags("--env", bridge), "--", bridge.command, ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", "--scope", "user", BRIDGE_SERVER_NAME] }) },
+      settings: inHome("CLAUDE_CONFIG_DIR", "", ".claude.json"),
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.claude.json (CLAUDE_CONFIG_DIR moves it)",
@@ -114,6 +124,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", BRIDGE_SERVER_NAME,
         ...envFlags("--env", bridge), "--", bridge.command, ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", BRIDGE_SERVER_NAME] }) },
+      settings: inHome("CODEX_HOME", ".codex", "config.toml"),
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.codex/config.toml (CODEX_HOME moves it)",
@@ -129,6 +140,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", "--scope", "user", ...envFlags("--env", bridge),
         BRIDGE_SERVER_NAME, "--", bridge.command, ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", "--scope", "user", BRIDGE_SERVER_NAME] }) },
+      settings: inHome("GROK_HOME", ".grok", "config.toml"),
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.grok/config.toml, [mcp_servers.agenc_market] (GROK_HOME moves it)",
@@ -145,6 +157,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", ...envFlags("--env", bridge),
         BRIDGE_SERVER_NAME, "--", bridge.command, ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", BRIDGE_SERVER_NAME] }) },
+      settings: env => [join(env.HOME ?? homedir(), ".gemini", "config", "mcp_config.json")],
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.gemini/config/mcp_config.json, mcpServers.agenc_market",
@@ -162,6 +175,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", "--scope", "user", ...envFlags("--env", bridge),
         BRIDGE_SERVER_NAME, bridge.command, "--", ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", "--scope", "user", BRIDGE_SERVER_NAME] }) },
+      settings: inHome("GEMINI_CLI_HOME", "", join(".gemini", "settings.json")),
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.gemini/settings.json, mcpServers.agenc_market (GEMINI_CLI_HOME moves it)",
@@ -181,13 +195,11 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
         "--", bridge.command, ...bridge.args] }),
       remove: {
         kind: "file",
-        files: env => {
-          const dir = join(xdgConfig(env), "opencode");
-          return [join(dir, "opencode.jsonc"), join(dir, "opencode.json"), join(dir, "config.json")];
-        },
+        files: openCodeSettings,
         // 1.19 writes mcp.<name>; the v2 docs put servers under mcp.servers.<name>.
         paths: [["mcp", BRIDGE_SERVER_NAME], ["mcp", "servers", BRIDGE_SERVER_NAME]],
       },
+      settings: openCodeSettings,
       alreadyGone: ALREADY_GONE,
     },
     configFile: "~/.config/opencode/opencode.jsonc, mcp.agenc_market",
@@ -204,6 +216,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", BRIDGE_SERVER_NAME, ...envFlags("--env", bridge),
         "--exposure", "direct", "--", bridge.command, ...bridge.args] }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", BRIDGE_SERVER_NAME] }) },
+      settings: inHome("PI_CODING_AGENT_DIR", join(".pi", "agent"), "mcp.json"),
       alreadyGone: ALREADY_GONE,
       // Pi 0.x (@mariozechner/pi-coding-agent) had no MCP; it is built in since 0.99.
       minVersion: "0.99.0",
@@ -225,6 +238,7 @@ export const CONNECT_AGENTS: Readonly<Record<ConnectAgentId, ConnectAgentSpec>> 
       add: (cli, bridge) => ({ file: cli, args: ["mcp", "add", BRIDGE_SERVER_NAME, "--command", bridge.command,
         ...(Object.keys(bridge.env).length > 0 ? ["--env", ...envPairs(bridge.env)] : []), "--args", ...bridge.args], input: "y\n" }),
       remove: { kind: "cli", command: cli => ({ file: cli, args: ["mcp", "remove", BRIDGE_SERVER_NAME], input: "y\n" }) },
+      settings: inHome("HERMES_HOME", ".hermes", "config.yaml"),
       alreadyGone: ALREADY_GONE,
       addedWhen: new RegExp(`Saved '${BRIDGE_SERVER_NAME}'`),
     },

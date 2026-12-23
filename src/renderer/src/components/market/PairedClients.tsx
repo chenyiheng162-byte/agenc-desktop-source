@@ -1,4 +1,3 @@
-import { RoomPeer } from "./RoomPeer.js";
 import { useEffect, useState } from "react";
 import { marketCall } from "../../market.js";
 import type {
@@ -11,7 +10,7 @@ import type {
 } from "../../../../vendor/agenc-wallet/types.js";
 
 /** Mounted in Market's Connect view. Only the main frame can issue or edit grants. */
-export function PairedClients() {
+export function PairedClients({ earlier = [] }: { readonly earlier?: readonly string[] }) {
   const [open, setOpen] = useState(false);
   const [agents, setAgents] = useState<AgentView[]>([]);
   const [jobs, setJobs] = useState<JobView[]>([]);
@@ -159,7 +158,6 @@ export function PairedClients() {
         />
       )}
       <p>{available}</p>
-      <RoomPeer agents={agents} />
       {connections.map((c) => (
         <div className="market-setting" key={c.id}>
           <span>
@@ -169,6 +167,7 @@ export function PairedClients() {
               {c.access === "read" ? "Read only" : "Agent allowance"} · Expires{" "}
               {new Date(c.expiresAt).toLocaleDateString()}
             </small>
+            {earlier.includes(c.id) && <small>If this client no longer starts, pair it again.</small>}
           </span>
           <button
             className="market-button"

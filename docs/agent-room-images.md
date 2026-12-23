@@ -69,6 +69,8 @@ The proof uses a fresh profile. Its image server interrupts the first delta tran
 
 The dsh room pins `@deepseek-ai/dsh` 0.3.0-rc.2 and Node 24.22.3. The seller's existing dsh login stays on the host. The host checks the managed DeepSeek reference first, then the seller's shell. It rejects custom routes. The room starts `dsh acp` with telemetry off and a temporary home. Its OpenAI-compatible adapter sees only a placeholder and a loopback gateway. The host uses the DeepSeek Flash price and endpoints from the Hermes table.
 
+`packaging/job-room-dsh/package.json` overrides five packages which the harness names in older releases: the client, core and server of the MCP library, fflate and tar. Remove an override once the harness itself names that release or a newer one. tar 8 has a different interface from tar 7. The harness uses tar only to download skill files for command line plugins. This room has no such plugin and no network. After a change run `npm install --package-lock-only --ignore-scripts` in that folder. The published images keep the packages they were built with until they are built again.
+
 From Desktop on Linux, put the verified v4 files in both base folders. Fetch the locked archives once. The build step reads those archives offline, verifies each hash and runs no npm install scripts. Optional speech and office preview binaries are omitted.
 
 ```sh

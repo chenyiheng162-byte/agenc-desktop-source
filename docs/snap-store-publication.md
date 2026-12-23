@@ -101,7 +101,7 @@ credential storage and a second launch. Preserve existing `.deb` user data.
    A missing public listing alone does not establish name availability.
 3. Set the publisher display name and listing in the Snapcraft dashboard. Select
    the Development category (`development`), use the AgenC logo from
-   `build/icons/icon_512.png`, and add real app screenshots. Keep automatic
+   `build/icons/512x512.png`, and add real app screenshots. Keep automatic
    metadata updates on release disabled when editing the store copy separately,
    so an older uploaded revision cannot replace the current listing text.
 4. Upload the tested artifact to `edge`, complete the classic review, and test

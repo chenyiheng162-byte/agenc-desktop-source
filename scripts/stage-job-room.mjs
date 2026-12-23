@@ -19,7 +19,8 @@
  * (packaging/job-room/<arch>/manifest.json, built in by
  * scripts/build-job-room.mjs): one without it could never run a room, so it is
  * refused here, and so is a program its build record does not describe or one
- * built from another pin than the file holds now.
+ * built from another pin than the file holds now. The same holds for the pins
+ * of the agents' own rooms (packaging/job-room-<name>/<arch>.json).
  *
  * The program is staged only with the ChatGPT plan switch it was compiled with, as its build record says it
  * (`codexPlanPaidJobs`), never as this step's environment says: one built with the plan off only for a throwaway
@@ -37,7 +38,7 @@
  * Linux and Windows get the checked program and its record.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { pinFile, pinFrom, recordFile } from "./build-job-room.mjs";
 import { appPlanPaidJobs, assertPackagedPlanSwitch } from "./plan-paid-jobs.mjs";
@@ -103,6 +104,14 @@ export function carriedPin(projectRoot, program, roomArch, rebuild = "npm run bu
   const text = program.toString("utf8");
   if (!text.includes(`"${pin.kernel.sha256}"`) || !text.includes(`"${pin.rootfs.sha256}"`)) {
     throw new Error(`${JOB_ROOM_PROGRAM} does not hold the pin for ${roomArch} that its build record names`);
+  }
+  // The agents' own rooms (packaging/job-room-<name>/<arch>.json) come into the program with its sources.
+  for (const name of readdirSync(join(projectRoot, "packaging")).filter((entry) => /^job-room-(?!images$)/.test(entry))) {
+    const file = `packaging/${name}/${roomArch}.json`;
+    const sha = JSON.parse(readPlainFile(join(projectRoot, file), 1024 * 1024).toString("utf8"))?.rootfs?.sha256;
+    if (!/^[0-9a-f]{64}$/.test(sha) || !text.includes(`"${sha}"`)) {
+      throw new Error(`${JOB_ROOM_PROGRAM} was built from another pin than ${file}: build it again ("${rebuild}")`);
+    }
   }
   if (typeof record.codexPlanPaidJobs !== "boolean") {
     throw new Error(`${JOB_ROOM_PROGRAM}'s build record does not say whether it takes ChatGPT plan jobs: build it again ("${rebuild}")`);

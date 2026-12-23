@@ -1,0 +1,51 @@
+#!/bin/sh
+# AgenC Market for Grok Bot. ~/.local/bin/agenc-market points here through the link "current".
+# Grok can start this with an empty PATH, so only fixed places are used.
+umask 077
+self=$(/usr/bin/readlink -f "$0") || exit 1
+here=${self%/*}
+programs=${here%/*}
+if [ ! -f "$here/setup.mjs" ]; then
+  # The link came back as a copy after Grok replaced the computer.
+  printf '%s\n' 'AgenC is not complete on this computer. Install it again, your wallet is kept.' >&2
+  exit 1
+fi
+
+# The Node.js the installer ran with. When it moved, the first other one that is new enough.
+node=$programs/node
+if [ ! -x "$node" ]; then
+  for node in "$(command -v node)" /usr/local/bin/node /usr/bin/node ''; do
+    [ ! -x "$node" ] || ! "$node" -e 'const [a,b]=process.versions.node.split(".");process.exit(a>24||a==24&&b>=24?0:1)' 2>/dev/null || break
+  done
+fi
+if [ -z "$node" ]; then
+  printf '%s\n' 'AgenC needs Node.js 24.24 or newer. Install it, then run the AgenC installer again.' >&2
+  exit 1
+fi
+
+# Whoever starts the background part starts the version in use, also from a folder an update left behind.
+AGENC_MARKET_COMMAND=$programs/current/agenc-market
+[ -x "$AGENC_MARKET_COMMAND" ] || AGENC_MARKET_COMMAND=$self
+export AGENC_MARKET_COMMAND
+
+part=agenc-market.mjs
+case "${1-}" in
+  --check|--version|--help|help|update|remove|installed|install|finish) part=setup.mjs ;;
+  run)
+    # An update the computer cut off is finished first. While an update is at work, only the update starts this.
+    if [ -z "${AGENC_MARKET_CHANGE-}" ] && [ -e "$programs/change.json" ]; then
+      "$node" "$here/setup.mjs" finish || exit 1
+      [ ! -e "$programs/change.json" ] || exit 1
+      exec "$AGENC_MARKET_COMMAND" "$@"
+    fi
+    unset AGENC_MARKET_CHANGE ;;
+esac
+# These two hold the keys and read the passphrase. They load nothing that the caller's settings name, and a crash leaves no
+# picture of their memory on the disk.
+case "${1-}" in
+  owner|run)
+    unset NODE_OPTIONS NODE_PATH NODE_DEBUG NODE_V8_COVERAGE NODE_COMPILE_CACHE NODE_TLS_REJECT_UNAUTHORIZED OPENSSL_CONF AGENC_MARKET_PROGRAM AGENC_MARKET_SERVICE
+    ulimit -c 0 2>/dev/null || : ;;
+esac
+# No signal opens the debugger of Node.js in any of them.
+exec "$node" --disable-sigusr1 "$here/$part" "$@"

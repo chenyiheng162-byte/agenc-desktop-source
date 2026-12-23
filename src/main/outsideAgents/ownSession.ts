@@ -22,6 +22,8 @@ export function signalStarted(child: ChildProcess, signal: NodeJS.Signals): void
 
 export interface PipedRun {
   readonly stdout: string;
+  /** Only when asked for (`stderr`). */
+  readonly stderr?: string;
   /** The exit code, or null when it was ended by a signal or could not start. */
   readonly code: number | null;
   readonly timedOut: boolean;
@@ -34,34 +36,37 @@ export interface PipedRun {
  * `timeoutMs`. What it leaves in its group when it exits is ended too.
  */
 export function runPiped(file: string, args: readonly string[],
-  options: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer: number }): Promise<PipedRun> {
+  options: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer: number; stderr?: boolean }): Promise<PipedRun> {
   return new Promise(resolve => {
     let child: ChildProcess;
     try {
-      child = spawn(file, [...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "ignore"], detached: OWN_SESSION });
+      child = spawn(file, [...args], { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", options.stderr === true ? "pipe" : "ignore"], detached: OWN_SESSION });
     } catch {
       resolve({ stdout: "", code: null, timedOut: false, overflow: false });
       return;
     }
     let stdout = "";
+    let stderr = "";
     let size = 0;
     let timedOut = false;
     let overflow = false;
     let done = false;
     const timer = setTimeout(() => { timedOut = true; signalStarted(child, "SIGKILL"); }, options.timeoutMs);
-    child.stdout?.on("data", (chunk: Buffer) => {
+    const keep = (add: (text: string) => void) => (chunk: Buffer) => {
       size += chunk.length;
       if (size > options.maxBuffer) {
         if (!overflow) { overflow = true; signalStarted(child, "SIGKILL"); }
         return;
       }
-      stdout += chunk.toString("utf8");
-    });
+      add(chunk.toString("utf8"));
+    };
+    child.stdout?.on("data", keep(text => { stdout += text; }));
+    child.stderr?.on("data", keep(text => { stderr += text; }));
     const finish = (code: number | null): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ stdout, code, timedOut, overflow });
+      resolve({ stdout, ...(options.stderr === true ? { stderr } : {}), code, timedOut, overflow });
     };
     // Its group outlives it only by what it started: end that, so its output closes and nothing stays behind.
     child.on("exit", () => { if (OWN_SESSION) signalStarted(child, "SIGKILL"); });

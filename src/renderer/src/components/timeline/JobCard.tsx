@@ -12,6 +12,7 @@ import {
 } from "../../../../shared/delegation.js";
 import { jobActions, openJobChat, useDelegationJobs, type JobActionResult } from "../../delegationJobs.js";
 import { AgentMark } from "../AgentPicker.js";
+import { ApprovalText } from "../approvalText.js";
 import { ChangesCard } from "./ChangesCard.js";
 import { Markdown } from "../Markdown.js";
 import "../../../market.css";
@@ -105,7 +106,7 @@ export function DelegationAskBody({ detail }: { readonly detail: { readonly paye
       <p className="market-approval-ask">
         <strong>{detail.payerName}</strong> wants to hand a job to <strong>{delegateAgentLabel(detail.agent)}</strong>
       </p>
-      <blockquote className="market-request">{detail.text}</blockquote>
+      <ApprovalText prose className="market-request" text={detail.text} />
       <p className="tl-job-ask-cap"><span>Price cap</span><strong>{usd(detail.capCents)}</strong></p>
       <p className="market-muted">{detail.reason}</p>
     </div>

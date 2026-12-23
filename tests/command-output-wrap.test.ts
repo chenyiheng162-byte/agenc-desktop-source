@@ -44,6 +44,20 @@ it("offers a native, keyboard reachable Wrap lines toggle that starts wrapped an
   expect(state(section!)).toEqual(wrapped);
 });
 
+it("offers the toggle only once there is printable output to wrap", async () => {
+  const view = await mount(command("one", { state: "running", output: undefined }));
+  expect(view.sections()[0]!.querySelectorAll("button")).toHaveLength(0);
+  await view.render(command("one", { output: "first\n" }));
+  expect(state(view.sections()[0]!)).toEqual(wrapped);
+});
+
+it("does not let a mouse press on the toggle clear a selection in the output", async () => {
+  const view = await mount(command("one"));
+  const press = new MiniEvent("mousedown");
+  await act(async () => { toggle(view.sections()[0]!).dispatchEvent(press); });
+  expect(press.defaultPrevented).toBe(true);
+});
+
 it("toggles both ways and keeps two outputs independent", async () => {
   const view = await mount(command("one"), command("two"));
   const [one, two] = view.sections();
@@ -57,7 +71,7 @@ it("toggles both ways and keeps two outputs independent", async () => {
 });
 
 it("keeps the choice while output streams in, is capped and finishes", async () => {
-  const running = command("one", { state: "running", output: undefined });
+  const running = command("one", { state: "running", output: "start\n" });
   const view = await mount(running, command("two"));
   await click(toggle(view.sections()[0]!));
   for (const part of [
@@ -93,7 +107,7 @@ it("leaves indentation, ANSI styling, selected nodes, the cap, the warning, long
     await click(toggle(section!));
     expect(state(section!)).toEqual(expected);
     expect(snapshot()).toEqual(before);
-    // The same text nodes stay mounted, so a selection inside them survives.
+    // The same text nodes stay mounted, and the press below keeps the browser from dropping the selection.
     spans().forEach((span, i) => expect(span).toBe(nodes[i]));
   }
 });
@@ -103,5 +117,7 @@ it("wraps long tokens by default and scrolls aligned lines sideways when unwrapp
   expect(css).toMatch(/\.tl-command \.tl-terminal \{\s*white-space: pre-wrap;\s*overflow-wrap: anywhere;\s*\}/);
   expect(css).toMatch(/\.tl-terminal \{[^}]*overflow: auto;/);
   expect(css).toMatch(/\.tl-command \.tl-terminal\[data-wrap="false"\] \{\s*white-space: pre;\s*overflow-wrap: normal;\s*\}/);
+  // The pressed fill needs to outrank the shared `.tl-part button:hover` background.
+  expect(css).toMatch(/\.tl-command \.tl-command-bar button\[aria-pressed="true"\] \{\s*background: var\(--ui-accent-soft\);\s*\}/);
   expect(renderToStaticMarkup(createElement(CommandOutput, { part: command("one") }))).toContain('data-wrap="true"');
 });

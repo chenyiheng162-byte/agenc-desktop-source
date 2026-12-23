@@ -45,6 +45,20 @@ function fixture() {
     },
   };
 }
+it("reports a missing Grok job room before asking for worker funding", async () => {
+  const { host, controller } = fixture();
+  const reason = "You cannot take paid jobs on this computer.";
+  host.room = () => ({
+    environment: null, takeJobs: false, effective: "off",
+    room: { available: false, reason, hostedNoKvm: true },
+  });
+  expect(await controller.nextStep("agent")).toBe(reason);
+  await expect(controller.request("agent")).rejects.toThrow(reason);
+  expect(host.quote).not.toHaveBeenCalled();
+  expect(host.start).not.toHaveBeenCalled();
+  expect(controller.pending()).toEqual([]);
+});
+
 it("prepares the reviewed room and consumes the exact quote once, without listing an offer", async () => {
   const { host, controller } = fixture();
   const card = await controller.request("agent");

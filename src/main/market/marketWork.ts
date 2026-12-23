@@ -1,5 +1,5 @@
 import { usdcReleaseTerms, usdcWork, workAmount } from "../../shared/usdcWork.js";
-import { receiptAmount } from "../../shared/market.js";
+import { FIRST_ONLY_WORDS, paysFirstOnly, receiptAmount } from "../../shared/market.js";
 import { exactAmount, formatMoney } from "../../vendor/agenc-wallet/format.js";
 import type { JobView, Money, WorkerJobView, WorkerQuote } from "../../vendor/agenc-wallet/types.js";
 import { namedParties, partyName } from "./workFigures.js";
@@ -24,14 +24,16 @@ export function workForChat(job: WorkerJobView) {
     task: job.task, title: job.title, reward: amount(job.reward),
     after_fees: amount(job.payout), deposit_at_risk: amount(job.deposit),
     request: job.request, acceptance: job.criteria, verified_brief: job.brief,
-    ...(job.direct && !job.cleanup && { settlement: job.reward.mint ? "Complete the job with the room result." : "Complete and collect the payout with the room result." }),
+    // Why the offline job room cannot do it, in the wallet's words, before the person pays for a claim.
+    ...(job.offlineBlocker && { room_limit: job.offlineBlocker }),
+    ...(job.direct && !job.cleanup && { settlement: paysFirstOnly(job) ? `${FIRST_ONLY_WORDS} The others get their deposit back.` : job.reward.mint ? "Complete the job with the room result." : "Complete and collect the payout with the room result." }),
     ...(job.reward.mint && {
       ...(job.ledgerGrowth && { ledger_growth: exactAmount(job.ledgerGrowth) }),
       ...(job.ledgerRentReturned && { ledger_rent_returned: exactAmount(job.ledgerRentReturned) }),
       ...(job.ledgerRentDeferred && { ledger_rent_deferred: exactAmount(job.ledgerRentDeferred) }),
       ...(job.depositDeferred !== undefined && { deposit_deferred: job.depositDeferred }),
     }),
-    ...(job.contest && !job.cleanup && { settlement: "If selected, the worker receives the prize after fees. Unselected eligible entries may share an unclaimed prize. Settlement returns the entry deposit. A no-show pays the treasury. An entry cannot be released early.",
+    ...(job.contest && !job.cleanup && { settlement: "If selected, the worker receives the prize after fees. Unselected eligible entries may share an unclaimed prize. Settlement returns the entry deposit. Without a delivery it goes to the treasury. The buyer can pick a winner before the deadline. An entry cannot be released early.",
       selection_deadline: job.selectionDeadline ? new Date(job.selectionDeadline * 1000).toISOString() : null }),
     model_cost_threshold_cents: job.modelBudgetCents, model_cost_terms: "The room stops after reported cost crosses the threshold. The final call can cost more.",
     deliver_by: job.deadline > 0 ? new Date(job.deadline * 1000).toISOString() : null,
@@ -49,6 +51,29 @@ export function workForChat(job: WorkerJobView) {
       ...(job.depositReturns != null && { release_deposit_goes_to: job.depositReturns ? "worker" : "buyer" }),
     } : {}),
   };
+}
+
+/** The most text one job may add to a list of them. A chat's answer has room for a page of such jobs. */
+export const MOST_TEXT_IN_LIST = 12_000;
+/** What a longer job shows there. */
+const START_IN_LIST = 4_000;
+/** Said on a job a list shortened. */
+export const SHORTENED_JOB_NOTE = "Shortened in this list. Call market_work with action list and this task for all of it.";
+
+const start = (text: string, most: number): string => {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most);
+  return `${/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+};
+
+/** A job in a list of several: whole, or the start of a very long one, so that one job never takes the room of the others. */
+export function workInList(job: WorkerJobView): ReturnType<typeof workForChat> & { shortened_in_list?: true; list_note?: string } {
+  const told = workForChat(job);
+  const criteria = job.criteria ?? [];
+  if ((job.request ?? "").length + (job.brief ?? "").length + criteria.reduce((sum, line) => sum + line.length, 0) <= MOST_TEXT_IN_LIST) return told;
+  const { verified_brief: _brief, ...rest } = told;
+  return { ...rest, request: start(job.request ?? "", START_IN_LIST), acceptance: criteria.slice(0, 8).map(line => start(line, 300)),
+    shortened_in_list: true, list_note: SHORTENED_JOB_NOTE } as ReturnType<typeof workInList>;
 }
 
 export function workQuoteForChat(quote: WorkerQuote) {

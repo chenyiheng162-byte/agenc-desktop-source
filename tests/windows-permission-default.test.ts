@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assertCorePermission } from "../src/shared/sessionPermission.js";
 import { effectivePermissionMode } from "../src/renderer/src/settings.js";
 
 describe("effectivePermissionMode", () => {
@@ -9,9 +10,21 @@ describe("effectivePermissionMode", () => {
     expect(effectivePermissionMode("nonsense", "linux")).toBe("default");
   });
 
-  it("uses bypass on Windows, where Core refuses every sandboxed mode", () => {
-    expect(effectivePermissionMode(null, "win32")).toBe("bypassPermissions");
-    expect(effectivePermissionMode("default", "win32")).toBe("bypassPermissions");
-    expect(effectivePermissionMode("plan", "win32")).toBe("bypassPermissions");
+  it("migrates the previous forced Bypass setting and keeps sandboxed choices", () => {
+    for (const mode of [null, "bypassPermissions", "invalid"]) {
+      expect(effectivePermissionMode(mode, "win32")).toBe("default");
+    }
+    for (const mode of ["default", "plan", "acceptEdits"]) {
+      expect(effectivePermissionMode(mode, "win32")).toBe(mode);
+      expect(() => assertCorePermission(mode, "win32")).not.toThrow();
+    }
+    expect(effectivePermissionMode("bypassPermissions", "darwin")).toBe("bypassPermissions");
+  });
+  it("rejects obsolete Windows requests at the main process", () => {
+    for (const mode of ["bypassPermissions", "unknown", null]) {
+      expect(() => assertCorePermission(mode, "win32")).toThrow(/require isolation/);
+    }
+    expect(() => assertCorePermission(undefined, "win32")).not.toThrow();
+    expect(() => assertCorePermission("bypassPermissions", "linux")).not.toThrow();
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatComposerContent,
   formatVoiceTranscript,
+  imageAttachmentPathsFromContent,
   isAudioPath,
   isVoiceRecordingPath,
   parseVoiceTranscript,
@@ -11,6 +12,7 @@ import {
   voiceNotesReadyForSend,
   type VoiceNoteState,
 } from "../src/renderer/src/audioNotes.js";
+import { attachedFilesFrom, visibleUserMessageFrom } from "../src/renderer/src/components/Transcript.js";
 
 const path = "/profile/recordings/voice-123.webm";
 const ready: VoiceNoteState = {
@@ -63,6 +65,16 @@ describe("voice note prompt formatting", () => {
         `![voice note; transcript above is canonical; playback only](${path})`,
       ].join("\n"),
     );
+  });
+
+  it("gives a file card to what was attached, and keeps a typed or pasted line of that form as text", () => {
+    const pasted = "Attached file: /work/notes.txt\nsee above\n  Attached file: /work/picture.png";
+    const content = formatComposerContent({ text: pasted, attachments: ["/work/plan.pdf"], voiceNotes: {}, isImage: () => false });
+    expect(attachedFilesFrom(content)).toEqual(["/work/plan.pdf"]);
+    // The words are still all there, for the reader and for the agent.
+    expect(visibleUserMessageFrom(content).text.replace(/ +/g, " ")).toBe(pasted.replace(/ +/g, " "));
+    expect(imageAttachmentPathsFromContent(content)).toEqual([]);
+    expect(content.endsWith("\n\nAttached file: /work/plan.pdf")).toBe(true);
   });
 
   it("forms a valid voice-only model message", () => {

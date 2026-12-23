@@ -1,5 +1,6 @@
 import { startMarketPresence } from "./marketPresence.js";
 import { isWindowVisible, onWindowVisibility } from "./windowVisibility.js";
+import { windowTitle } from "./windowTitle.js";
 import { useAgentRecipients } from "./useAgentRecipients.js";
 import { newChatAheadOptions } from "./newChatAhead.js";
 import { AgentChatPane } from "./components/AgentChatPane.js";
@@ -56,6 +57,7 @@ import { AgentSignInLine, useAgentSignIn } from "./components/AgentSignIn.js";
 import { isOutsideChatId, outsideModelLabel, outsidePermissionChoices, type OutsideAgentId, type OutsideChatState } from "../../shared/outsideAgents.js";
 import { agentModeNotice, OpenInCliButton, OutsideCliBanner, OutsideModelPill, outsideCliOpenText } from "./components/OutsideChatControls.js";
 import { cleanTurnError, sessionNoticeAfterTranscript, sessionNoticeAfterTurnEvent, type SessionNotice } from "./sessionNotice.js";
+import { moveChatDraft, setChatDraft } from "./chatDrafts.js";
 import { compactingNotice, compactNotice } from "./compactChat.js";
 import { agentSwitchFailure, continueInAgencFailure, newChatFailure, PlainWords, type NewChatFailure } from "./coreRefusal.js";
 import { QuickStartError } from "./components/QuickStartError.js";
@@ -119,6 +121,7 @@ import {
   sidebarWorkspaceLabel,
   stableSidebarWorkspaceOrder,
 } from "./sidebarModel.js";
+import { AppShortcuts } from "./components/ShortcutSheet.js";
 import type { SettingsSection } from "./components/SettingsView.js";
 import { SearchPalette } from "./components/SearchPalette.js";
 import { OpenSourceNoticesDialog } from "./components/InfoDialogs.js";
@@ -131,15 +134,18 @@ import { AgentsPane } from "./components/AgentsPane.js";
 import { SessionMenu } from "./components/SessionMenu.js";
 import { editQueuedMessage } from "./components/QueuedMessages.js";
 import { Sidebar } from "./components/Sidebar.js";
+import { useArchiveUndo } from "./components/ArchiveUndo.js";
 import { RoutinesPane, type RoutineEditorState } from "./components/routines/RoutinesPane.js";
+import { MarketBoundary } from "./components/market/MarketBoundary.js";
 import { MarketPane } from "./components/market/MarketPane.js";
 import { MarketApprovalToast } from "./components/market/MarketApprovalToast.js";
 import { ModifiedSend } from "./sendShortcut.js";
 import { MarketChatCardsContext, focusChatCard, keepChatCards, type MarketChatCards } from "./components/market/ChatMarketCard.js";
 import { selectMarketJob, useMarketApprovals } from "./market.js";
 import { waitingCount } from "./components/market/WaitingForYou.js";
+import { keepMarketPlace, keptMarketPlace } from "./components/market/openJobsMemory.js";
 import { useRoutineNotifications } from "./components/routines/useRoutineNotifications.js";
-import { mayAutoTrustSession } from "./components/routines/routineSessionPolicy.js";
+import { asksForFolderTrust, mayAutoTrustSession } from "./components/routines/routineSessionPolicy.js";
 import { projectTrustNotice } from "./projectTrustNotice.js";
 import { activeSessionPermission } from "../../shared/sessionPermission.js";
 import { toolDisplayName } from "../../shared/toolNames.js";
@@ -185,6 +191,7 @@ import {
 import { TokenCorePanel } from "./components/TokenCore.js";
 import { lastSessionTurnModels, matchContextMeasurement, measuredContextTokens } from "./sessionUsage.js";
 import { coreChatContext } from "./chatContext.js";
+import { cycleChatArea } from "./chatAreaFocus.js";
 import { resolveContextIdentity } from "./contextInspection.js";
 import {
   composerModesAfterSend,
@@ -250,6 +257,7 @@ import {
   existingSessionLightMode,
   type RecoverySessionRequest,
 } from "./sessionRecovery.js";
+import { allowsSomething, answersThisAsk } from "./nextAsk.js";
 import { nextQueuedPrompt } from "./queuedPromptDrain.js";
 import {
   carryQueuedPrompt,
@@ -927,7 +935,7 @@ export function App({
         .then(({ runId }) => {
           goalSessionRef.current = sessionId;
           goalCwdRef.current = cwd;
-          clearComposer();
+          clearComposer(sessionId);
           setModesBySession((current) => ({
             ...current,
             [sessionId]: (current[sessionId] ?? []).filter((key) => key !== "goal"),
@@ -981,7 +989,7 @@ export function App({
         if (chatModes !== undefined) {
           setModesBySession((current) => ({ ...current, [sessionId]: chatModes }));
           // Keep the submitted draft visible if the daemon refuses the run.
-          returnPromptToComposer(goal);
+          returnPromptToComposer(goal, sessionId);
         }
         return narrateIn(sessionId);
       })
@@ -1169,13 +1177,16 @@ export function App({
     setBrowserContext({ ...payload, nonce: composerNonceRef.current });
   }, []);
 
-  /** Empties the box: the goal it held went to a run, not to the chat. */
-  const clearComposer = useCallback((): void => {
-    pushToComposer({ text: "", replace: true });
-  }, [pushToComposer]);
+  /**
+   * Empties that chat's box: the goal it held went to a run, not to the chat.
+   * By the time the run starts, the person may be writing in another chat.
+   */
+  const clearComposer = useCallback((chat: string): void => setChatDraft(chat, ""), []);
 
-  const returnPromptToComposer = useCallback((text: string): void => {
-    pushToComposer({ text });
+  /** Without a chat, into the box on screen. */
+  const returnPromptToComposer = useCallback((text: string, chat?: string): void => {
+    if (chat !== undefined) setChatDraft(chat, text);
+    else pushToComposer({ text });
   }, [pushToComposer]);
   useEffect(() => {
     return window.agenc.onBrowserContext((payload) => pushToComposer(payload));
@@ -1776,6 +1787,8 @@ export function App({
     },
     [],
   );
+
+  const { changeFromMenu, notice: archiveNotice } = useArchiveUndo(sessionMeta, changeSessionMeta);
 
   /**
    * Switch the model of a LIVE session: the daemon stages it and the session
@@ -2455,6 +2468,11 @@ export function App({
     snapshot?.sessions.find(
       (session) => session.sessionId === state.activeSessionId,
     ) ?? null;
+  const title = windowTitle(view, activeSession, sessionMeta, compactSidebar);
+  useLayoutEffect(() => {
+    document.title = title;
+  }, [title]);
+
   const outsideImages = useOutsideImages(activeSession);
   const autoModelChoice = timelineEnabled() && offerModelChoice && !modelChoiceTaken &&
     view === "main" && activeSession === null;
@@ -3511,6 +3529,7 @@ export function App({
         ...(sourceProjectCwd ? { sourceProjectCwd } : {}),
       });
     });
+    moveChatDraft(source, target);
     agentSwitchNoticeRef.current = { chat: target, notice: { sessionId: target, tone: "info", text: `Continuing with ${label}.` } };
   }, [changeSessionMeta]);
   const createSession = useCallback(
@@ -3613,6 +3632,7 @@ export function App({
         // An already-dispatched create may finish after cancellation. Keep the
         // returned session discoverable, but never steal selection or start a mic.
         dispatch({ type: "registerMySession", sessionId: session.sessionId });
+        if (continueGitSessionId !== undefined) moveChatDraft(continueGitSessionId, session.sessionId);
         if (guard && !guard.current()) return null;
         const activateCreatedSession = (): void => {
           if (!guard) {
@@ -4142,8 +4162,8 @@ export function App({
       }
       // The shell below takes the welcome view's place when no chat is open.
       const fromWelcome = content !== null && content.trim().length > 0 && stateRef.current.activeSessionId === null;
+      const tempId = `pending-${Date.now()}`;
       if (content !== null && content.trim().length > 0) {
-        const tempId = `pending-${Date.now()}`;
         dispatch({
           type: "appendLocal",
           sessionId: tempId,
@@ -4179,6 +4199,8 @@ export function App({
       );
       if (guard && !guard.current()) return null;
       if (created !== null) {
+        // What was typed in the shell while Core made the chat.
+        moveChatDraft(tempId, created);
         // The level went to that conversation; the next one starts Balanced.
         if (welcomeVerbosityRef.current === startVerbosity) pickWelcomeVerbosity(null);
         // A conversation stance follows the welcome handoff. Swarm and
@@ -4270,6 +4292,12 @@ export function App({
       offMenu();
     };
   }, [startNewSession, pushToComposer]);
+
+  useEffect(() => {
+    if (view !== "main") return;
+    window.addEventListener("keydown", cycleChatArea, true);
+    return () => window.removeEventListener("keydown", cycleChatArea, true);
+  }, [view]);
 
   // Ctrl/Cmd+K opens the session search palette.
   useEffect(() => {
@@ -4471,7 +4499,7 @@ export function App({
     [cancelAuthorityRead, dispatch, replaceNavigationDestination, state.activeSessionId, updateQueueState, updateSessionMeta],
   );
 
-  const respondPermission = useCallback(
+  const sendPermissionAnswer = useCallback(
     (pendingId: string, decision: PermissionDecisionPayload) => {
       if (timelineEnabled() && !beginAskAnswer(pendingId)) return;
       void window.agenc.permissionRespond(pendingId, decision).catch((error: unknown) => {
@@ -4480,6 +4508,13 @@ export function App({
       });
     },
     [],
+  );
+  // What the person pressed on a card, in either look or in the Agents pane.
+  const respondPermission = useCallback(
+    (pendingId: string, decision: PermissionDecisionPayload) => {
+      if (answersThisAsk(pendingId, allowsSomething(decision))) sendPermissionAnswer(pendingId, decision);
+    },
+    [sendPermissionAnswer],
   );
 
   /*
@@ -4493,8 +4528,7 @@ export function App({
   const untrustedPermission = state.permissions[0];
   useEffect(() => {
     if (untrustedPermission === undefined) return;
-    if (untrustedPermission.kind === "cross_provider_spawn") return;
-    if (!/untrusted policy/i.test(untrustedPermission.reason ?? "")) return;
+    if (!asksForFolderTrust(untrustedPermission)) return;
     const listed = state.snapshot?.sessions.find(
       (session) => session.sessionId === untrustedPermission.sessionId,
     );
@@ -4503,7 +4537,7 @@ export function App({
       if (!trusted || !stateRef.current.permissions.some(item => item.pendingId === untrustedPermission.pendingId)) return;
       const currentSession = stateRef.current.snapshot?.sessions.find(item => item.sessionId === untrustedPermission.sessionId);
       if (!mayAutoTrustSession(routineSessionMetaRef.current[untrustedPermission.sessionId], currentSession)) return;
-      respondPermission(untrustedPermission.pendingId, {
+      sendPermissionAnswer(untrustedPermission.pendingId, {
         behavior: "allow",
         scope: "session",
       });
@@ -4512,7 +4546,7 @@ export function App({
     untrustedPermission,
     sessionMeta,
     state.snapshot,
-    respondPermission,
+    sendPermissionAnswer,
   ]);
 
   /*
@@ -4586,6 +4620,7 @@ export function App({
 
   const respondElicitation = useCallback(
     (pendingId: string, response: ElicitationResponsePayload) => {
+      if (!answersThisAsk(pendingId, response?.kind === "mcp" && response.action === "accept")) return;
       if (timelineEnabled() && !beginAskAnswer(pendingId, response)) return;
       void window.agenc.elicitationRespond(pendingId, response).catch((error: unknown) => {
         if (timelineEnabled()) failAskAnswer(pendingId, error instanceof Error ? error.message : "Could not answer this question.");
@@ -5049,6 +5084,11 @@ export function App({
     setSessionMenuAt(null);
     setView("market");
   }, []);
+  // Review shortcuts in the toast open the inbox. The sidebar still resumes the last tab.
+  const openMarketNotifications = useCallback(() => {
+    keepMarketPlace({ place: "notifications", role: keptMarketPlace()?.role ?? "buying" });
+    openMarketView();
+  }, [openMarketView]);
   // Hires waiting for a yes follow the person around: a count in the sidebar
   // and one card over whatever they are doing. A delivery to look at counts too.
   const marketApprovals = useMarketApprovals(true);
@@ -5418,8 +5458,6 @@ export function App({
       permissionLabels[pendingPermission ?? settings.defaultPermissionMode] ??
       "Permissions",
     permissionValue: pendingPermission ?? settings.defaultPermissionMode,
-    // Core refuses the sandboxed modes on Windows (no restricted-token
-    // sandbox yet), so the picker offers the one mode that starts.
     permissionOptions: [...permissionOptionsFor(window.agenc.platform)],
     onPickPermission: (value: string) => {
       const mode = value as PermissionMode;
@@ -6048,7 +6086,8 @@ export function App({
         attentionSessions={attentionSessions}
         knownWorkspaces={sidebarWorkspaces}
         archivedSessions={archivedSessions}
-        onMetaChange={changeSessionMeta}
+        archiveNotice={railCollapsed ? null : archiveNotice}
+        onMetaChange={changeFromMenu}
         onForkSession={forkSession}
         projectCwd={activeProjectCwd}
         pluginsActive={view === "plugins"}
@@ -6079,6 +6118,8 @@ export function App({
     <MarketChatCardsContext.Provider value={marketChatCards}>
     <div className={`app ${railCollapsed ? "sidebar-hidden" : ""}`}>
       {!chatTabOrder && sidebar}
+      {/* The chat header menu can archive while the rail is inert. */}
+      {railCollapsed && archiveNotice}
       {noticesOpen && <OpenSourceNoticesDialog onClose={closeNotices} />}
       {searchOpen && (
         <SearchPalette
@@ -6092,6 +6133,7 @@ export function App({
           onClose={() => setSearchOpen(false)}
         />
       )}
+      <AppShortcuts settings={settings} />
       {globalPicker && !(activeSession && sessionMeta[activeSession.sessionId]?.routineId) && (
         <ModelPickerDialog
           providerName={activeChips.providerName}
@@ -6202,7 +6244,9 @@ export function App({
           </section>
         ) : view === "market" ? (
           <section className="panel market-workspace-panel" aria-label="Market workspace">
-            <MarketPane projects={knownWorkspaces.map((cwd) => ({ name: workspaceName(cwd), path: cwd }))} />
+            <MarketBoundary what="Market">
+              <MarketPane projects={knownWorkspaces.map((cwd) => ({ name: workspaceName(cwd), path: cwd }))} />
+            </MarketBoundary>
           </section>
         ) : (
         <DiffReviewProvider sessionId={gitPanelCwd ? activeSession?.sessionId : undefined}
@@ -6675,17 +6719,17 @@ export function App({
             askActions={{ permission: respondPermission, question: respondElicitation }} /> : null;
         })}
         {sessionContextMode === "docked" && sessionContextPanel !== null && (
-          <section className="session-context-dock">
+          <section className="session-context-dock" data-focus-panel="" tabIndex={-1} aria-label="Session context">
             {sessionContextPanel}
           </section>
         )}
         {lineageOpen && lineageSource !== null && (
-          <section className="lineage-dock">
+          <section className="lineage-dock" data-focus-panel="" tabIndex={-1} aria-label="Lineage">
             <LineageDock source={lineageSource} onOpen={openLineage} onClose={() => setLineageOpen(false)} />
           </section>
         )}
         {gitPanelOpen && gitPanelCwd !== "" && (
-          <section className="git-panel-dock">
+          <section className="git-panel-dock" data-focus-panel="" tabIndex={-1} aria-label="Workspace and git">
             <GitPanel
               key={activeSession?.sessionId + gitPanelCwd}
               chat={activeSession ? { sessionId: activeSession.sessionId, items: activeTranscript, outside: !!activeSession.outsideAgent } : undefined}
@@ -6709,6 +6753,9 @@ export function App({
         {view !== "plugins" && view !== "routines" && view !== "market" && sideMounted && (
           <section
             className={`side-stack ${sideShown ? "shown" : ""} ${sideWide ? "wide" : ""}`}
+            data-focus-panel={sideOpen && sideShown ? "" : undefined}
+            aria-label="Side panel"
+            tabIndex={-1}
             ref={stackRef}
             onTransitionEnd={(event) => {
               // Only the column's own width settling ends the move.
@@ -6801,6 +6848,7 @@ export function App({
       {chatTabOrder && sidebar}
 
       {view !== "market" && (
+        <MarketBoundary what="A card of Market" of={marketApprovals.approvals}>
         <MarketApprovalToast
           approvals={marketApprovals.approvals}
           workerSetup={marketApprovals.workerSetup}
@@ -6808,7 +6856,7 @@ export function App({
           onDecide={marketApprovals.decide}
           offerAsks={marketApprovals.offerAsks}
           onDecideOffer={marketApprovals.decideOffer}
-          onOpenMarket={openMarketView}
+          onOpenMarket={openMarketNotifications}
           chats={marketApprovals.chats}
           visibleChat={view === "main" ? activeSession?.sessionId ?? null : null}
           chatTitle={(id) => {
@@ -6817,11 +6865,12 @@ export function App({
           }}
           onOpenChat={(id, cardId) => {
             const chat = snapshot?.sessions.find((entry) => entry.sessionId === id);
-            if (chat === undefined) { openMarketView(); return; }
+            if (chat === undefined) { openMarketNotifications(); return; }
             selectSidebarSession(chat);
             focusChatCard(cardId);
           }}
         />
+        </MarketBoundary>
       )}
       {view === "main" && sessionContextMode === "floating" && sessionContextPanel}
 
@@ -6832,7 +6881,7 @@ export function App({
           meta={sessionMeta[activeSession.sessionId]}
           anchor={sessionMenuAt}
           trigger={sessionMenuAt.trigger}
-          onMetaChange={changeSessionMeta}
+          onMetaChange={changeFromMenu}
           onForkSession={forkSession}
           onTerminateSession={terminateSession}
           onClose={() => setSessionMenuAt(null)}

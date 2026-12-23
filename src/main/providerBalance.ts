@@ -1,4 +1,4 @@
-import { initialProviderBalance, type ProviderBalanceAmount, type ProviderBalanceError, type ProviderBalanceSnapshot } from "../shared/providerBalance.js";
+import { initialProviderBalance, SAVED_KEY_CLOSED, type ProviderBalanceAmount, type ProviderBalanceError, type ProviderBalanceSnapshot } from "../shared/providerBalance.js";
 
 export const PROVIDER_BALANCE_TIMEOUT_MS = 8_000;
 export const PROVIDER_BALANCE_MAX_BYTES = 64 * 1024;
@@ -15,8 +15,9 @@ const errors: Readonly<Record<ProviderBalanceError, string>> = {
   timeout: "The balance check timed out. Try again later.",
   network: "The provider balance service could not be reached. Try again later.",
   invalid_response: "The provider returned an unsupported balance response. Check its billing page.",
-  secure_storage: "The saved API key could not be read from secure storage. Unlock your keychain or save the key again.",
+  secure_storage: SAVED_KEY_CLOSED,
   custom_endpoint: "This provider points to another server, so its key is not sent for a balance check.",
+  config_unreadable: "config.toml cannot be read, so AgenC does not know which server this key is for. It is not sent for a balance check.",
 };
 
 class BalanceFailure extends Error {
@@ -110,8 +111,8 @@ async function readBoundedJson(response: Response, signal: AbortSignal): Promise
 export interface ProviderBalanceDependencies {
   /** Resolve only this saved, encrypted-key entry. Do not return a key to the renderer. */
   readonly readKey: (keyName: string) => string | undefined | Promise<string | undefined>;
-  /** The launch variable that points this key's provider at another server, if any. */
-  readonly endpointOverride?: (keyName: string) => string | undefined;
+  /** Why this key does not go to `url`: a launch variable or Core's config.toml names another server, or that file cannot be read. */
+  readonly endpointOverride?: (keyName: string, providerId: string, url: string) => "custom_endpoint" | "config_unreadable" | undefined;
   readonly fetch?: typeof globalThis.fetch;
   readonly now?: () => number;
 }
@@ -127,10 +128,9 @@ export function createProviderBalanceService(dependencies: ProviderBalanceDepend
     const initial = initialProviderBalance(providerId);
     const endpoint = Object.hasOwn(endpoints, initial.providerId) ? endpoints[initial.providerId] : undefined;
     if (!initial.refreshSupported || endpoint === undefined) return initial;
-    // Such a key belongs to that server, not to this public endpoint.
-    if (dependencies.endpointOverride?.(endpoint.keyName) !== undefined) {
-      return { ...initial, status: "error", checkedAt: now(), errorCode: "custom_endpoint", message: errors.custom_endpoint };
-    }
+    // Such a key belongs to that server, not to this public endpoint, or nobody knows where.
+    const kept = dependencies.endpointOverride?.(endpoint.keyName, initial.providerId, endpoint.url);
+    if (kept !== undefined) return { ...initial, status: "error", checkedAt: now(), errorCode: kept, message: errors[kept] };
     const controller = new AbortController();
     let response: Response | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;

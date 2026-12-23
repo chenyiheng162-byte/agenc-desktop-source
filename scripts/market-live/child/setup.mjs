@@ -80,7 +80,8 @@ await call("child.policy", { sellerAgentId: parentAgent.id, listing: parentOffer
 await call("agents.setBudget", { agentId: parentAgent.id, perDayCents: 5000 });
 // Its own wallet pays each supplier hire (price, rent and deposit, about $2.40 each in practice):
 // fund it for all three origins, or the second request_supplier is refused.
-await call("agents.fund", { agentId: parentAgent.id, amount: { usdCents: 1500 } });
+const funding = await call("wallet.transferQuote", { kind: "fund", agentId: parentAgent.id, amount: { usdCents: 1500 } });
+await call("wallet.confirmTransfer", { id: funding.id });
 say("parent supplier policy saved");
 writeFileSync(out, JSON.stringify({ buyer: buyer.id, supplierAgent: supplierAgent.id, parentAgent: parentAgent.id,
   supplier: supplierOffer.listing, parent: parentOffer.listing, parentName: parentOffer.name,

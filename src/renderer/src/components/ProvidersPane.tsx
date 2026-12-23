@@ -12,9 +12,11 @@ import type {
   GrokOauthProgress,
   ProviderStatusEntry,
 } from "../../../shared/types.js";
+import type { LockedProviderKeys } from "../../../shared/market.js";
 import type { WithheldProviderKey } from "../../../shared/withheldProviderKey.js";
 import { PROVIDER_CATALOG, type ProviderMeta } from "../providerCatalog.js";
 import { describeProbeError } from "../probeErrorText.js";
+import { cleanIpcError } from "../settingsData.js";
 import { ModelPickerDialog, type PickerModel } from "./ModelPickerDialog.js";
 import { modelsForProvider } from "../modelCatalog.js";
 import {
@@ -28,6 +30,7 @@ import {
 import { GrokOauthProgressNotice } from "./GrokOauthProgress.js";
 import { useProviderAuth } from "../useProviderAuth.js";
 import { isSelectableAuthProvider, type SelectableAuthProvider } from "../../../shared/providerAuth.js";
+import { LockedKeyNotice } from "./LockedKeyNotice.js";
 import { ProviderSpendPanel } from "./ProviderSpendPanel.js";
 import { ProviderCardDisclosure } from "./ProviderCardDisclosure.js";
 import { ProviderRetentionLine } from "./ProviderRetentionLine.js";
@@ -67,6 +70,10 @@ export interface ProvidersPaneApi {
   readonly storedKeys: readonly string[];
   /** Provider keys new sessions do not get, and why. */
   readonly withheldKeys?: readonly WithheldProviderKey[];
+  /** Saved keys that do not open now, by name. */
+  readonly lockedKeys?: LockedProviderKeys;
+  /** Some opened again: read them again, and say which still do not. */
+  readonly onKeysOpened?: () => Promise<readonly string[]>;
   /** Opens the app's secret modal for that env var. */
   readonly onSetKey: (provider: string, envVar: string) => void;
   readonly onDeleteKey: (envVar: string) => Promise<void> | void;
@@ -444,7 +451,11 @@ function ProviderRow({
     setRemovingKey(true);
     setKeyError(null);
     try { await api.onDeleteKey(key); }
-    catch { if (mountedRef.current) setKeyError("Could not remove the key. Try again."); }
+    catch (error) {
+      // The key store's own sentence says what to do first (a keyring that is closed or not there).
+      const said = cleanIpcError(error);
+      if (mountedRef.current) setKeyError(said.endsWith("then remove the key again.") ? said : "Could not remove the key. Try again.");
+    }
     finally {
       removingKeyRef.current = false;
       if (mountedRef.current) setRemovingKey(false);
@@ -695,6 +706,8 @@ function ProviderRow({
           {shownMethod === "api-key" &&
             api.withheldKeys?.filter(entry => entry.providers.includes(isPreset ? "openai-compatible" : meta.id))
               .map(entry => <ProviderKeyNotice key={`${entry.key}:${entry.reason}`} entry={entry} />)}
+          {shownMethod === "api-key" && envVar !== undefined && api.lockedKeys?.names.includes(envVar) &&
+            <LockedKeyNotice name={envVar} locked={api.lockedKeys} onOpened={async () => await api.onKeysOpened?.() ?? []} />}
           {keyError !== null && <div className="prov-line prov-error" role="alert" title={keyError}>{keyError}</div>}
           {serverError !== null && <div className="prov-line prov-error" role="alert" title={serverError}>{serverError}</div>}
 

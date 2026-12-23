@@ -172,7 +172,7 @@ async function run(): Promise<ControlResult> {
       app.commandLine.appendSwitch("disable-gpu");
       app.whenReady().then(async () => {
         const window = new BrowserWindow({ show: false, width: 900, height: 640,
-          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: true, backgroundThrottling: false } });
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: { deviceScaleFactor: 2 }, backgroundThrottling: false } });
         window.webContents.session.webRequest.onBeforeRequest((request, callback) => callback({ cancel: /^(https?|wss?):/i.test(request.url) }));
         window.webContents.on("console-message", (_event, level, message) => { if (level >= 2) process.stderr.write("[page] " + message + "\n"); });
         try {
@@ -205,7 +205,8 @@ async function run(): Promise<ControlResult> {
     `);
     const output = await new Promise<string>((done, fail) => {
       // The voice wave's canvas takes its pixel size from the screen's scale, and the switch-off markup was
-      // recorded at scale 2: the same scale on every computer, so a screen at 1 does not change the markup.
+      // recorded at scale 2: the same scale on every computer, so a screen at 1 does not change the markup. A window drawn
+      // offscreen names its scale itself since Electron 45.
       const child = spawn(electronPath, ["--headless", "--no-sandbox", "--disable-gpu", "--force-device-scale-factor=2", `--user-data-dir=${join(dir, "profile")}`, join(dir, "main.cjs")], {
         cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true", CONTROL_HTML: join(dir, "index.html"), CONTROL_PROFILE: join(dir, "profile"),

@@ -3,7 +3,8 @@
  * (macOS, measured on 27.2; Linux, measured on Ubuntu 26.04 on 2026-11-20), and the plain words a chat shows for it.
  * The kit's wallet passphrase prompt is such a window: in a Desktop chat it can no longer open (product decision,
  * 2026-11-19), and the kit itself only says that its "macOS secure prompt failed", or on Linux, where it opens zenity
- * or kdialog only when it sees a display, that it "needs a trusted local hidden prompt".
+ * or kdialog only when it sees a display, that it "needs a trusted local hidden prompt". The same for a file the wall
+ * keeps from being written because programs start from it.
  */
 
 export const WALL_STOPPED_WINDOW =
@@ -17,6 +18,10 @@ export const WALL_STOPPED_APP =
 export const WALL_STOPPED_SERVICE =
   "Desktop stopped this agent from using a service outside its wall, such as Docker or the computer's own system " +
   "services, which can ask for your password or run programs for it. To use one, run that command in your own Terminal.";
+
+export const WALL_STOPPED_START =
+  "Desktop stopped this agent from changing a file that starts programs by itself, such as .zshrc, .gitconfig or a login " +
+  "item. To make this change, do it yourself in your own Terminal or editor.";
 
 /**
  * osascript's own error with no window server (-1713), the kit's prompt failures, an authorization refused without
@@ -36,12 +41,19 @@ const APP_STOPPED = new RegExp([
   /Failed to connect to user scope bus via local transport|The SUID sandbox helper binary was found, but is not configured correctly/.source,
   /cannot run snap applications/.source,
 ].join("|"));
-const SERVICE_STOPPED = /Cannot connect to the Docker daemon at unix:\/\/\/var\/run\/docker\.sock|Failed to connect to (?:system scope )?bus(?: via local transport)?: No such file or directory/;
+const SERVICE_STOPPED = /Cannot connect to the Docker daemon at unix:\/\/\S*docker\.sock|Failed to connect to (?:system scope )?bus(?: via local transport)?: No such file or directory/;
+
+/** Files the wall keeps from being written (START_PLACES in outsideAgents/privatePlaces.ts), as a refusal names them. */
+const START_FILE = /\/(?:\.(?:bashrc|bash_profile|bash_login|bash_aliases|profile|zshrc|zshenv|zprofile|zlogin|gitconfig|xprofile|xsessionrc)|Library\/LaunchAgents|\.config\/(?:autostart|systemd\/user|environment\.d|fish\/(?:config\.fish|conf\.d|functions)|git(?!\/credentials)|dconf)|\.local\/share\/(?:gnome-shell\/extensions|plasma|kwin))(?![\w-])/.source;
+/** The refusal: macOS's, and on Linux a place mounted read only, which a file saved through a new one finds busy. */
+const REFUSED = "(?:[Oo]peration not permitted|[Rr]ead-only file system|(?:[Rr]esource|RESOURCE) busy)";
+const START_STOPPED = new RegExp(`${REFUSED}[^\\n]*${START_FILE}|${START_FILE}[^\\n]*${REFUSED}`);
 
 /** The words to show for a command's output, when the wall stopped it; null otherwise. */
-export function wallNotice(output: string): { readonly kind: "window" | "app" | "service"; readonly text: string } | null {
+export function wallNotice(output: string): { readonly kind: "window" | "app" | "service" | "start"; readonly text: string } | null {
   if (WINDOW_STOPPED.test(output)) return { kind: "window", text: WALL_STOPPED_WINDOW };
   if (APP_STOPPED.test(output)) return { kind: "app", text: WALL_STOPPED_APP };
   if (SERVICE_STOPPED.test(output)) return { kind: "service", text: WALL_STOPPED_SERVICE };
+  if (START_STOPPED.test(output)) return { kind: "start", text: WALL_STOPPED_START };
   return null;
 }

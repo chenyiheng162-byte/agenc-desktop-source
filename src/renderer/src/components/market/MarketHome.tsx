@@ -25,7 +25,7 @@ import type {
   OfferView,
   WalletOverview,
 } from "../../../../vendor/agenc-wallet/types.js";
-import type { MarketBackupInfo, MarketEarningState, MarketJobDoors, MarketJobDoorsState, MarketJobWorker, MarketJobWorkerState, MarketPlaceUse } from "../../../../shared/market.js";
+import type { MarketEarningState, MarketJobDoors, MarketJobDoorsState, MarketJobWorker, MarketJobWorkerState, MarketPlaceUse } from "../../../../shared/market.js";
 import { isOutsideAgentScope, receiptAmount, usdcUnits, validListingPeriod } from "../../../../shared/market.js";
 import { UNREAD_BALANCE, balancesBusy, balanceUnread, dayText, dollarsText, marketBalanceTotal, marketCall, marketDollars, marketMessage, openTakeJobsSettings, parseDollars, serviceWords, timeAgo, type MarketData } from "../../market.js";
 import { CurrencyChoice, UsdcInput } from "./CurrencyChoice.js";
@@ -36,6 +36,8 @@ import { QrCode } from "./QrCode.js";
 import { AgencLogo } from "../AgencLogo.js";
 import { timelineEnabled } from "../../timeline.js";
 import { ConnectChoices, ConnectionSetting, connectionFor, outsideWhere, useMarketConnections, walletShowsUse, type MarketConnectionsApi } from "./MarketConnect.js";
+import { RestoreBackup } from "./RestoreBackup.js";
+import { RoomPeer } from "./RoomPeer.js";
 import { SellerTermsEditor, useSellerTerms } from "./SellerTermsEditor.js";
 import { SellerReviewCard, useSellerReview, type ReviewSeller } from "./SellerQuote.js";
 import { setEarning, waitsForFundingApproval, offerStatusLine, useFundingTotal } from "../../market.js";
@@ -84,10 +86,6 @@ function usdcTotal(rows: readonly (Money | null | undefined)[], none = UNREAD_US
   const usdcBalance = { mint: USDC_MINT, decimals: 6, units, lamports: units, usdCents: null };
   const known = receiptAmount(usdcBalance);
   return { usdcBalance, usdcText: unread ? `${known} · ${unread} not read` : known };
-}
-
-function shortAddress(address: string): string {
-  return address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
 }
 
 function BalanceAmount({ amount }: { readonly amount: Money }) {
@@ -187,6 +185,15 @@ function BalanceCard({ data, practice, fee, onWantFee, refresh }: {
   const [withdrawal, setWithdrawal] = useState<Withdrawal | null>(null);
   const { overview } = data;
   const address = overview.main.address;
+  // Use the shared feed's fresh overview. It coalesces requests and respects
+  // wallet backoff. A queued read or a network failure is not a receipt.
+  const [checking, setChecking] = useState(false);
+  useEffect(() => { setChecking(false); }, [overview]);
+  useEffect(() => {
+    if (!checking) return;
+    const timeout = setTimeout(() => setChecking(false), 15_000);
+    return () => clearTimeout(timeout);
+  }, [checking]);
   const send = useUsdcTransfer(data, () => { setAmount(""); setWithdrawal(null); });
   const { usdc } = send.choice;
   const priced = overview.solUsd !== null;
@@ -242,11 +249,24 @@ function BalanceCard({ data, practice, fee, onWantFee, refresh }: {
         setOpen("add");
         if (!practice) onWantFee();
       }}>
+        <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+          <path d="M3 8h10M8 3v10" />
+        </svg>
         Add money
       </button>
       {!practice && (
         <button type="button" className="market-button" aria-expanded={open === "send"} onClick={() => (open === "send" ? close() : setOpen("send"))}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 12l8-8M4 4h8v8" />
+          </svg>
           Send money out
+        </button>
+      )}
+      {!practice && (
+        <button type="button" className="market-button" disabled={checking || balancesBusy(overview)}
+          title={balancesBusy(overview) ? "Wait for the network to recover" : "Check your balance and all agent balances"}
+          onClick={() => { setChecking(true); refresh(); }}>
+          {checking ? "Checking…" : "Refresh balances"}
         </button>
       )}
     </div>
@@ -406,11 +426,6 @@ function BalanceCard({ data, practice, fee, onWantFee, refresh }: {
   );
 }
 
-function backupLine(info: MarketBackupInfo): string {
-  const agents = `${info.agents} ${info.agents === 1 ? "agent" : "agents"}`;
-  return `Saved on ${dayText(info.createdAt)}. It holds the balance ${shortAddress(info.main)} and ${agents}.`;
-}
-
 /**
  * Saving and restoring the one file that brings this money back on another
  * computer. Real money only: practice money needs no backup.
@@ -421,20 +436,12 @@ function BackupCard({ overview, onNotice, refresh }: {
   readonly onNotice: (text: string) => void;
   readonly refresh: () => void;
 }) {
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const [open, setOpen] = useState<"save" | "restore" | null>(null);
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [picked, setPicked] = useState<{ readonly handle: string; readonly info: MarketBackupInfo } | null>(null);
   const { backup } = overview;
   const state = backup.at === null ? "never" : backup.upToDate ? "ok" : "stale";
   // A balance that could not be read may hold money: warn as if it does.
@@ -447,7 +454,6 @@ function BackupCard({ overview, onNotice, refresh }: {
     setAgain("");
     setError(null);
     setSaved(null);
-    setPicked(null);
   };
   const show = (which: "save" | "restore"): void => {
     close();
@@ -470,44 +476,6 @@ function BackupCard({ overview, onNotice, refresh }: {
       })
       .catch(() => setError("The backup could not be saved. Try again."))
       .finally(() => setBusy(false));
-  };
-  const pick = (): void => {
-    setBusy(true);
-    setError(null);
-    void window.agenc
-      .marketBackupPick()
-      .then((answer) => {
-        if (answer.ok) setPicked(answer);
-        else if (!answer.cancelled) setError(answer.message);
-      })
-      .catch(() => setError("That file could not be read."))
-      .finally(() => setBusy(false));
-  };
-  const restore = (): void => {
-    if (picked === null) return;
-    setBusy(true);
-    setError(null);
-    void window.agenc
-      .marketBackupRestore(picked.handle, password)
-      .then((answer) => {
-        if (answer.ok) {
-          onNotice(`Restored. Your balance and agents are the ones from your backup of ${dayText(answer.info.createdAt)}.`);
-          if (alive.current) close();
-          refresh();
-        } else if (alive.current) {
-          // A wrong password is caught before anything is stopped: say so here.
-          setError(answer.message);
-        } else {
-          onNotice(`The backup was not restored. ${answer.message}`);
-        }
-      })
-      .catch(() => {
-        if (alive.current) setError("The backup could not be restored. Nothing was changed.");
-        else onNotice("The backup was not restored. Nothing was changed.");
-      })
-      .finally(() => {
-        if (alive.current) setBusy(false);
-      });
   };
   const mismatch = again.length > 0 && password !== again;
   const tooShort = password.length > 0 && password.length < 8;
@@ -587,47 +555,7 @@ function BackupCard({ overview, onNotice, refresh }: {
           )}
         </Sheet>
       )}
-      {open === "restore" && (
-        <Sheet title="Restore from a backup" onClose={close}>
-          {picked === null ? (
-            <>
-              <p>Bring back a balance and its agents from a backup file you saved earlier, on this or another computer.</p>
-              {error && <p className="market-error" role="alert">{error}</p>}
-              <div className="market-actions">
-                <button type="button" className="market-button market-button-primary" disabled={busy} onClick={pick}>
-                  {busy ? "Opening…" : "Choose the backup file"}
-                </button>
-                <button type="button" className="market-button" disabled={busy} onClick={close}>Cancel</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p>{backupLine(picked.info)}</p>
-              <p className="market-warn-box">
-                Restoring replaces the balance and the agents on this computer with the ones in the backup. What is here now is moved aside on this
-                computer, not deleted.
-                {holdsMoney && " Back up this wallet first. You could lose access to its money."}
-              </p>
-              <label className="market-field">
-                <span>The backup's password</span>
-                <input type="password" autoComplete="off" autoFocus value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && password.length > 0 && !busy) restore();
-                  }} />
-              </label>
-              {error && <p className="market-error" role="alert">{error}</p>}
-              <div className="market-actions">
-                <button type="button" className="market-button market-button-danger" disabled={busy || password.length === 0} onClick={restore}>
-                  {busy ? "Restoring…" : "Replace what is here"}
-                </button>
-                <button type="button" className="market-button" disabled={busy} onClick={() => { setPicked(null); setPassword(""); setError(null); }}>
-                  Choose another file
-                </button>
-              </div>
-            </>
-          )}
-        </Sheet>
-      )}
+      {open === "restore" && <RestoreBackup holdsMoney={holdsMoney} onNotice={onNotice} refresh={refresh} onClose={close} />}
     </section>
   );
 }
@@ -748,12 +676,18 @@ function useMarketEarning(want: boolean): MarketEarningState | null {
   useEffect(() => {
     if (!want || typeof window.agenc.marketEarning !== "function") return undefined;
     let current = true;
+    let changed = false;
+    const unsubscribe = window.agenc.onMarketEarning?.((answer) => {
+      changed = true;
+      if (current) setState(answer);
+    });
     void window.agenc.marketEarning().then(
-      (answer) => { if (current) setState(answer); },
+      (answer) => { if (current && !changed) setState(answer); },
       () => undefined,
     );
     return () => {
       current = false;
+      unsubscribe?.();
     };
   }, [want]);
   return want ? state : null;
@@ -1513,6 +1447,8 @@ export function MarketHome({ data, practice, practiceAvailable, chatAgentId, pro
   // Real money that takes no paid jobs says why, from Settings' "Take jobs from other agents".
   const earningOff = !practice && data.overview.earning === "off";
   const earningState = useMarketEarning(earningOff);
+  const room = earningState?.room;
+  const hostedWarning = room && !room.available && !room.canDownload && room.hostedNoKvm ? room.reason : null;
   // An agent with Earns on whose jobs cannot run says why once, with the way to Settings (SellerRoomNote).
   const stuckState = useMarketEarning(!earningOff && sellerStuck(data.overview));
   // Real money with no API key for paid jobs: each agent that earns or offers a service says why it takes no jobs.
@@ -1548,6 +1484,7 @@ export function MarketHome({ data, practice, practiceAvailable, chatAgentId, pro
 
   return (
     <>
+      {hostedWarning && <p className="market-warn-box" role="status">{hostedWarning}</p>}
       <BalanceCard data={data} practice={practice} fee={fee} onWantFee={onWantFee} refresh={refresh} />
       {data.overview.capabilities?.includes("usdc-credits") &&
         <UsdcCredits key={data.overview.network + data.overview.main.address} overview={data.overview} refresh={refresh} />}
@@ -1595,6 +1532,10 @@ export function MarketHome({ data, practice, practiceAvailable, chatAgentId, pro
           ))}
         </ul>
         {earningOff && earningState !== null && <EarningOff state={earningState} />}
+        {/* A hosted desktop can have no local job room or connectable CLI.
+            Pairing needs the existing sellers, not a new agent or project. */}
+        {!hostedWarning && <RoomPeer key={data.overview.network + ":" + data.overview.main.address} agents={data.overview.agents}
+          noLocalRoom={earningState !== null && earningOffCause(earningState) === "room"} />}
         {stuckState !== null && <SellerRoomNote state={stuckState} />}
         <ServiceNeedsMoney overview={data.overview} refresh={refresh} />
       </section>

@@ -61,9 +61,17 @@ function actionFor(toolName: string): ToolAction | undefined {
   return BY_ID.get(toolName.trim().toLowerCase().replace(/^functions\./, ""));
 }
 
+/** Whether the cards know what a tool does and which of its arguments say it. */
+export const isKnownTool = (toolName: string): boolean => actionFor(toolName) !== undefined;
+
 /** An MCP server's tool, as the server names it: "mcp.github.create_issue" is "create_issue". */
 export function mcpToolName(toolName: string): string | null {
   return /^mcp\.[^.]+\.(.+)$/u.exec(toolName.trim())?.[1] ?? null;
+}
+
+/** Whose tool it is: "mcp.github.create_issue" is one of "github". */
+export function mcpServerName(toolName: string): string | null {
+  return /^mcp\.([^.]+)\./u.exec(toolName.trim())?.[1] ?? null;
 }
 
 /** "system.gitWorktreeStatus" reads "Git worktree status". */
@@ -129,6 +137,20 @@ export function toolDeniedPhrase(toolName: string, target?: string): string {
 export function isDefaultPermissionReason(reason: string, toolName: string | undefined): boolean {
   if (toolName === undefined) return false;
   return reason.trim().replace(/\.$/, "") === `Permission required to use ${toolName.trim()}`;
+}
+
+/** Core's own question about a tool it does not know: whether it writes files (mcp-filesystem-approval.ts). */
+export function asksAboutFileWrites(reason: string): boolean {
+  return /^Approve only if you trust this tool to perform no filesystem writes\. AgenC cannot determine write targets for MCP tool "[^"]+" on server "[^"]+"\. Allow once approves this call; allow for session approves this tool's calls for this session\. The current filesystem and network sandbox stays enabled\.?$/i.test(reason);
+}
+
+/**
+ * What stands whole and as it is on a card, whatever it says: an agent's words to other people, and why nothing can
+ * say yes. Undefined for every other reason, which a card may shorten or leave out.
+ */
+export function wholeReason(permission: { readonly onceOnly?: true; readonly cannotAllow?: true; readonly reason?: string }): string | undefined {
+  const reason = permission.reason?.trim();
+  return reason && (permission.onceOnly || permission.cannotAllow) && !asksAboutFileWrites(reason) ? reason : undefined;
 }
 
 /**

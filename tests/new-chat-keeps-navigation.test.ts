@@ -37,7 +37,7 @@ it("keeps the chat the person opened while a new chat was being made, and opens 
         win.webContents.session.webRequest.onBeforeRequest((r,cb)=>cb({cancel:/^https?:/.test(r.url)}));
         const js=s=>win.webContents.executeJavaScript('(async()=>{'+s+'})()',true);
         const delay=ms=>new Promise(r=>setTimeout(r,ms));
-        const wait=async s=>{for(let i=0;i<300;i++){if(await js('return '+s))return;await delay(20)}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-800)'))};
+        const wait=async s=>{for(let i=0;i<300;i++){if(await js('return !!('+s+')'))return;await delay(20)}throw Error('Missing '+s+' '+await js('return document.body.innerText.slice(-800)'))};
         const active='document.querySelector(".session-item.active")?.getAttribute("data-session-id")??null';
         const send=async text=>{
           await js('document.querySelector(".side-primary-new-session")?.click()');

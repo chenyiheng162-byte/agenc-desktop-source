@@ -30,11 +30,22 @@ export function parseDisplayChart(value: unknown): { kind: "timeseries"; source:
   return chart === null ? null : { kind: "rich", chart };
 }
 
-export function displayTableCsv(value: DisplayTable): string {
+/** A signed amount and nothing else ("-4.5%", "-$1,200.50"), or a lone dash for no value. Neither can be a formula. */
+const PLAIN_SIGNED = /^(?:-|[+-][$€£¥]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?)$/u;
+
+/** One quoting and spreadsheet-formula policy for display attachments and Markdown. */
+export function tableCsv(rows: readonly (readonly unknown[])[]): string {
   const cell = (input: unknown): string => {
     const raw = input === null || input === undefined ? "" : String(input);
-    const safe = typeof input === "string" && /^[=+@\-\t\r]/u.test(raw) ? `'${raw}` : raw;
+    const safe = typeof input === "string" && /^[=+@\-\t\r]/u.test(raw) && !PLAIN_SIGNED.test(raw) ? `'${raw}` : raw;
     return `"${safe.replaceAll('"', '""')}"`;
   };
-  return [value.columns.map(column => cell(column.label)).join(","), ...value.rows.map(row => value.columns.map(column => cell(ownValue(row, column.key))).join(","))].join("\r\n");
+  return rows.map(row => row.map(cell).join(",")).join("\r\n");
+}
+
+export function displayTableCsv(value: DisplayTable): string {
+  return tableCsv([
+    value.columns.map(column => column.label),
+    ...value.rows.map(row => value.columns.map(column => ownValue(row, column.key))),
+  ]);
 }

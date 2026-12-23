@@ -6,7 +6,8 @@ import type { ReviewAction, ReviewQuote } from "../../../../vendor/agenc-wallet/
  * only with all of the job on screen and the delivery shown being the one the costs are for (`shownHash`), except a
  * delivery nothing can be read for (`unread`, `decidedUnread`): that one is decided on without reading it (0.1.23:
  * "Yes, turn it down" waited for a delivery that could never be read, and the review deadline paid the worker for
- * nothing). A delivery not fetched yet, or not reachable just now, is read first.
+ * nothing). A delivery not fetched yet, or not reachable just now, is read first. Where the job has private files, the
+ * person also said that anybody can read the note (`noteAgreed`).
  */
 export function decisionReady(input: {
   readonly decision: ReviewAction | null;
@@ -22,10 +23,12 @@ export function decisionReady(input: {
   /** The fingerprint of the delivery shown, or null when none is. */
   readonly shownHash: string | null;
   readonly unread: boolean;
+  /** False while the wallet asks for the person's agreement that the note is public (`notesNeedConsent`) and it is not given. */
+  readonly noteAgreed?: boolean;
 }): boolean {
   const { decision, terms } = input;
   if (decision === null || input.short !== null || terms === null || !terms.actions.includes(decision) || terms.id !== input.currentQuoteId) return false;
-  if (input.note.trim().length === 0) return false;
+  if (input.note.trim().length === 0 || input.noteAgreed === false) return false;
   if (decision === "dispute") return true;
   return input.complete && (input.shownHash === terms.deliveryHash || input.unread);
 }

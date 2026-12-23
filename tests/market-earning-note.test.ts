@@ -8,7 +8,7 @@
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Money, WalletOverview } from "../src/vendor/agenc-wallet/types.js";
 import type { MarketEarningState } from "../src/shared/market.js";
@@ -77,6 +77,25 @@ function home(practiceAvailable: boolean, earning: WalletOverview["earning"] = "
     refresh: () => {},
   }));
 }
+
+describe("job rooms on Market Home", () => {
+  it("offers one native entry point without starting a connection", () => {
+    const marketRoomPeer = vi.fn();
+    vi.stubGlobal("window", { agenc: { marketRoomPeer } });
+    try {
+      const html = home(false);
+      expect(html.match(/>Paired job room</g)).toHaveLength(1);
+      expect(html).not.toContain("Room invitation");
+      expect(marketRoomPeer).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("omits pairing where the native bridge is absent", () => {
+    expect(home(false)).not.toContain("Paired job room");
+  });
+});
 
 describe("why an agent cannot take jobs with real money", () => {
   it("points to Settings, where the switch is, and offers no practice money in a build that has none", () => {

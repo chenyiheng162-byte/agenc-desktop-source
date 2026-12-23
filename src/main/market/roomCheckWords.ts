@@ -5,7 +5,8 @@
 // file of the room's check reached Settings, Home and Open jobs word for word.
 // It imports nothing of the room's programs (the renderer's typecheck reaches this file through marketHost.ts): the
 // sentences of Codex's checks and of `paidJobKeyProblem` are copied here, and roomCheckSaid.test.ts holds them equal.
-import { CODEX_PLAN_UNAVAILABLE, readRoomLoginRecord, roomLoginWords } from "../../shared/paidAgent.js";
+import { CODEX_PLAN_UNAVAILABLE, isRoomLoginLine, readRoomLoginRecord, roomLoginWords } from "../../shared/paidAgent.js";
+import { cleanFailureLine } from "./jobFailure.js";
 import { managedSettingsLine, managedSettingsRoot } from "./jobRoom/managedSettings.js";
 import { roomCheckText } from "./roomNotReady.js";
 
@@ -47,4 +48,34 @@ export function roomCheckWords(kept: string): string {
   if (login !== null) return roomLoginWords(login.at !== undefined && login.at <= Date.now() ? { code: login.code, agent: login.agent } : login);
   const text = roomCheckText(kept);
   return ROOM_SENTENCES.has(text) || text === roomCheckText(managedSettingsLine(managedSettingsRoot())) ? text : ROOM_CHECK_UNKNOWN;
+}
+
+/** A self-test that was stopped because it took too long. */
+export const SELF_TEST_UNFINISHED = "The job room self-test did not finish. Check the room and retry.";
+/** One that finished, with a reason that is no sentence for people. */
+export const SELF_TEST_FAILED = "The job room did not pass its self-test. The app log has why.";
+/** What the test says itself about a room that took too long (probe.ts). */
+const PROBE_SENTENCES: ReadonlySet<string> = new Set(["The job room did not start in time.", "The room check ran out of time."]);
+
+/**
+ * How a self-test this app ran itself ended (`self-test` in jobRoom/main.ts, before a setup): what Market says, only
+ * words made here, and why for the log. The program prints its report on stdout also when it exits 1; until 0.1.38 the
+ * report was dropped, every end read "did not finish" and the log had nothing (issue 56).
+ */
+export function selfTestFailure(error: unknown): { readonly said: string; readonly why: string } {
+  const { killed, code, stdout } = (error ?? {}) as { killed?: unknown; code?: unknown; stdout?: unknown };
+  if (killed === true) return { said: SELF_TEST_UNFINISHED, why: "it took too long and was stopped" };
+  type Report = { readonly failure?: unknown; readonly checks?: unknown } | null;
+  const report = ((): Report => {
+    try { return JSON.parse(String(stdout).trim().split("\n").at(-1)!) as Report; } catch { return null; }
+  })();
+  const failure = typeof report?.failure === "string" ? cleanFailureLine(report.failure) : "";
+  if (failure.length > 0) {
+    if (isRoomLoginLine(failure) || PROBE_SENTENCES.has(failure)) return { said: failure, why: failure };
+    const words = roomCheckWords(failure);
+    return { said: words === ROOM_CHECK_UNKNOWN ? SELF_TEST_FAILED : words, why: failure };
+  }
+  const checks = Array.isArray(report?.checks) ? report.checks as readonly { readonly id?: unknown; readonly ok?: unknown }[] : [];
+  const wrong = checks.filter((check) => check?.ok === false).map((check) => String(check.id));
+  return { said: SELF_TEST_FAILED, why: wrong.length > 0 ? cleanFailureLine(`these checks were not as expected: ${wrong.join(", ")}`) : `it ended with ${String(code)} and no report` };
 }

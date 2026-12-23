@@ -62,6 +62,7 @@ function market(options: { takeJobs?: boolean; room?: boolean } = {}) {
   const program = join(rooms, "check.mjs");
   writeFileSync(program, PROGRAM);
   const told: MarketEarningState[] = [];
+  const lines: string[] = [];
   const room = options.room ?? true;
   const host = new MarketHost({
     userDataPath: rooms,
@@ -83,11 +84,11 @@ function market(options: { takeJobs?: boolean; room?: boolean } = {}) {
     onEarning: (state: MarketEarningState) => told.push(state),
     onState: () => {},
     onEvent: () => {},
-    log: () => {},
+    log: (line: string) => lines.push(line),
   } as never);
   hosts.push(host);
   return {
-    host, rooms, told,
+    host, rooms, told, lines,
     /** A check that started `ago` ms ago and ended so. */
     keep: (ago: number, result: { ok: boolean; said?: string }): number => {
       const started = Date.now() - ago;
@@ -126,6 +127,21 @@ describe("Settings > Market opened on an old failure of the job room", () => {
       expect(state.roomCheckedAt).toBeUndefined();
       expect(state.checkingRoom).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["passed", { ok: true }, "market: the job room passed its check"],
+    ["failed with a reason", { ok: false, said: "room-login storage dsh" }, "market: the job room did not pass its check: AgenC could not read its own saved choice for paid jobs. " +
+      "Quit AgenC and open it again. If this stays, choose AgenC Core in Settings > Market, then your agent again."],
+    ["failed with nothing to say", { ok: false }, "market: the job room did not pass its check: it kept no reason"],
+  ])("writes into the log how that check ended when it %s", async (_name, result, line) => {
+    const { host, lines, runs, keep, end } = market();
+    keep(14 * 60 * MINUTE, { ok: false, said: LOGIN });
+    host.recheckRoom();
+    expect(await waitFor(() => runs().length > 0)).toBe(true);
+    keep(0, result);
+    await end();
+    expect(lines).toEqual(["market: checking the job room again, as its last failure is old", line]);
   });
 
   it("runs one check at a time, and none again for what it just found", async () => {

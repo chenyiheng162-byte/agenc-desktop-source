@@ -61,7 +61,7 @@ const DECISION = /^decision-(\d+-\d+)-[a-f0-9]{64}$/;
 
 const ACTIONS = new Map([
   ["jobs.approve", "Payment"], ["jobs.refund", "Refund"], ["jobs.askChanges", "Change request"],
-  ["jobs.dispute", "Dispute"], ["jobs.draftReview", "Review draft"], ["jobs.ratingQuote", "Rating cost"],
+  ["jobs.acceptTurnDown","Accept turn-down"], ["jobs.dispute", "Dispute"], ["jobs.draftReview", "Review draft"], ["jobs.ratingQuote", "Rating cost"],
   ["jobs.confirmReview", "Review"], ["change", "Change request"], ["reject", "Turn-down"], ["dispute", "Dispute"],
   ["jobs.quoteContest", "Contest costs"], ["jobs.decideContest", "Contest decision"],
   ["wallet.creditQuote", "USDC credit quote"], ["wallet.confirmTransfer", "USDC credit"],

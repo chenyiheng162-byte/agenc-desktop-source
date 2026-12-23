@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { EffectRecordRefusal, EffectReview } from "../../../shared/types.js";
 import type { ResolveToolCallCommand } from "../resolveCommand.js";
 import { effectEvidenceLine, effectReviewKey } from "../effectReviewCommand.js";
+import { answersThisAsk } from "../nextAsk.js";
 import { toolDisplayName } from "../../../shared/toolNames.js";
 import {
   EFFECT_REVIEWS_CHANGED,
@@ -9,6 +10,7 @@ import {
   EffectReviewController,
   type EffectReviewState,
 } from "../effectReviewController.js";
+import { exactText } from "../../../shared/exactText.js";
 import { timelineEnabled } from "../timeline.js";
 import "./permission-request.css";
 
@@ -87,11 +89,11 @@ function RecordedDetails({ review, id, open }: { review: EffectReview; id: strin
       </div>
       <div className="perm-sheet-file-preview">
         <div className="perm-sheet-file-preview-label">Arguments</div>
-        <pre className="perm-sheet-input">{review.arguments}</pre>
+        <pre className="perm-sheet-input">{exactText(review.arguments)}</pre>
       </div>
       <div className="perm-sheet-file-preview">
         <div className="perm-sheet-file-preview-label">Output</div>
-        <pre className="perm-sheet-input">{review.output}</pre>
+        <pre className="perm-sheet-input">{exactText(review.output)}</pre>
       </div>
       <div className="effect-review-evidence">
         <span>{effectEvidenceLine(review)}</span>
@@ -225,7 +227,7 @@ export function EffectReviewCard({ sessionId, running, onResolve }: {
         {CHOICES.map((choice) => (
           <button key={choice.disposition} type="button" className="permission-decision"
             disabled={sending || running} title={choice.hint} aria-description={choice.hint}
-            onClick={() => void controllerRef.current?.answer(review, choice.disposition)}>
+            onClick={() => { if (answersThisAsk(reviewKey)) void controllerRef.current?.answer(review, choice.disposition); }}>
             {choice.label}
           </button>
         ))}

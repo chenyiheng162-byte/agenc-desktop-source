@@ -90,7 +90,7 @@ it("renders a compact permission sheet and preserves native decisions, editable 
             heading:sheet.querySelector('h2')?.textContent??null,titleLinked:!!sheet.querySelector('h2')?.id&&sheet.getAttribute('aria-labelledby')===sheet.querySelector('h2').id,
             tool:sheet.querySelector('.permission-request-tool')?.textContent??null,
             toolTitle:sheet.querySelector('.permission-request-tool')?.getAttribute('title')??null,
-            summary:summary?{text:summary.textContent,whiteSpace:getComputedStyle(summary).whiteSpace,overflow:getComputedStyle(summary).overflow,textOverflow:getComputedStyle(summary).textOverflow,clientWidth:summary.clientWidth,scrollWidth:summary.scrollWidth}:null,
+            summary:summary?{text:summary.textContent,whiteSpace:getComputedStyle(summary).whiteSpace,overflow:getComputedStyle(summary).overflow,textOverflow:getComputedStyle(summary).textOverflow,clientWidth:summary.clientWidth,scrollWidth:summary.scrollWidth,clientHeight:summary.clientHeight,scrollHeight:summary.scrollHeight}:null,
             buttons:buttons.map(button=>({choice:button.dataset.permissionChoice,text:button.textContent.trim(),title:button.title,outline:getComputedStyle(button).outlineColor,background:getComputedStyle(button).backgroundColor,color:getComputedStyle(button).color,border:getComputedStyle(button).borderTopWidth,...rect(button)})),
             hintCount:sheet.querySelectorAll('.permission-request-actions .perm-choice-hint').length,
             details:details?{expanded:details.getAttribute('aria-expanded'),controls:details.getAttribute('aria-controls'),drawerId:drawer?.id??null,text:drawer?.textContent??null}:null,
@@ -255,11 +255,13 @@ it("renders a compact permission sheet and preserves native decisions, editable 
         expect(button.border).toBe("0px");
         expect(button.height).toBe(collapsed.buttons[0].height);
       }
-      expect(collapsed.summary).toMatchObject({ text: command, whiteSpace: "nowrap", textOverflow: "ellipsis" });
-      expect(collapsed.summary.scrollWidth).toBeGreaterThan(collapsed.summary.clientWidth);
+      // The whole command is on screen: it wraps, and nothing of it is clipped at the side or below.
+      expect(collapsed.summary).toMatchObject({ text: command, whiteSpace: "pre-wrap", textOverflow: "clip" });
+      expect(collapsed.summary.scrollWidth).toBeLessThanOrEqual(collapsed.summary.clientWidth);
+      expect(collapsed.summary.scrollHeight).toBeLessThanOrEqual(collapsed.summary.clientHeight);
       expect(collapsed.buttons.map((button: { choice: string }) => button.choice)).toEqual(["3", "2", "1"]);
       expect(collapsed.buttons.every((button: { title: string }) => button.title.length > 0)).toBe(true);
-      if (collapsed.viewport === 900) expect.soft(collapsed.bounds.height).toBeLessThanOrEqual(160);
+      if (collapsed.viewport === 900) expect.soft(collapsed.bounds.height).toBeLessThanOrEqual(220);
       for (const state of [collapsed, expanded, closed]) {
         expect(state.noHorizontalOverflow, `${themeName} at ${state.viewport}px`).toBe(true);
         expect(state.bounds.x).toBeGreaterThanOrEqual(0);

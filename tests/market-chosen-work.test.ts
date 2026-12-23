@@ -40,10 +40,16 @@ it("shows the same contest recipients, deadline, contingent payout, cost thresho
     selection_deadline: new Date(1800172800000).toISOString() });
   // Agents get dollars only (real test 6 B 3).
   expect(JSON.stringify(chat)).not.toMatch(/lamports/);
-  expect(chat.settlement).toMatch(/no-show pays the treasury/);
+  expect(chat.settlement).toMatch(/Without a delivery it goes to the treasury/);
   expect(chat.model_cost_terms).toMatch(/can cost more/);
   expect(chat).not.toHaveProperty("release_deposit_goes_to");
   expect(card).not.toContain("Deposit return window ends");
+});
+it("tells a chat that the offline room cannot do a job before it proposes the claim", () => {
+  const offlineBlocker = "The room is offline and cannot publish a GitHub pull request.";
+  expect(workForChat({ ...quote.job, offlineBlocker })).toMatchObject({ task: "task", room_limit: offlineBlocker });
+  expect(workQuoteForChat({ ...quote, job: { ...quote.job, offlineBlocker } })).toMatchObject({ job: { room_limit: offlineBlocker } });
+  for (const known of [undefined, null]) expect(workForChat({ ...quote.job, offlineBlocker: known })).not.toHaveProperty("room_limit");
 });
 it("explains when the connected service lacks the picker", () => {
   expect(renderToStaticMarkup(createElement(MarketWorkerJobs, { agents: [], supported: false, refresh() {} }))).toContain("updated wallet");

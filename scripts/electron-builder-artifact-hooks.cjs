@@ -6,6 +6,8 @@ const stageAfterPack = require("./electron-builder-after-pack.cjs");
 // packager, but its afterPack and completion events identify the build that owns the artifact.
 module.exports = ({ projectDir }) => {
   let checkedBuild;
+  // One for each app this invocation packed: they read its Electron fuses again, after signing.
+  let fuseChecks = [];
   // Target options take precedence over platform and global artifact names.
   const testName = '${productName}-${version}-${os}-${arch}-test.${ext}';
   const testTargets = process.env.AGENC_ALLOW_NON_MAIN_BUILD === "1"
@@ -14,15 +16,19 @@ module.exports = ({ projectDir }) => {
   return {
     ...testTargets,
     async afterPack(context) {
-      await stageAfterPack(context);
+      const staged = await stageAfterPack(context);
+      if (staged?.checkFuses) fuseChecks.push(staged.checkFuses);
       const build = context.packager.info;
       if (checkedBuild === build) return;
       checkedBuild = build;
-      build.disposeOnBuildFinish(async () => { checkedBuild = undefined; });
+      build.disposeOnBuildFinish(async () => { checkedBuild = undefined; fuseChecks = []; });
     },
 
     async artifactBuildStarted() {
-      if (checkedBuild) return;
+      if (checkedBuild) {
+        for (const check of fuseChecks) check();
+        return;
+      }
       const { assertReleaseSource } = await import("./assert-release-source.mjs");
       assertReleaseSource({ cwd: projectDir });
       if (process.env.AGENC_ALLOW_NON_MAIN_BUILD !== "1") {
@@ -38,9 +44,12 @@ module.exports = ({ projectDir }) => {
         const input = packager.packagerOptions.prepackaged;
         if (!input || process.env.AGENC_ALLOW_NON_MAIN_BUILD !== "1") throw new Error("this build did not check the app");
         const resources = packager.platform.nodeName === "darwin" ? join(input, "Contents", "Resources") : join(input, "resources");
-        const { checkPackedPlanSwitch } = await import("./plan-paid-jobs.mjs");
+        const { checkPackedPlanSwitch, packedAppTestCdp } = await import("./plan-paid-jobs.mjs");
         const { checkStagedJobRoom } = await import("./stage-job-room.mjs");
+        const { checkPackedFuses, fuseTarget } = await import("./electron-fuses.mjs");
         checkStagedJobRoom(resources, checkPackedPlanSwitch(resources));
+        const platform = packager.platform.nodeName;
+        checkPackedFuses(fuseTarget(input, platform, packager), { platform, testCdp: packedAppTestCdp(resources) });
       } catch (error) {
         await rm(file, { force: true });
         throw error;

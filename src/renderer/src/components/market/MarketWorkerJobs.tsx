@@ -1,4 +1,6 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { jobTitle } from "../../../../shared/jobTitle.js";
+import { FIRST_ONLY_WORDS, paysFirstOnly } from "../../../../shared/market.js";
 import { usdcDepositNote, usdcWork, workAmount } from "../../../../shared/usdcWork.js";
 import { beginDecisionWatch } from "../../readGate.js";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +10,7 @@ import type { AgentView, JobView, Money, WorkerJobView, WorkerQuote, WorkAction 
 import { HeldResult } from "./HeldResult.js";
 import { OwnDelivery } from "./OwnDelivery.js";
 import { emptyOpenJobsLine, nextWorkPage } from "./workPages.js";
-import { businessCall, marketCall, marketDollars, MarketError, scheduleMarketRead, whenMarketShown } from "../../market.js";
+import { businessCall, marketCall, marketDollars, MarketError, scheduleMarketRead, showMadeCard, whenMarketShown } from "../../market.js";
 import { boundaryRetryMs } from "./readPace.js";
 import { ActionError, CardReadyNote, LapsedPrice, MarketSelect, useAction, useCardGuard } from "./parts.js";
 import { dailyAmountYesWords, durationWords, partyWords, workPayment } from "./plainWords.js";
@@ -18,6 +20,7 @@ import { previewIsCut, submitPreview } from "./deliveryPreview.js";
 import { TransferDecision } from "./ConnectedJobPanels.js";
 import { netChangeRows } from "./netChanges.js";
 import { exactSol } from "./DollarsFirst.js";
+import { ApprovalText } from "../approvalText.js";
 import { lastTryWords } from "./roomResultWords.js";
 import { OpenJobRows, PublicOpenJobs, type PublicJob } from "./PublicOpenJobs.js";
 import { useWorkQuote, type WorkCard } from "./workQuoteExpiry.js";
@@ -41,18 +44,18 @@ function JobTerms({ job, itemized = false }: { job: WorkerJobView; itemized?: bo
         <details><summary>Details</summary>{job.cleanupRecipient}</details>
       </dd></div>}
       {job.deadline > 0 && <div><dt>Deliver by</dt><dd>{date(job.deadline)}</dd></div>}
-      {job.direct ? <div><dt>Settlement</dt><dd>{job.reward.mint ? "No buyer review" : "Direct payment on completion"}</dd></div> : <div><dt>Buyer review window</dt><dd>{durationWords(job.reviewSeconds)}</dd></div>}
+      {job.direct ? <div><dt>Settlement</dt><dd>{paysFirstOnly(job) ? FIRST_ONLY_WORDS : job.reward.mint ? "No buyer review" : "Direct payment on completion"}</dd></div> : <div><dt>Buyer review window</dt><dd>{durationWords(job.reviewSeconds)}</dd></div>}
       {job.selectionDeadline && <div><dt>Winner selection ends</dt><dd>{date(job.selectionDeadline)}</dd></div>}
       {job.expiresAt !== null && <div><dt>Claim expires</dt><dd>{date(job.expiresAt)}</dd></div>}
       {job.releaseBy !== null && <div><dt>Deposit return window ends</dt><dd>{date(job.releaseBy)}</dd></div>}
     </dl>
-    {job.cleanup && <p>This claim has expired. Cleanup returns the claim rent to the worker.</p>}
+    {job.cleanup && <p>This claim is over. Cleanup returns the claim rent to the worker.</p>}
     {job.reward.mint && <p>Keep a little SOL for network fees and rent. The claim deposit is in USDC.</p>}
-    {job.contest && !job.cleanup && <p>Settlement returns the entry deposit. A no-show pays it to the treasury. An entry cannot be released early. Eligible entries can share the prize if the buyer makes no selection.</p>}
+    {job.contest && !job.cleanup && <p>Settlement returns the entry deposit. Without a delivery it goes to the treasury. The buyer can pick a winner before the deadline. An entry cannot be released early. Eligible entries can share the prize if the buyer makes no selection.</p>}
     {job.contest && !job.cleanup && <details><summary>Details</summary>Treasury <code style={{ overflowWrap: "anywhere" }}>{job.treasury}</code></details>}
-    {job.brief && <details><summary>Full verified brief</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{job.brief}</pre></details>}
-    {job.request && <p>{job.request}</p>}
-    {job.criteria.length > 0 && <ul>{job.criteria.map((item, i) => <li key={i}>{item}</li>)}</ul>}
+    {job.brief && <details><summary>Full verified brief</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{shownWords(job.brief)}</pre></details>}
+    {job.request && <ApprovalText prose className="market-request" text={job.request} />}
+    {job.criteria.length > 0 && <ul>{job.criteria.map((item, i) => <li key={i}>{shownWords(item)}</li>)}</ul>}
     <details><summary>Task address</summary><code style={{ overflowWrap: "anywhere" }}>{job.task}</code></details>
   </>;
 }
@@ -86,7 +89,7 @@ function TransferRows({ flows, balances, job, token }: Pick<WorkerQuote, "flows"
 export function RoomResultPreview({ job }: { job: Pick<WorkerJobView, "preview" | "resultBytes" | "resultHash"> }) {
   const preview = submitPreview(job);
   return <details open><summary>Result preview</summary>
-    {preview !== null && preview.text !== "" && <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text" }}>{preview.text}</p>}
+    {preview !== null && preview.text !== "" && <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text" }}>{shownWords(preview.text)}</p>}
     {previewIsCut(job) && <p className="market-warn">Only the first part is shown. Inspect the full result before you submit it.</p>}
     {job.resultBytes !== null && <p>Full result: {job.resultBytes} bytes</p>}
     <details><summary>Details</summary>
@@ -326,11 +329,11 @@ function AgentJobs({ agent, initialTask, working, buying, refresh, ownDelivery }
       setRetryClaim(error instanceof MarketError && error.code === "NOT_ALLOWED" && error.retryable === true);
       throw error;
     }
-  }, operation === "claim" ? job.task : undefined);
+  }, operation === "claim" ? job.task : undefined).then(showMadeCard);
   const canWrite = (job: WorkerJobView) => page?.held != null && ownDelivery && !job.cleanup;
   return <>
     {!agent.earn.enabled && !agent.earn.heldChosenJob && <div className="market-actions">
-      <button className="market-button" disabled={setup.busy} onClick={() => void setup.run(() => businessCall("work.setupRequest", { agentId: agent.id }))}>
+      <button className="market-button" disabled={setup.busy} onClick={() => void setup.run(() => businessCall("work.setupRequest", { agentId: agent.id })).then(showMadeCard)}>
         {setup.busy ? "Checking setup…" : "Set up to take work"}
       </button>
       <ActionError error={setup.error} detail={setup.detail}/>

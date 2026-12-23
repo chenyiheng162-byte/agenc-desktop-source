@@ -35,6 +35,19 @@ function resourcesDirectory(context) {
   return join(packedApp(context), "resources");
 }
 
+/** Set Electron's fuses in the packed app and read them back. Returns the check the installer hook repeats. */
+async function setPackedFuses(context) {
+  const { packedAppTestCdp } = await import("./plan-paid-jobs.mjs");
+  const { checkPackedFuses, fuseSettings, fuseTarget, setFuses } = await import("./electron-fuses.mjs");
+  const platform = context.electronPlatformName;
+  const testCdp = packedAppTestCdp(resourcesDirectory(context));
+  const target = fuseTarget(packedApp(context), platform, context.packager);
+  setFuses(target, fuseSettings({ platform, testCdp }));
+  const check = () => checkPackedFuses(target, { platform, testCdp });
+  console.log(check());
+  return check;
+}
+
 /** Check the packed app unless the project has the public source marker. */
 async function checkPackedEdition(context) {
   if (isPublicSource(context.packager.projectDir)) {
@@ -56,6 +69,8 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
   // Check the installed catalog and both compiled switch records before staging the room.
   const plan = await import("./plan-paid-jobs.mjs");
   const appPlan = plan.checkPackedPlanSwitch(resourcesDirectory(context));
+  // Before anything is signed: a Mac signature covers the framework the fuses live in.
+  const checkFuses = await setPackedFuses(context);
   const projectRoot = context.packager.projectDir;
   const artifactsDirectory = resolve(
     process.env.AGENC_CORE_RUNTIME_ARTIFACTS_DIR ||
@@ -155,10 +170,12 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
     `[private-core] staged ${staged.manifest?.runtimeVersion ?? staged.metadata.runtimeVersion} ` +
       `${staged.metadata.platform}-${staged.metadata.arch} at ${destination}`,
   );
+  for (const { path, from, to, integrity } of staged.manifest?.sourceOverlay?.exchangedPackages ?? []) {
+    console.log(`[private-core] ${path}: ${from ?? "new"} -> ${to ?? "removed"}${integrity === null ? "" : ` ${integrity}`}`);
+  }
   // The Market's wallet service, the build packaging/wallet-service.json pins,
-  // beside the client compiled into the app. Before signing, like Core. While
-  // the pin says it does not ship, nothing is staged and Market says it is not
-  // included in this build.
+  // beside the client compiled into the app. Before signing, like Core.
+  // Only an explicit throwaway build can omit Market.
   const wallet = await import("./stage-wallet-service.mjs");
   const walletStaged = wallet.stageWalletService({ projectRoot, resourcesDirectory: resourcesDirectory(context) });
   console.log(
@@ -185,7 +202,7 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
     // Whisper stays optional: the app reports the engine as unavailable and
     // an operator can still point AGENC_WHISPER_CLI at a local whisper.cpp.
     console.log(`[whisper-engine] no bundled engine for ${target}; Whisper stays optional`);
-    return;
+    return { checkFuses };
   }
   await whisper.stageWhisperEngine({
     artifactsDirectory: resolve(process.env.AGENC_WHISPER_ENGINE_ARTIFACTS_DIR ||
@@ -195,5 +212,7 @@ module.exports = async function stagePrivateCoreAfterPack(context) {
     arch,
   });
   console.log(`[whisper-engine] staged bundled engine for ${platform}-${arch}`);
+  return { checkFuses };
 };
 module.exports.checkPackedEdition = checkPackedEdition;
+module.exports.setPackedFuses = setPackedFuses;

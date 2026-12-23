@@ -1,3 +1,4 @@
+import { shownWords } from "../../../../shared/strangersWords.js";
 import { TextWithLinks } from "./parts.js";
 
 /** Provider text is selectable as delivered, including addresses and markup characters. */
@@ -22,7 +23,7 @@ export function DeliveryAddresses({ addresses }: { readonly addresses: readonly 
     <details className="market-delivery-details">
       <summary>Details</summary>
       {addresses.map((address) => (
-        <p key={address} className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {address}</p>
+        <p key={address} className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {shownWords(address)}</p>
       ))}
     </details>
   );

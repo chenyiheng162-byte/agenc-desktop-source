@@ -10,7 +10,7 @@
  * pluginStatus refresh re-registers what Core currently vouches for.
  */
 
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 
@@ -20,6 +20,8 @@ const LOGO_EXTENSIONS = /\.(png|jpe?g|webp|svg)$/i;
 const MAX_LOGO_BYTES = 4 * 1024 * 1024;
 
 const registry = new Map<string, string>();
+/** Made anew in each run, so that an id says nothing and cannot be worked out from a path. */
+const idKey = randomBytes(32);
 
 /** Test hook: forget every registered logo. */
 export function clearPluginLogoRegistry(): void {
@@ -62,7 +64,7 @@ export function registerPluginLogo(
   } catch {
     return undefined;
   }
-  const id = createHash("sha256").update(realLogo).digest("hex").slice(0, 32);
+  const id = createHmac("sha256", idKey).update(realLogo).digest("hex").slice(0, 32);
   registry.set(id, realLogo);
   return `${PLUGIN_LOGO_URL_PREFIX}${id}`;
 }

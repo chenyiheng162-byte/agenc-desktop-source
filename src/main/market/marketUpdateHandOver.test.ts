@@ -30,13 +30,14 @@ type Job = "busy" | "idle" | "unreadable" | "silent";
 const PIN_031 = "05084d786762f042edbafb260b2b5e546393b7d1de18a752d0e5ed0df81f8c1e";
 const PIN_025 = "9bc296b9314117c3d9d35359fbe36bd7f6db1eab6d8d6ad123966ffa5fcfd361";
 /** The wallet programs released since, newest first (marketHost.ts). */
+const PIN_038 = "96067575640ec5859473ed1d1c30364fd2221e34ee06704bb02142552511be99";
 const PIN_037 = "6a44d0052f24d07446c6d51504b6f6eb5bfa305f2c9a04a4e8283915d8bb904a";
 const PIN_036 = "b3012ae6dd9ec304ca298df7dba6dc6003d180a7cec8a42bb2b0aaa18e2b8526";
 const PIN_035 = "f47af632e5d6b4e73677577e21f35ba458bcfa6c4839b84ed3e7c01d5353a7fb";
 const PIN_034 = "c94358e7503c9ecf1d08ed4eaf61b049495e87d74bfc11878d2d904b9029dce0";
 const PIN_033 = "b608bcd894587bc13842fcdab99595ebe755f0e27f881641f5800e0223b365fa";
 const PIN_032 = "8e6a4f0cf7f9b82059828dd37f4dcbd0ae642568e4e3161ac90983a50648cfcb";
-const RELEASED = [PIN_037, PIN_036, PIN_035, PIN_034, PIN_033, PIN_032, PIN_031];
+const RELEASED = [PIN_038, PIN_037, PIN_036, PIN_035, PIN_034, PIN_033, PIN_032, PIN_031];
 const ROTATED = "-12345678-1234-1234-1234-123456789abc";
 type Fault = "locked" | "bad hello" | "bad proof" | "wrong socket" | "wrong owner";
 
@@ -714,6 +715,15 @@ wallets("opening an older app over a newer wallet", () => {
     expect(test.claims.held()).toBe(false);
     return host.state;
   }
+
+  it.each(["", ROTATED])("identifies 0.1.38 from its proven socket on registration '%s' without using it", async suffix => {
+    const test = await profile(() => "busy", { resident: { digest: PIN_038 }, suffix });
+    const state = await tryOlder(test, { ...test.bundle("previous"), sha256: PIN_037 });
+    expect(state).toMatchObject({ status: "unavailable", message: "The wallet from AgenC 0.1.38 is running. Open AgenC 0.1.38 or newer to use Market." });
+    expect(test.builds[0]!.frames).toEqual(["hello", "prove"]);
+    expect(test.builds[0]!.calls).toEqual([]);
+    expect(test.steps).toEqual([]);
+  });
 
   it.each(["", ROTATED])("identifies 0.1.37 from its proven socket on registration '%s' without using it", async suffix => {
     const test = await profile(() => "busy", { resident: { digest: PIN_037 }, suffix });
@@ -1893,6 +1903,28 @@ wallets("showing a decision held by the previous wallet", () => {
     expect(test.host.state.waitingDecisions ?? []).toEqual([]);
     expect(test.stops()).toBe(0);
   });
+
+  it("holds an accepted turn-down under its own name, and asks only a wallet that knows it", async () => {
+    const accept = { jobId: "worked", id: "waive_0123456789ab", waiveDispute: true } as const;
+    const older = await previous();
+    for (const [method, params] of [["jobs.turnDownQuote", { jobId: accept.jobId }], ["jobs.acceptTurnDown", accept]] as const) {
+      expect(await older.host.call(method, params), method).toMatchObject({ ok: false, error: { message: HANDOVER_WORDS.tooOld } });
+      expect(older.old.calls.map(([name]) => name)).not.toContain(method);
+    }
+    let finish: (() => void) | undefined;
+    const test = await previous({ capabilities: [...CAPABILITIES, "worker-waiver-v1"], answer(method, _params, _agent, send) {
+      if (method !== "jobs.acceptTurnDown") return false;
+      finish = () => send({ signature: "sent" });
+      return true;
+    } });
+    const accepted = test.host.call("jobs.acceptTurnDown", accept);
+    await until(() => !!finish, "turn-down accepted");
+    const waits = test.host.state.waitingDecisions;
+    finish!();
+    expect((await accepted).ok).toBe(true);
+    expect(waits).toEqual([{ action: "Accept turn-down", jobId: "worked", since: expect.any(Number) }]);
+    expect(test.host.state.waitingDecisions ?? []).toEqual([]);
+  });
 });
 
 wallets("Market update boundaries", () => {
@@ -1925,7 +1957,7 @@ wallets("Market update boundaries", () => {
 
   it("recognizes the packaged wallet from the next older pin on an idle registration", async () => {
     const test = await profile(() => "idle", { resident: { digest: walletPin.bundle.sha256 } });
-    const host = await test.open("closed", { ...test.bundle("old"), sha256: PIN_037 }, "0.1.37");
+    const host = await test.open("closed", { ...test.bundle("old"), sha256: PIN_038 }, "0.1.38");
     const opening = vi.spyOn(unlock, "openBackgroundWallet");
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -1933,7 +1965,7 @@ wallets("Market update boundaries", () => {
       await until(() => opening.mock.calls.length > 1 || host.state.status === "unavailable", "probing a release");
       vi.setSystemTime(Date.now() + 31_000);
       await start;
-      expect(host.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.38") });
+      expect(host.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.39") });
       expect(test.builds[0]!.calls).toEqual([]);
       expect(test.steps).toEqual([]);
     } finally { vi.useRealTimers(); opening.mockRestore(); }
@@ -1980,6 +2012,39 @@ wallets("Market update boundaries", () => {
       expect(waitingDecisions(data, generation)).toEqual([{ jobId: "abc", action: "Turn-down", since }]);
       expect(paidClaims(data).status).toBe("deciding");
     } finally { release(); vi.useRealTimers(); }
+  });
+});
+
+wallets("reading what accepting a turn-down would cost", () => {
+  const dispute = { jobId: "turned_down", review: { action: "dispute", quoteId: "a".repeat(64), note: "It was delivered.", attachments: [] } } as const;
+
+  it("leaves the dispute free while the read is under way, and names no decision for it", async () => {
+    let finish: (() => void) | undefined;
+    const test = await profile(() => "idle", { answer(method, _params, _agent, send) {
+      if (method !== "jobs.turnDownQuote") return false;
+      finish = () => send(null);
+      return true;
+    } });
+    const host = await test.open();
+    const read = host.call("jobs.turnDownQuote", { jobId: dispute.jobId });
+    await until(() => !!finish, "turn-down read");
+    expect(paidClaims(dirname(test.claims.lock)).status).toBe("idle");
+    expect(await host.call("jobs.confirmReview", dispute)).toMatchObject({ ok: true });
+    finish!();
+    expect(await read).toEqual({ ok: true, result: null });
+  });
+
+  it("leaves the dispute free after the app closed before the answer", async () => {
+    const test = await profile(() => "idle", { answer: method => method === "jobs.turnDownQuote" });
+    const host = await test.open();
+    const read = host.call("jobs.turnDownQuote", { jobId: dispute.jobId });
+    await until(() => test.builds[0]!.calls.some(([method]) => method === "jobs.turnDownQuote"), "turn-down read");
+    await host.stop();
+    expect(await read).toMatchObject({ ok: false });
+    expect(test.running()).toBe(true);
+    const again = await test.open();
+    expect(await again.call("jobs.confirmReview", dispute)).toMatchObject({ ok: true });
+    expect(test.builds).toHaveLength(1);
   });
 });
 

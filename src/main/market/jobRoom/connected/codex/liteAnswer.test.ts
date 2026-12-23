@@ -350,20 +350,25 @@ describe("which model an answer came from: every model it declares, in every val
 });
 
 describe("an answer that declares its model very many times, or deep inside lists", () => {
-  const declaring = (headers: object) => eventsWire([{ type: "response.created", response: { id: "r", headers } },
-    { type: "response.output_item.done", item: { type: "message", role: "assistant", id: "msg_m", content: [{ type: "output_text", text: "ready" }] } },
-    { type: "response.completed", response: { id: "r", model: "gpt-6-luna", usage } }]);
-  const nested = (name: string) => JSON.parse("[".repeat(200_000) + JSON.stringify(name) + "]".repeat(200_000)) as unknown;
+  // Node 24's JSON.stringify cannot traverse a 200,000-level array. Insert
+  // the serialized values into the event so the parser sees the full depth.
+  const nested = (name: string) => "[".repeat(200_000) + JSON.stringify(name) + "]".repeat(200_000);
 
   it("checks every one of them, and reads the answer", async () => {
+    const wire = await eventsWire([
+      { type: "response.created", response: { id: "r", headers: { "openai-model": "__models__" } } },
+      { type: "response.output_item.done", item: { type: "message", role: "assistant", id: "msg_m", content: [{ type: "output_text", text: "ready" }] } },
+      { type: "response.completed", response: { id: "r", model: "gpt-6-luna", usage } },
+    ]).text();
+    const declaring = (models: string) => liteWire("bare", { text: wire.replace('"__models__"', () => models) });
     // About 2 MB of header values, all naming the checked model: every one is checked, none at once.
     const many = Array.from({ length: 160_000 }, () => "gpt-6-luna");
-    for (const headers of [{ "openai-model": many }, { "openai-model": nested("gpt-6-luna") }]) {
-      const { proxy } = planProxy([() => declaring(headers)]);
+    for (const models of [JSON.stringify(many), nested("gpt-6-luna")]) {
+      const { proxy } = planProxy([() => declaring(models)]);
       expect((await proxy.request(roomRequest(firstTurn))).status, String(proxy.problem())).toBe(200);
     }
-    for (const headers of [{ "openai-model": [...many, "gpt-6.2-sol"] }, { "openai-model": nested("gpt-6.2-sol") }]) {
-      const { proxy } = planProxy([() => declaring(headers)]);
+    for (const models of [JSON.stringify([...many, "gpt-6.2-sol"]), nested("gpt-6.2-sol")]) {
+      const { proxy } = planProxy([() => declaring(models)]);
       expect((await proxy.request(roomRequest(firstTurn))).status).toBe(502);
       expect(proxy.problem()).toBe("ChatGPT's answer came from another model (gpt-6.2-sol)");
     }

@@ -7,6 +7,7 @@ import {
   readSync,
   realpathSync,
 } from "node:fs";
+import windowsPin from "../../packaging/windows-sandbox/launcher.json";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -245,6 +246,9 @@ export function resolvePrivateCoreRuntime(options: {
   const agencCommand = requireContainedRegularFile(root, agencRelative, "CLI");
   const nodeCommand = requireContainedRegularFile(root, nodeRelative, "Node executable");
 
+  if (platform === "win" && (arch !== "x64" || nodeRelative !== windowsPin.node)) {
+    throw new Error("Windows command isolation needs the bundled x64 runtime.");
+  }
   const integrityPaths = new Set<string>();
   for (const entry of manifest.integrity) {
     const relativePath = requireCanonicalRelativePath(entry.path, "integrity path");
@@ -254,11 +258,15 @@ export function resolvePrivateCoreRuntime(options: {
     integrityPaths.add(relativePath);
     const path = requireContainedRegularFile(root, relativePath, "integrity target");
     const actual = sha256FileSync(path);
+    if (platform === "win" && relativePath === windowsPin.helper && actual.sha256 !== windowsPin.sha256) {
+      throw new Error("Windows command isolation failed its integrity check.");
+    }
     if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
       throw new Error(`Packaged AgenC Core integrity check failed: ${relativePath}`);
     }
   }
   for (const required of [
+    ...(platform === "win" ? [windowsPin.helper] : []),
     // Mach-O Node is verified by the containing app's code signature because
     // signing occurs after this manifest is generated and changes its bytes.
     agencRelative,

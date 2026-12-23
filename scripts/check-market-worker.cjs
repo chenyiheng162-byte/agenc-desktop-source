@@ -130,6 +130,7 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   assert.ok((await js('return document.querySelector(".market-approvals").innerHTML;')).includes('data-lamports="5000000"'), 'the exact figure stays in data-lamports');
   await capture('market-worker-claim');
   await clickWork('Take job');
+  await place('Jobs');
   await clickText('Refresh jobs');
   // A job room has no internet: the person hands in what they did outside it, and the card shows it before their yes.
   await clickText('Write the delivery myself');
@@ -149,6 +150,7 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   assert.equal(await js(`return document.querySelector('${jobs} textarea');`), null);
   await capture('market-worker-own-delivery-card');
   await clickText('Decline', '.market-approvals');
+  await place('Jobs');
   await clickText('Refresh jobs');
   await clickText('Review release');
   await review();
@@ -163,6 +165,7 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   assert.ok((await js('return document.querySelector(".market-approvals").innerHTML;')).includes('data-lamports="2298760"'));
   await capture('market-worker-release');
   await clickText('Decline', '.market-approvals');
+  await place('Jobs');
   await clickText('Refresh jobs');
   await untilText('Giving it back is paused until ');
   assert.ok(!(await js('return document.body.innerText;')).includes(new Date(1800003601000).toISOString()), 'the pause names local time, not UTC');
@@ -181,12 +184,14 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
     note.dispatchEvent(new Event('input',{bubbles:true}));`);
   await untilText('so there is still time to submit or give back the claim.');
   await clickText('Send back for correction', '.market-approvals');
+  await place('Jobs');
   await clickText('Refresh jobs');
   await clickText('Review submission');
   await review();
   await untilText('Corrected garden report.');
   await clickWork('Submit result');
   await js('window.__expiredWorkerClaim();');
+  await place('Jobs');
   await clickText('Refresh jobs');
   await untilText('Review cleanup');
   assert.ok(!(await js('return document.body.innerText;')).includes('Review submission'));
@@ -199,6 +204,7 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   assert.ok((await js('return document.querySelector(".market-approvals").innerHTML;')).includes('data-lamports="2299760"'));
   await capture('market-worker-expired-claim');
   await clickWork('Close expired claim');
+  await place('Jobs');
   await clickText('Refresh jobs');
   await untilText('Review claim');
 };

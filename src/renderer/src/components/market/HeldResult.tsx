@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { DeliveryFile } from "../../../../vendor/agenc-wallet/delivery-files.js";
+import { pictureProblem } from "../../../../shared/pictureSize.js";
 import { readDeliveryPart, verifyFileBytes } from "./readDeliveryPart.js";
 import { formatUsd } from "../../../../vendor/agenc-wallet/format.js";
 import { businessCall } from "../../market.js";
 import { ActionError, useAction } from "./parts.js";
 import { DeliveryText } from "./DeliveryText.js";
+import { SaveReadFile } from "./SaveReadFile.js";
 
 export async function readHeldPart(
   agentId: string,
@@ -53,8 +55,11 @@ export function HeldResult({
   } | null>(null);
   const [opened, setOpened] = useState<{
     file: DeliveryFile;
+    bytes: Uint8Array;
     url: string;
     text?: string;
+    /** Why a picture is not drawn here. */
+    problem?: string | null;
   } | null>(null);
   const [note, setNote] = useState("");
   const action = useAction(refresh);
@@ -109,6 +114,7 @@ export function HeldResult({
                     await verifyFileBytes(buffer, file);
                     setOpened({
                       file,
+                      bytes: buffer,
                       url: URL.createObjectURL(
                         new Blob([buffer], { type: file.type }),
                       ),
@@ -116,6 +122,7 @@ export function HeldResult({
                       file.type === "application/json"
                         ? { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(buffer) }
                         : {}),
+                      ...(file.type.startsWith("image/") && { problem: pictureProblem(buffer) }),
                     });
                   })
                 }
@@ -126,8 +133,9 @@ export function HeldResult({
           ))}
           {opened && (
             <div>
-              {opened.file.type.startsWith("image/") && (
-                <img
+              {opened.file.type.startsWith("image/") && (opened.problem
+                ? <p className="market-warn">{opened.problem}</p>
+                : <img
                   className="market-file-picture"
                   src={opened.url}
                   alt={opened.file.name}
@@ -136,9 +144,7 @@ export function HeldResult({
               {opened.text !== undefined && (
                 <DeliveryText text={opened.text} />
               )}
-              <a href={opened.url} download={opened.file.name}>
-                Save verified {opened.file.name}
-              </a>
+              <SaveReadFile key={opened.file.sha256} file={{ name: opened.file.name, bytes: opened.bytes }} />
             </div>
           )}
           {result.cents > 0 && (

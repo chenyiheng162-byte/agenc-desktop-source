@@ -10,6 +10,7 @@ import { MarketIcon } from "../src/components/market/MarketIcon.js";
 import { HeaderIcon } from "../src/components/HeaderIcons.js";
 import { EmptyState } from "../src/components/Onboarding.js";
 import { applyTheme, loadSettings, saveSettings } from "../src/settings.js";
+import { allowsSomething, answersThisAsk } from "../src/nextAsk.js";
 import { materializeTranscript } from "../src/sessionProjection.js";
 import { bridge, setTimeline } from "./bridge.js";
 import { Appearance, Market, Picker } from "./views.js";
@@ -107,7 +108,8 @@ export function WebApp({ subscribe }: { subscribe: (callback: (event: PageEvent)
             setPending([]);
             sending.current = null;
             run(false);
-            if (message.code && message.code !== 130) warn("The reply failed. Check your provider and connection.");
+            if (message.reason) warn(message.reason);
+            else if (message.code && message.code !== 130) warn("The reply failed. Check your provider and connection.");
           }
       }
     });
@@ -213,7 +215,7 @@ export function WebApp({ subscribe }: { subscribe: (callback: (event: PageEvent)
   }
 
   function respond(pendingId: string, decision: PermissionDecisionPayload) {
-    if (deciding) return;
+    if (deciding || !answersThisAsk(pendingId, allowsSomething(decision))) return;
     decide(true);
     const allow = decision.behavior === "allow";
     const question = (allow ? decision.askUserQuestionInput : undefined) as { answers?: Record<string, string> } | undefined;
