@@ -266,7 +266,9 @@ it.each([
   } finally { await act(async () => root.unmount()); }
 });
 
-it.each([false, true])("keeps focus in the real sidebar after Dismiss, timeline %s", async (timeline) => {
+it.each([
+  [false, "key", 0], [false, "mouse", 1], [true, "key", 0], [true, "mouse", 1],
+] as const)("keeps focus in the real sidebar after Dismiss, timeline %s, by %s", async (timeline, _by, detail) => {
   const dom = installMiniDom();
   Object.assign(dom.window, {
     agenc: { platform: "darwin", timeline },
@@ -301,9 +303,13 @@ it.each([false, true])("keeps focus in the real sidebar after Dismiss, timeline 
     await act(async () => fromMenu("a", { archived: true }));
     const button = buttonNamed(dom, "Dismiss")!;
     button.focus();
-    await act(async () => { button.dispatchEvent(new MiniEvent("click")); });
+    const toggle = dom.document.querySelector(".archived-toggle")!;
+    const focus = vi.spyOn(toggle, "focus");
+    await act(async () => { button.dispatchEvent(Object.assign(new MiniEvent("click"), { detail })); });
     await advance(20);
     expect(buttonNamed(dom, "Dismiss")).toBeUndefined();
-    expect(dom.document.activeElement).toBe(dom.document.querySelector(".archived-toggle"));
+    expect(dom.document.activeElement).toBe(toggle);
+    // A mouse click must not scroll a long list to its Archived section; a key press shows where focus went.
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: detail > 0 });
   } finally { await act(async () => root.unmount()); }
 });

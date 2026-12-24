@@ -68,12 +68,14 @@ function ArchiveUndo({ pending, change, dismiss }: { pending: PendingUndo; chang
           ?.querySelector<HTMLElement>(".session-item-main")?.focus());
       }}>Undo</button>
       {/* Closes the line only; the chat stays archived. Unmounting clears the countdown. */}
-      <button type="button" aria-label="Dismiss archive notice" onClick={() => {
+      <button type="button" aria-label="Dismiss archive notice" onClick={(event) => {
+        // The Archived section can be far down the list: a mouse click (detail > 0) leaves the list where it is.
+        const preventScroll = event.detail > 0;
         dismiss(pending.id);
         // The row stays archived. Go on from where it went, or from what stands in for that.
         window.requestAnimationFrame(() => [".archived-toggle", ".activity-button", ".sidebar-reveal"]
           .map(selector => document.querySelector<HTMLElement>(selector))
-          .find(control => control && !control.closest("[inert]"))?.focus());
+          .find(control => control && !control.closest("[inert]"))?.focus({ preventScroll }));
       }}>Dismiss</button>
     </div>
   );
