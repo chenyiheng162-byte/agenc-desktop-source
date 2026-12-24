@@ -49,6 +49,15 @@ function inputFor(label: MiniElement): MiniElement {
   return matches[0]!;
 }
 const combobox = (name: string) => all(`[role="combobox"][aria-label="${name}"]`);
+const choose = async (name: string, option: string, dialog = 0): Promise<void> => {
+  await click(combobox(name)[dialog]!);
+  await click(all(`[role="option"][aria-label="${option}"]`)[0]!);
+};
+const type = (node: MiniElement, value: string) => act(async () => {
+  node.value = value;
+  node.dispatchEvent(new MiniEvent("input"));
+});
+const described = (node: MiniElement) => all(`[id="${node.getAttribute("aria-describedby")}"]`)[0]!.textContent;
 const click = (node: MiniElement) => act(async () => { node.dispatchEvent(new MiniEvent("click")); });
 
 describe.each([["classic", false], ["timeline", true]] as const)("new session dialog control names (%s)", (_look, timeline) => {
@@ -62,14 +71,11 @@ describe.each([["classic", false], ["timeline", true]] as const)("new session di
 
   it("names both selects after their visible labels and keeps the value as description", async () => {
     await render(timeline);
-    for (const [name, value] of [["Provider", "daemon default (alpha · alpha-large)"], ["Permission mode", null]] as const) {
+    for (const [name, value] of [["Provider", "daemon default (alpha · alpha-large)"], ["Permission mode", "Ask for every tool"]] as const) {
       expect(labelled(name)).toHaveLength(1);
       expect(combobox(name)).toHaveLength(1);
       const trigger = combobox(name)[0]!;
-      const description = all(`[id="${trigger.getAttribute("aria-describedby")}"]`);
-      expect(description).toHaveLength(1);
-      expect(description[0]!.textContent).not.toBe("");
-      if (value !== null) expect(description[0]!.textContent).toBe(value);
+      expect(described(trigger)).toBe(value);
       await click(trigger);
       expect(all(`[role="listbox"][aria-label="${name}"]`)).toHaveLength(1);
       await click(trigger);
@@ -86,6 +92,11 @@ describe.each([["classic", false], ["timeline", true]] as const)("new session di
     expect(new Set(ids).size).toBe(ids.length);
     expect(combobox("Provider")).toHaveLength(2);
     expect(combobox("Permission mode")).toHaveLength(2);
+
+    await type(inputFor(labelled("Working directory")[1]!), "/synthetic/second");
+    await choose("Provider", "beta", 1);
+    expect(labelled("Working directory").map(label => inputFor(label).value)).toEqual(["/synthetic/project", "/synthetic/second"]);
+    expect(combobox("Provider").map(described)).toEqual(["daemon default (alpha · alpha-large)", "beta"]);
   });
 
   it("keeps Browse, selection, defaults and submission as before", async () => {
@@ -95,12 +106,17 @@ describe.each([["classic", false], ["timeline", true]] as const)("new session di
     await click(buttonNamed(dom, "Browse…")!);
     expect(pick).toHaveBeenCalledTimes(1);
     expect(inputFor(labelled("Working directory")[0]!).value).toBe("/synthetic/picked");
-    await click(combobox("Provider")[0]!);
-    await click(all('[role="option"][aria-label="alpha · alpha-large"]')[0]!);
+    await choose("Provider", "alpha · alpha-large");
     expect(inputFor(labelled("Model")[0]!).value).toBe("alpha-large");
     await click(buttonNamed(dom, "Create session")!);
     expect(created).toHaveBeenLastCalledWith({ cwd: "/synthetic/picked", model: "alpha-large", provider: "alpha", permissionMode: "default" });
-    expect(created).toHaveBeenCalledTimes(2);
+    await type(inputFor(labelled("Model")[0]!), " custom-model ");
+    await choose("Permission mode", "Plan without changes");
+    await click(buttonNamed(dom, "Create session")!);
+    expect(created).toHaveBeenLastCalledWith({ cwd: "/synthetic/picked", model: "custom-model", provider: "alpha", permissionMode: "plan" });
+    await choose("Provider", "beta");
+    expect(inputFor(labelled("Model")[0]!).value).toBe("");
+    expect(created).toHaveBeenCalledTimes(3);
     expect(cancelled).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
   });
