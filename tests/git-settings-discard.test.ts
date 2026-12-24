@@ -51,8 +51,9 @@ const submit = () => act(async () => { dom.document.querySelector("form")!.dispa
 const text = (): string => dom.document.querySelector(".git-identity-card")!.textContent;
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>(yes => { resolve = yes; });
-  return { promise, resolve };
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
 };
 
 describe("Settings > Git: discard identity edits", () => {
@@ -86,10 +87,35 @@ describe("Settings > Git: discard identity edits", () => {
   });
 
   it("is absent while the first load runs and when it fails", async () => {
-    gitConfig.mockImplementationOnce(async () => { throw new Error("git is missing"); });
+    const read = deferred<Identity>();
+    gitConfig.mockImplementationOnce(() => read.promise);
     await visit();
+    expect(input("Git name").getAttribute("placeholder")).toBe("Loading…");
+    expect(button("Discard edits")).toBeUndefined();
+    await act(async () => { read.reject(new Error("git is missing")); });
+    expect(text()).toContain("git is missing");
     expect(input("Git name").hasAttribute("disabled")).toBe(true);
     expect(button("Discard edits")).toBeUndefined();
+  });
+
+  it("restores the shown identity during a background read, which then updates both fields", async () => {
+    const data = await import("../src/renderer/src/settingsData.js");
+    await data.refreshGitHubData();
+    await data.refreshGitIdentityData();
+    // Old enough for the visit to read again without a busy state.
+    data.settingsCache.gitReadAt = 0;
+    const read = deferred<Identity>();
+    gitConfig.mockImplementationOnce(() => read.promise);
+    await visit();
+    expect(gitConfig).toHaveBeenCalledTimes(2);
+    await type("Git name", "Draft name");
+    await type("Git email", "draft@example.test");
+    await click("Discard edits");
+    expect(values()).toEqual(["Fixture", "fixture@example.test"]);
+    await act(async () => { read.resolve({ name: "Outside", email: "outside@example.test" }); });
+    expect(values()).toEqual(["Outside", "outside@example.test"]);
+    expect(button("Discard edits")).toBeUndefined();
+    expect(gitConfigSet).not.toHaveBeenCalled();
   });
 
   it("is disabled while Refresh loads, then restores what Refresh read", async () => {
