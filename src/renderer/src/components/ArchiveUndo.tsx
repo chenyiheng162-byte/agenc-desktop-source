@@ -37,13 +37,13 @@ export function useArchiveUndo(meta: SessionMetaMap, change: ChangeMeta) {
   // Keep the live region mounted so its first message is announced too.
   const notice = useMemo(() => (
     <div className="archive-status" role="status" aria-live="polite" aria-atomic="true">
-      {pending && <ArchiveUndo key={pending.id} pending={pending} change={changeFromMenu} />}
+      {pending && <ArchiveUndo key={pending.id} pending={pending} change={changeFromMenu} dismiss={dismiss} />}
     </div>
-  ), [pending, changeFromMenu]);
+  ), [pending, changeFromMenu, dismiss]);
   return { changeFromMenu, notice };
 }
 
-function ArchiveUndo({ pending, change }: { pending: PendingUndo; change: ChangeMeta }) {
+function ArchiveUndo({ pending, change, dismiss }: { pending: PendingUndo; change: ChangeMeta; dismiss: (id: string) => void }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const paused = hovered || focused;
@@ -67,6 +67,14 @@ function ArchiveUndo({ pending, change }: { pending: PendingUndo; change: Change
         window.requestAnimationFrame(() => document.querySelector(`[data-session-id="${CSS.escape(pending.id)}"]`)
           ?.querySelector<HTMLElement>(".session-item-main")?.focus());
       }}>Undo</button>
+      {/* Closes the line only; the chat stays archived. Unmounting clears the countdown. */}
+      <button type="button" aria-label="Dismiss archive notice" onClick={() => {
+        dismiss(pending.id);
+        // The row stays archived. Go on from where it went, or from what stands in for that.
+        window.requestAnimationFrame(() => [".archived-toggle", ".activity-button", ".sidebar-reveal"]
+          .map(selector => document.querySelector<HTMLElement>(selector))
+          .find(control => control && !control.closest("[inert]"))?.focus());
+      }}>Dismiss</button>
     </div>
   );
 }
