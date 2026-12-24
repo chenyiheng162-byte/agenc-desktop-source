@@ -140,7 +140,7 @@ async function runHarness() {
   try {
     const htmlPath = await prepareHarness();
     await app.whenReady();
-    window = new BrowserWindow({ width: 1280, height: 900, show: false,
+    window = new BrowserWindow({ width: 1280, height: 900, show: true,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
     const contents = window.webContents;
     let permissionRequests = 0;

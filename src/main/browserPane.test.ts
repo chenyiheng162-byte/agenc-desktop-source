@@ -6,7 +6,9 @@ import type { DesktopSurfaceOwner } from "./terminal.js";
 
 const native = vi.hoisted(() => ({ views: [] as any[], partitions: new Map<string, any>(),
   /** The default app for each scheme, as app.getApplicationNameForProtocol names it on macOS. */
-  apps: new Map<string, string>(), dialog: vi.fn(), openExternal: vi.fn() }));
+  apps: new Map<string, string>(), dialog: vi.fn(), openExternal: vi.fn(),
+  /** What the empty page of a new tab waits for, where a test holds it back. */
+  home: undefined as Promise<void> | undefined }));
 const files = vi.hoisted(() => ({ mkdir: vi.fn(async () => {}), writeFile: vi.fn(async () => {}),
   /** Symlinks a test declares, resolved the way realpath does; other paths resolve to themselves. */
   links: new Map<string, string>(), realpath: vi.fn() }));
@@ -28,7 +30,7 @@ vi.mock("electron", async () => {
       const top = { url: this.url, origin };
       return { ...top, framesInSubtree: [top, ...this.frames] };
     }
-    loadURL = vi.fn(async (url: string) => { this.url = url; this.emit("did-navigate", {}, url); });
+    loadURL = vi.fn(async (url: string) => { if (native.home && url === "about:blank") await native.home; this.url = url; this.emit("did-navigate", {}, url); });
     getURL = () => this.url;
     getTitle = () => this.title;
     getZoomFactor = () => 1;
@@ -97,11 +99,26 @@ function fixture(onContext = vi.fn(), onImage = vi.fn(), platform: NodeJS.Platfo
   return pane;
 }
 beforeEach(() => {
-  vi.useRealTimers(); native.views.length = 0; native.partitions.clear(); native.apps.clear(); files.mkdir.mockClear(); files.writeFile.mockClear();
+  vi.useRealTimers(); native.home = undefined; native.views.length = 0; native.partitions.clear(); native.apps.clear(); files.mkdir.mockClear(); files.writeFile.mockClear();
   files.links.clear(); files.realpath.mockImplementation(async (path: string) => files.links.get(path) ?? path);
 });
 
 describe("owned browser tabs", () => {
+  it("gives a new tab its first address only when its empty page has loaded", async () => {
+    let loaded = () => {};
+    native.home = new Promise<void>(resolve => { loaded = resolve; });
+    const pane = fixture(); pane.newTab();
+    const contents = native.views[0].webContents;
+    const first = pane.navigate("https://a.test/");
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(contents.loadURL.mock.calls).toEqual([["about:blank"]]);
+    loaded();
+    await expect(first).resolves.toMatchObject({ url: "https://a.test/" });
+    void pane.navigate("https://b.test/").catch(() => {});
+    // The empty page is done, so the next address goes out at once.
+    expect(contents.loadURL.mock.calls).toEqual([["about:blank"], ["https://a.test/"], ["https://b.test/"]]);
+  });
+
   it("lists without creating and never adopts user/foreign tabs or changed workspaces", async () => {
     const pane = fixture();
     expect(pane.listTabs(owner)).toEqual([]);
@@ -133,6 +150,29 @@ describe("owned browser tabs", () => {
     expect(first.navigationHistory.goBack).toHaveBeenCalledOnce(); expect(first.navigationHistory.goForward).toHaveBeenCalledOnce();
     expect(first.reload).toHaveBeenCalledOnce(); expect(second.reload).not.toHaveBeenCalled();
     expect(pane.downloads(target)).toEqual([]);
+  });
+
+  it("reads a page again whose frame was exchanged in the moment it had loaded, and nothing else twice", async () => {
+    const pane = fixture(); const tab = await pane.openTab(owner);
+    const contents = native.views[0].webContents, target = { owner, tabId: tab.id };
+    const left = () => new Error("Render frame was disposed before WebFrameMain could be accessed");
+    contents.executeJavaScript.mockClear(); contents.loadURL.mockClear();
+    contents.executeJavaScript.mockRejectedValueOnce(left()).mockRejectedValueOnce(left());
+    await expect(pane.navigate("https://a.test/", true, target)).resolves.toMatchObject({ url: "https://a.test/" });
+    expect(contents.executeJavaScript).toHaveBeenCalledTimes(3);
+    expect(contents.loadURL).toHaveBeenCalledTimes(1);
+    contents.executeJavaScript.mockRejectedValueOnce(left()).mockResolvedValueOnce("words");
+    await expect(pane.readText(8000, target)).resolves.toBe("words");
+    contents.executeJavaScript.mockClear();
+    contents.executeJavaScript.mockRejectedValueOnce(new Error("Script failed to execute"));
+    await expect(pane.snapshot(target)).rejects.toThrow("Script failed to execute");
+    expect(contents.executeJavaScript).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the page's frame does not come back", async () => {
+    const pane = fixture(); const tab = await pane.openTab(owner);
+    native.views[0].webContents.executeJavaScript.mockRejectedValue(new Error("Render frame was disposed before WebFrameMain could be accessed"));
+    await expect(pane.navigate("https://a.test/", true, { owner, tabId: tab.id })).rejects.toThrow("The navigation completed. Reading its snapshot failed: Render frame was disposed");
   });
 
   it("captures a tab across async navigation when another tab becomes active", async () => {

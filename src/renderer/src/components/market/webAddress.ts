@@ -30,6 +30,16 @@ export function isKeptDelivery(address: string, hash: string | null | undefined)
     address === `${MARKET_DELIVERY_STORE.artifactRegistryUrl}/${hash}`);
 }
 
+/**
+ * A web address for the eye. The host stands there whole, because it says who answers. A long rest is cut in its middle: whoever
+ * shows it gives the whole address as the title.
+ */
+export function shownAddress(address: string): string {
+  const host = /^https:\/\/[^/?#]+/i.exec(address)?.[0] ?? "";
+  const rest = address.slice(host.length);
+  return host === "" || rest.length <= 32 ? address : `${host}${rest.slice(0, 14)}…${rest.slice(-8)}`;
+}
+
 /** Said where a delivery opens at an address that is not the marketplace's copy. */
 export const OWN_ADDRESS = "The address is the provider's own. It may show something different from what was delivered.";
 

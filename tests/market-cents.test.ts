@@ -48,7 +48,7 @@ describe("Give job back says its time and parties in plain words (real test 3)",
     const notice = releaseNoticeWords(job, 1_794_000_000_000)!;
     expect(notice.text).toContain(`by ${whenWords(1_795_000_000_000, 1_794_000_000_000)}`);
     expect(notice.text).not.toMatch(/\d{4}-\d\d-\d\dT|at or before|[1-9A-HJ-NP-Za-km-z]{32,44}/);
-    expect(notice.text).toContain("pays the deposit to the buyer");
+    expect(notice.text).toContain("After that the buyer gets it, as if nothing had been delivered.");
     expect(notice.details).toEqual([`Your agent: ${worker}`, `Buyer: ${buyer}`]);
   });
   it("says a paused window in local words, with who gets the deposit after it", () => {

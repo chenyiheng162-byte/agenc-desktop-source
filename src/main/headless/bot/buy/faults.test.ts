@@ -9,6 +9,7 @@ import { killProcesses, openChat, runBot, startBot, stopBots, type RunningBot } 
 import { answers, eventually, sampleLimits, startWorld, worldMissing, type BotHome, type Party, type World } from "../testing/world.js";
 import { forgetDesks, module } from "./module.js";
 import { buyLimits, hand, placed, said, take, until, waiting, worker } from "./testing.js";
+import { firstLine } from "../testing/words.js";
 
 let world: World, home: BotHome, other: Party, bot: RunningBot;
 afterEach(async () => { await stopBots(); forgetDesks(); killProcesses(); await world?.close(); }, 40_000);
@@ -142,7 +143,7 @@ describe.skipIf(worldMissing)("an order when something goes wrong", { timeout: 3
     expect(await posts()).toBe(2);
   });
 
-  it("is paid once by the bot alone when the answer to the payment is lost, and told once it is final", async () => {
+  it("is paid once by the bot alone when the answer to the payment is lost, and told once, as final only when it is", async () => {
     await open({ limits: true, withWorker: true, payAlone: true });
     const { order, task } = await placed(bot, NAMES);
     await take(other, task);
@@ -155,10 +156,13 @@ describe.skipIf(worldMissing)("an order when something goes wrong", { timeout: 3
     await noOpenStep();
     expect(await world.market.count("AcceptTaskResult", "bot")).toBe(1);
     await bot.background.tick();
-    expect(said(bot).some(text => text.startsWith("Payment sent"))).toBe(false);
+    // Whoever hears of it before that gets the receipt of a confirmed payment, and nothing more later.
+    const told = () => said(bot).filter(text => text.startsWith("Payment sent")), early = told();
+    for (const text of early) expect(text).toMatch(/^Payment sent: 2\.00 USDC for "Ten names for a cat"\.\nReceipt for "Ten names for a cat"\n[^]*\nStatus: confirmed on Solana\n/);
     await world.market.finalize(true);
-    await eventually(() => said(bot).some(text => text.startsWith("Payment sent")), "the receipt", 60_000);
-    expect(said(bot).filter(text => text.startsWith("Payment sent"))).toEqual(["Payment sent: 2.00 USDC for \"Ten names for a cat\". It is final."]);
+    await eventually(() => bot.ctx.events.last("spent").length, "the final payment", 60_000);
+    expect(told()).toHaveLength(1);
+    if (!early.length) expect(firstLine(told()[0]!)).toBe("Payment sent: 2.00 USDC for \"Ten names for a cat\". It is final.");
   });
 
   it("is hired once when the wallet service dies or the answer is lost, in USDC", async () => {

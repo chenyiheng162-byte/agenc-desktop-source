@@ -56,7 +56,7 @@ it("names only tools the bot has, and the figures they go by", () => {
   for (const name of named) expect(tools, name).toContain(name);
   expect(read("src/main/headless/bot/background/chat.ts")).toContain("SMALL = { USDC: 1_000_000n, SOL: 20_000_000n }");
   expect(guide).toContain("up to 1.00 USDC and 0.02 SOL each");
-  for (const figure of ["about 0.05 SOL", "0.30"]) { expect(TO_BEGIN).toContain(figure); expect(guide).toContain(figure); }
+  for (const figure of ["about 0.06 SOL", "0.30"]) { expect(TO_BEGIN).toContain(figure); expect(guide).toContain(figure); }
 });
 
 it("says what the AgenC screen and the installer say", () => {

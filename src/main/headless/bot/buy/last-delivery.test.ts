@@ -48,9 +48,10 @@ describe.skipIf(worldMissing)("the last delivery of an order", { timeout: 240_00
     // After a no as well.
     expect(wordsOf(await no(last.data.ask))).toMatch(/ call market_buy now, with their words as reason: action turn_down to refuse it\. If not, ask them\.$/);
     said.push(...(await talk("market_status")).notices?.map(notice => notice.text) ?? []);
-    const words = said.filter((text, at) => text.startsWith("\"A haiku\" was delivered.") && said.indexOf(text) === at);
-    expect(words.at(-1)).toMatch(/^"A haiku" was delivered\. Read it, then pay or turn it down\. /);
-    expect(words[0]).toMatch(/^"A haiku" was delivered\. Read it, then pay, ask for changes or turn it down\. /);
+    // Whoever read it hears of it nowhere else, and in the list what can still be done with it.
+    expect(said.filter(text => text.includes("was delivered"))).toEqual([]);
+    expect(wordsOf(last)).toMatch(/^The new version of "A haiku" was delivered\. /);
+    expect(wordsOf(await talk("market_buy", { action: "list" }))).toContain("The new version of \"A haiku\" was delivered. Read it, then pay or turn it down. ");
     expect(await yes((await talk("market_buy", { action: "pay", order })).data.ask)).toMatchObject({ ok: true, data: { state: "done" } });
     expect([await trial.world.market.count("RequestChanges"), await trial.world.market.count("AcceptTaskResult")]).toEqual([2, 1]);
   });

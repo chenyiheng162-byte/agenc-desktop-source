@@ -47,7 +47,7 @@ const env = {
   AGENC_HOME: home, AGENC_BIN: process.env.E2E_AGENC_BIN,
   // Placeholder only: the recording proxy adds the real key upstream.
   DEEPSEEK_API_KEY: "via-recorder", DEEPSEEK_BASE_URL: process.env.E2E_PROXY_URL,
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
   AGENC_DESKTOP_TURN_RECORD: record, AGENC_DESKTOP_TURN_RECORD_RAW: "1",
   AGENC_DESKTOP_TIMELINE: "1",
 };
@@ -59,7 +59,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function launch(tag) {
   const port = 9400 + Math.floor(Math.random() * 400);
-  child = spawn(electron, [repo, `--user-data-dir=${join(root, "userdata")}`, `--remote-debugging-port=${port}`, "--window-size=1280,1000"],
+  child = spawn(electron, [repo, `--user-data-dir=${join(root, "userdata")}`, `--remote-debugging-port=${port}`, "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1280,1000"],
     { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
   mainLog += `\n===== launch ${tag} =====\n`;
   child.stdout.on("data", (d) => { mainLog += d; });

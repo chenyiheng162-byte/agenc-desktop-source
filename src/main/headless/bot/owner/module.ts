@@ -8,16 +8,17 @@
  * `limits`: data is a LimitsInput, subject "limits".
  */
 import { createHash } from "node:crypto";
-import type { WalletMethod } from "../../../../vendor/agenc-wallet/protocol.js";
 import type { PaymentOutcome, TransferQuote, TransferRequest } from "../../../../vendor/agenc-wallet/money-operations.js";
 import { nothingSent } from "../background/asks.js";
-import type { Amount, Ask, AskEnd, AskHandler, BotContext, BotModule, LimitsInput, LimitsView, Quote } from "../contract.js";
+import type { Amount, Ask, AskEnd, AskHandler, BotContext, BotModule, LimitsInput, Quote } from "../contract.js";
 import { BotFailure } from "../contract.js";
-import { amountOf, sum, sumWords, words } from "../money.js";
-import { when } from "../words.js";
+import { amountOf, refusedWords, sum, sumWords, words } from "../money.js";
+import { inChat, when } from "../words.js";
 import { answer, chatAsks, wallet } from "./chat.js";
 import { gather } from "./gather.js";
-import { limitsLines, limitsProblem, mostAtRisk } from "./limits.js";
+import { remind } from "./keeping.js";
+import { collect, owedMoney } from "./owed.js";
+import { limitsLines, limitsProblem, mostAtRisk, saveLimits } from "./limits.js";
 
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 const no = async (): Promise<AskEnd> => ({ state: "declined", outcome: "Nothing was sent." });
@@ -29,10 +30,6 @@ const request = (ctx: BotContext, { asset, units }: Amount): TransferRequest => 
 /** What leaves the owner's wallet at most. */
 const costsOf = (quote: TransferQuote): Amount[] =>
   sum(quote.asset === "USDC" ? [amountOf(quote.credit), amountOf(quote.fee), amountOf(quote.rent)] : [amountOf(quote.maximumDebit)]);
-
-/** Refused on the chain, which costs its fee, or never taken by it. The wallet service names the fee only when one was spent. */
-export const refusedWords = ({ actualFee }: PaymentOutcome): string => actualFee === undefined ? "The network did not take it. The money is where it was."
-  : `The network refused it. The money is where it was, only the network cost of ${words(amountOf(actualFee))} was spent.`;
 
 /** What became of a payment, by the wallet service's own record. */
 function endOf(outcome: PaymentOutcome | null, amount: Amount): AskEnd {
@@ -92,22 +89,17 @@ const newLimits: AskHandler<LimitsInput> = {
     const fingerprint = digest(ask.data), { state } = await ctx.limits();
     return {
       quoteId: `limits-${fingerprint}`, expiresAt: Math.min(ask.until, ask.data.until), heading: "Let your bot do this alone",
-      lines: limitsLines(ask.data, ctx.now()), total: `nothing now, later at most ${mostAtRisk(ask.data)}`, costs: [], paidBy: "nobody",
+      // Where others hold now, a part that ends with these is news.
+      lines: limitsLines(ask.data, ctx.now()).map(({ label, value, idle }) => ({ label, value, ...(idle && state !== "on" && { idle }) })),
+      total: inChat() ? `at most ${mostAtRisk(ask.data)} at risk` : `nothing now, later at most ${mostAtRisk(ask.data)}`, costs: [], paidBy: "nobody",
       ...(state === "on" && { warning: "These limits take the place of the ones you have now. All counts start again." }), fingerprint,
     };
   },
   async approve(ctx, ask, _quote, run): Promise<AskEnd> {
     const problem = limitsProblem(ask.data, ctx.now());
     if (problem !== null) throw new BotFailure("expired", problem);
-    const view = await run("limits.set" as WalletMethod, { agentId: ctx.agentId, limits: ask.data } as never) as unknown as LimitsView;
-    // Somebody turned everything off while this was on its way (chat.ts). Off is the last word.
-    if (ctx.asks.get(ask.id)?.state === "replaced") {
-      await ctx.reader.call("limits.off" as WalletMethod, { agentId: ctx.agentId } as never);
-      return { state: "replaced", outcome: "Everything was turned off meanwhile." };
-    }
-    ctx.events.add(`limits:${view.limits?.id}:set`, { type: "limits", id: view.limits?.id ?? null, state: "set" });
-    await ctx.limits().catch(() => undefined);
-    return { state: "done", outcome: `The new limits hold until ${when(ask.data.until)}.` };
+    return await saveLimits(ctx, run, ask.data, () => ctx.asks.get(ask.id)?.state === "replaced")
+      ? { state: "done", outcome: `The new limits hold until ${when(ask.data.until)}.` } : { state: "replaced", outcome: "Everything was turned off meanwhile." };
   },
   decline: async () => ({ state: "declined", outcome: "The limits stay as they are." }),
   async settle(ctx, ask): Promise<AskEnd> {
@@ -118,4 +110,6 @@ const newLimits: AskHandler<LimitsInput> = {
   },
 };
 
-export const module: BotModule = { name: "owner", tools: [answer, wallet], asks: [...[topUp, newLimits, gather] as unknown as AskHandler<never>[], ...chatAsks] };
+export const module: BotModule = { name: "owner", tools: [answer, wallet], asks: [...[topUp, newLimits, gather, collect] as unknown as AskHandler<never>[], ...chatAsks],
+  news: async ctx => { remind(ctx); return false; },
+  tick: async ctx => { owedMoney(ctx, await ctx.reader.call("overview", { localOnly: true }), "AgenC"); } };

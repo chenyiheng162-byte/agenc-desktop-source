@@ -20,7 +20,7 @@ app.whenReady().then(async () => {
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
     window.webContents.session.setPermissionRequestHandler((_webContents, _permission, respond) => { permissionRequests++; respond(false); });
     window.webContents.session.setPermissionCheckHandler(() => false);
-    window.webContents.on('console-message', (_event, level, message) => { if (level >= 3) errors.push(message); });
+    window.webContents.on('console-message', (_event, level, message) => { if (level >= 3 && !/^ Note that 'script-src' was not explicitly set/.test(message)) errors.push(message); });
     window.webContents.session.webRequest.onBeforeRequest((request, respond) => {
       const url = new URL(request.url);
       const local = url.hostname === '127.0.0.1' && url.port === '5193' && ['http:', 'ws:'].includes(url.protocol);

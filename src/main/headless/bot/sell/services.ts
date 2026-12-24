@@ -2,11 +2,12 @@
 import type { MethodParams, MethodResult, WalletMethod } from "../../../../vendor/agenc-wallet/protocol.js";
 import type { AgentView, OfferView } from "../../../../vendor/agenc-wallet/types.js";
 import type { WalletClient } from "../../../../vendor/agenc-wallet/socket-client.js";
+import { balanceOnItsWay } from "../background/status.js";
 import { BotFailure, type Amount, type BotContext, type OwnerRun } from "../contract.js";
 import { shortId } from "../ids.js";
-import { amountOf, usdc, words } from "../money.js";
+import { amountOf, words } from "../money.js";
 import { plain, quoted } from "../words.js";
-import { priceOf, termsOf, type ServiceTerms } from "./terms.js";
+import { depositFor, priceOf, termsOf, type ServiceTerms } from "./terms.js";
 
 /** Methods the wallet service has for a bot whose computer falls asleep (agenc-protocol, client/listing-methods.ts). */
 interface SellMethods {
@@ -60,12 +61,8 @@ function stateOf(offer: SellerOffer): ServiceState {
   }
 }
 
-/** A deposit is a tenth of the price, at least 0.30 USDC. The wallet service says the approved one where it knows it. */
-const depositOf = (offer: SellerOffer): Amount => {
-  if (offer.deposit) return amountOf(offer.deposit);
-  const tenth = BigInt(offer.price.units ?? offer.price.lamports) / 10n;
-  return usdc(tenth > 300_000n ? tenth : 300_000n);
-};
+/** The wallet service says the approved one where it knows it. */
+const depositOf = (offer: SellerOffer): Amount => offer.deposit ? amountOf(offer.deposit) : depositFor(offer.price.units ?? offer.price.lamports);
 
 export interface Own {
   bot: AgentView;
@@ -79,8 +76,8 @@ export interface Own {
 const READ_AGAIN_MS = 20_000;
 const lastRead = new WeakMap<BotContext, number>();
 
-/** Nothing is read from the network for this, except the USDC while a service is wanted and nobody read it yet. */
-export async function readOwn(ctx: BotContext): Promise<Own> {
+/** Nothing is read from the network for this, except the USDC while a service is wanted and nobody read it yet. `asKept`: not that either. */
+export async function readOwn(ctx: BotContext, asKept = false): Promise<Own> {
   const botIn = (overview: { agents: AgentView[] }) => {
     const bot = overview.agents.find(row => row.id === ctx.agentId);
     if (!bot) throw new BotFailure("failed", "The bot's wallet is not in this wallet service.");
@@ -88,9 +85,10 @@ export async function readOwn(ctx: BotContext): Promise<Own> {
   };
   const kept = await ctx.reader.call("overview", { localOnly: true });
   let bot = botIn(kept);
-  if (bot.usdcBalance == null && bot.earn.offers.some(offer => offer.wanted) && !(ctx.now() - (lastRead.get(ctx) ?? -Infinity) < READ_AGAIN_MS)) {
+  if (!asKept && bot.usdcBalance == null && bot.earn.offers.some(offer => offer.wanted) && !(ctx.now() - (lastRead.get(ctx) ?? -Infinity) < READ_AGAIN_MS)) {
     lastRead.set(ctx, ctx.now());
-    bot = await ctx.reader.call("overview", { fresh: true }).then(botIn, () => bot);
+    // It only explains why a service is off offer. So the reading of a status that is on its way will do.
+    bot = await (balanceOnItsWay(ctx) ?? ctx.reader.call("overview", { fresh: true })).then(view => view ? botIn(view) : bot, () => bot);
   }
   const services = (bot.earn.offers as SellerOffer[]).filter(offer => offer.price.mint != null).map((offer): Service => {
     const terms = termsOf(offer), state = stateOf(offer);

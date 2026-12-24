@@ -105,7 +105,7 @@ export class PeerControls {
         active.result as import("../../vendor/agenc-wallet/types.js").WalletOverview
       ).agents.some((a) => a.id === agent)
     )
-      throw new Error("Choose a seller from this wallet.");
+      throw new Error("Choose one of your agents as the seller.");
     const pair = { ...invitation, seller: agent };
     await installPairedRehearsal(
       join(this.#folder(), "..", "earn", agent),
@@ -138,7 +138,7 @@ export class PeerControls {
         result.result as import("../../vendor/agenc-wallet/types.js").WalletOverview
       ).agents.some((a) => a.id === agent)
     )
-      throw new Error("Choose a seller in this wallet.");
+      throw new Error("Choose one of your agents as the seller.");
     const room = jobRoomAvailability({
       env: process.env,
       isPackaged: app.isPackaged,
@@ -249,7 +249,7 @@ export class PeerControls {
       node: local.node,
     });
     await service.ready();
-    if (!current()) throw new Error("The selected wallet or pairing changed.");
+    if (!current()) throw new Error("Market or the pairing changed.");
     const path = join(folder, "listener.json");
     let pair;
     try {
@@ -280,7 +280,7 @@ export class PeerControls {
         await rm(temp, { force: true });
       }
     }
-    if (!current()) throw new Error("The selected wallet or pairing changed.");
+    if (!current()) throw new Error("Market or the pairing changed.");
     const stop = await servePairedRoom(
       pair,
       join(folder, "receipts"),
@@ -289,7 +289,7 @@ export class PeerControls {
     );
     if (!current()) {
       await stop();
-      throw new Error("The selected wallet or pairing changed.");
+      throw new Error("Market or the pairing changed.");
     }
     this.#close = stop;
     return pair;

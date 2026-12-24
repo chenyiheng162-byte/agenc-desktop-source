@@ -113,7 +113,7 @@ async function askUp(offers: MarketOffers, not?: string): Promise<MarketOfferAsk
   throw new Error("no card came up");
 }
 
-const HELD = { ok: false, error: { code: FUNDING_UNCONFIRMED, message: expect.stringMatching(/wallet has not confirmed it yet.*nothing is paid twice.*wait a minute and try again/i) } };
+const HELD = { ok: false, error: { code: FUNDING_UNCONFIRMED, message: expect.stringMatching(/Market has not confirmed it yet.*nothing is paid twice.*wait a minute and try again/i) } };
 
 it("lets the person change the agent's services once the lost funding is confirmed, without a chat asking again", async () => {
   const { w, first, market, change, ran } = await held();
@@ -210,7 +210,7 @@ it("a yes on another card waits for the receipt too: refused while pending, sent
   const ask = await askUp(restarted);
   const refused = await restarted.decide(ask.id, true, ask.quote?.quoteId);
   // The card stays and says why. No restart is offered: a restart does not end this wait.
-  expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/still being saved.*wallet has not confirmed it yet/) });
+  expect(refused).toMatchObject({ ok: false, message: expect.stringMatching(/still being saved.*Market has not confirmed it yet/) });
   expect(refused).not.toHaveProperty("stillSaving");
   expect(w.state.sends).toBe(1);
   // The first funding confirms: the same card's yes goes through, and only this card's change is sent.

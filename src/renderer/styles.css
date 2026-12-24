@@ -10633,7 +10633,8 @@ html:root .ask-free input:focus {
 
 .ask-send {
   background: var(--brand);
-  color: #17171a;
+  /* White on the dark gold of the light theme, near-black on the light gold of the dark one. */
+  color: var(--ui-surface-0);
   font-weight: 600;
 }
 
@@ -18588,9 +18589,10 @@ html.theme-dark :is(.tl-part, .tl-usage, .tl-viewer) { --tl-added: #8ae5a6; --tl
 .tl-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; }
 .tl-head strong { font-weight: 600; }
 .tl-muted { color: var(--tl-muted); }
-.tl-part button, .tl-viewer button { color: inherit; font: inherit; background: transparent; border: 0; border-radius: var(--radius-compact); cursor: pointer; min-height: 32px; padding: 4px 8px; box-shadow: none; }
-.tl-part button:hover:not(:disabled), .tl-viewer button:hover:not(:disabled) { background: var(--ui-surface-2); }
-.tl-part button:active:not(:disabled), .tl-viewer button:active:not(:disabled) { background: var(--ui-accent-soft); }
+/* A line of a change is a button too, for comments, and keeps its own look: small, in the code font, on green or red. */
+.tl-part button:where(:not(.review-line)), .tl-viewer button { color: inherit; font: inherit; background: transparent; border: 0; border-radius: var(--radius-compact); cursor: pointer; min-height: 32px; padding: 4px 8px; box-shadow: none; }
+.tl-part button:where(:not(.review-line)):hover:not(:disabled), .tl-viewer button:hover:not(:disabled) { background: var(--ui-surface-2); }
+.tl-part button:where(:not(.review-line)):active:not(:disabled), .tl-viewer button:active:not(:disabled) { background: var(--ui-accent-soft); }
 .tl-part button:disabled, .tl-viewer button:disabled { opacity: .5; cursor: default; }
 .tl-part :focus-visible, .tl-viewer :focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .tl-part p { margin: 0; }

@@ -423,16 +423,22 @@ describe("market tools on the session tool server", () => {
     });
   });
 
-  it("does not claim a hire changed nothing when the connection closed after it went out", async () => {
-    const lost = walletWith(async () => {
-      throw new WalletClientError("NETWORK", "The wallet service closed the connection.");
+  // In the words of the client in this app, and in those of a version before.
+  it.each(["Market closed the connection.", "The wallet service closed the connection."])("does not claim a hire changed nothing when the connection closed after it went out: %s", async (closed) => {
+    let sent = 0;
+    const lost = walletWith(async (method) => {
+      if (method === "market.hire") sent++;
+      throw new WalletClientError("NETWORK", closed);
     });
-    const call = { name: "market_hire", arguments: { service: SERVICE.listing, request: "A haiku." }, _meta: { "agenccode/toolUseId": "t3" } };
+    // Each spelling is a call of its own: the book of calls keeps one that went out unanswered.
+    const call = { name: "market_hire", arguments: { service: SERVICE.listing, request: "A haiku." }, _meta: { "agenccode/toolUseId": `t3 ${closed}` } };
     const result = await (await session(lost, { sessionId: "chat-1" })).callTool(call);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatchObject({ ok: false, outcome: "unknown" });
     expect(textOf(result).message).toBe("Market did not say whether this went through. Call market_status to see your jobs before you hire or post anew.");
     expect(result._meta?.["agenc.desktopControl.effect"]).toBeUndefined();
+    // Silence is no refusal: the order is not sent a second time by itself.
+    expect(sent).toBe(1);
     // Where the wallet keeps one job per key, the same call may be asked again in a while.
     const kept = await (await session({ ...lost, oneJobPerKey: () => true }, { sessionId: "chat-2" })).callTool(call);
     expect(textOf(kept).message).toBe("Market did not say whether this went through. This call makes at most one job, never two. Call market_status to see your jobs before you ask again.");
@@ -1584,7 +1590,7 @@ describe("choosing work from chat", () => {
   it("explains the old service before calling any work RPC", async () => {
     const call = vi.fn(async () => ({}));
     const client = await session({ ...walletWith(call), supportsChosenWork: () => false });
-    expect(textOf(await client.callTool({ name: "market_work", arguments: { action: "list" } })).message).toMatch(/updated wallet/);
+    expect(textOf(await client.callTool({ name: "market_work", arguments: { action: "list" } })).message).toMatch(/needs a Market update/);
     expect(call).not.toHaveBeenCalled();
   });
 
@@ -1849,7 +1855,7 @@ describe("market_work answers: ask before taking, and the room does the job", ()
     await client.callTool({ name: "market_work", arguments: { action: "release", task: job.task } });
     noteWorkAnswer({ id: cleanup.id, approve: true }, { ok: true });
     const cards = textOf(await client.callTool({ name: "market_work", arguments: { action: "list" } })).your_cards;
-    expect(cards).toContainEqual(expect.objectContaining({ card: "Close expired claim: Sea line", outcome: "approved",
+    expect(cards).toContainEqual(expect.objectContaining({ card: "Close overdue job: Sea line", outcome: "approved",
       message: expect.not.stringContaining("given back") }));
   });
 
@@ -1872,7 +1878,7 @@ describe("market_work answers: ask before taking, and the room does the job", ()
       textOf(await (await session(host)).callTool({ name: "market_work", arguments: { task: SERVICE.listing, ...args } }));
     const delivery = "The pull request: https://example.com/pull/27";
     // An older wallet cannot keep it, and a delivery belongs to a submit: nothing reaches the wallet.
-    expect((await ask(wallet, { action: "submit", text: delivery })).message).toMatch(/updated wallet/);
+    expect((await ask(wallet, { action: "submit", text: delivery })).message).toMatch(/needs a Market update/);
     const able = { ...wallet, supportsOwnDelivery: () => true };
     expect((await ask(able, { action: "claim", text: delivery })).message).toMatch(/submit only/);
     expect(asked).toEqual([]);

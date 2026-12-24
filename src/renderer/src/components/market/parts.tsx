@@ -1,5 +1,5 @@
 import { shownWords } from "../../../../shared/strangersWords.js";
-import { TermsSummary, whenWords } from "./JobTerms.js";
+import { paidAloneWords, TermsSummary, whenWords } from "./JobTerms.js";
 import { InquiryTermsRows } from "./InquiryTerms.js";
 /**
  * The small pieces every Market screen shares: a busy-aware action, a dollar
@@ -9,9 +9,10 @@ import { InquiryTermsRows } from "./InquiryTerms.js";
  */
 
 import { SolDetails } from "./DollarsFirst.js";
-import { HirePayout } from "./HirePayout.js";
+import { askedChecks } from "./askedChecks.js";
+import { HirePayout, operatorPart } from "./HirePayout.js";
 import { FundingFigures, SellerDetails } from "./SellerQuote.js";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { ApprovalView, Money, ServiceView } from "../../../../vendor/agenc-wallet/types.js";
 import { exactAmount, formatDuration, formatUsd } from "../../../../vendor/agenc-wallet/format.js";
 import { approvalFromMain, approvalPayerName, jobRoomSize, receiptAmount, STILL_SAVING, usdcUnits, type MarketOfferAsk } from "../../../../shared/market.js";
@@ -25,7 +26,7 @@ import { durationWords } from "./plainWords.js";
 import { isWebAddress, webAddressesIn } from "./webAddress.js";
 import { offerUnpriced } from "./offerUnpriced.js";
 import { briefReviewNote, IF_NEEDED_LABEL, POST_LIMIT_WORDS, requiredFileSettlementNote, unpricedNote } from "./chatCardWords.js";
-import { CREATOR_RENT_LABEL, CREATOR_STAKE_LABEL, DEPOSIT_LABEL, FIRST_RECORD_LABEL } from "./approvalSplit.js";
+import { CREATOR_RENT_LABEL, CREATOR_STAKE_LABEL, DEPOSIT_LABEL, FIRST_RECORD_LABEL, RENT_LABEL } from "./approvalSplit.js";
 
 /**
  * A choice list in Market. With the timeline switch on it is the app's own dropdown (product decision, 2026-11-18: the
@@ -318,7 +319,7 @@ export function isZero(amount: Money): boolean {
   return BigInt(amount.lamports) === 0n;
 }
 
-/** What moves now, as the form's Together line says: the total less the record cost paid only if needed. */
+/** What moves now, as the total of the quote says: all of it less the record cost paid only if needed. */
 export function hireMovesNow(quote: Pick<ApprovalView, "total" | "price" | "deposits" | "networkFees" | "retainedRent" | "cancellationRent">): Money {
   const together = quote.total ?? (quote.price.mint ? quote.deposits : add(quote.price, quote.deposits));
   const ifNeeded = quote.networkFees && quote.retainedRent && quote.cancellationRent && !isZero(quote.cancellationRent) ? quote.cancellationRent : null;
@@ -356,7 +357,8 @@ export function plainDollars(cents: number): string {
 
 export function Costs({ rows, exact = false }: {
   readonly exact?: boolean;
-  readonly rows: readonly { readonly label: string; readonly amount: Money; readonly strong?: boolean; readonly part?: boolean }[];
+  /** `sol`: what goes with an amount in USDC, in the same line. */
+  readonly rows: readonly { readonly label: string; readonly amount: Money; readonly sol?: Money; readonly strong?: boolean; readonly part?: boolean }[];
 }) {
   const priced = rows.filter((row) => exact || row.amount.mint || row.amount.usdCents !== null);
   if (priced.length === 0) return null;
@@ -365,7 +367,7 @@ export function Costs({ rows, exact = false }: {
       {priced.map((row) => (
         <div key={row.label} className={row.strong ? "strong" : row.part ? "part" : undefined}>
           <dt>{row.label}</dt>
-          <dd className="market-cost-amount">{exact ? receiptAmount(row.amount) : marketDollars(row.amount)}</dd>
+          <dd className="market-cost-amount">{exact ? receiptAmount(row.amount) : marketDollars(row.amount)}{row.sol && ` + ${exactAmount(row.sol)}`}</dd>
         </div>
       ))}
     </dl>
@@ -417,31 +419,46 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
   const service = approval.service;
   const seconds = approval.terms?.reviewWindowSecs;
   const marketFee = approval.marketFee ?? service?.marketFee ?? null;
+  const hire = approval.terms?.hire;
+  const operator = operatorPart(hire);
+  const checks = askedChecks(approval.acceptance);
+  // Named only where more than the price below was allowed.
+  const most = approval.maxPriceCents, cents = usdc ? Number(usdcUnits(approval.price)) / 10_000 : approval.price.usdCents;
+  const higher = most !== undefined && (cents === null || most > Math.round(cents)) ? most : null;
   // The buyer's first cancellation or turn-down record is paid only on a cancel or a turn-down, so it is
-  // not part of what moves now (real test 8: "Together $1.60" over a $1.42 debit). It stands after the total,
-  // as on the chat card.
+  // not part of what moves now (real test 8: $1.60 over a $1.42 debit). It stands after the total, as on the
+  // chat card.
   const ifNeeded = approval.networkFees && approval.retainedRent && approval.cancellationRent && !isZero(approval.cancellationRent)
     ? approval.cancellationRent : null;
   const neededNow = hireMovesNow(approval);
+  const main = ifNeeded && fromMain ? subtract(approval.fromMain, ifNeeded) : approval.fromMain;
+  // The total stands there once, in the words of the button, and names who pays it.
+  const together: ComponentProps<typeof Costs>["rows"] = usdc && payer ? [{ label: `From ${payer}`, amount: approval.price, sol: neededNow, strong: true }]
+    : approval.price.mint ? [{ label: "SOL needed now", amount: neededNow, strong: true }, { label: "Token needed", amount: approval.price }]
+    // rt17-b 4: with an agent paying, "From your main balance $0.00" named the wrong balance; the line names the paying one.
+    : !fromMain && approval.agentName ? [{ label: `From ${approval.agentName}'s own money`, amount: neededNow, strong: true }]
+    : main.lamports === neededNow.lamports ? [{ label: "From your main balance", amount: neededNow, strong: true }]
+    : [{ label: "Together", amount: neededNow, strong: true }, { label: "From your main balance", amount: main }];
   return <>
       {approval.spendLimitExceeded && <p className="market-warn-box">{POST_LIMIT_WORDS}</p>}
       {priceNote && <p className="market-muted">{priceNote}</p>}
-      {approval.terms?.hire && <HirePayout quote={approval.terms.hire} />}
       {approval.terms && <TermsSummary terms={approval.terms} acceptance={approval.acceptance} compact={compact} />}
       {approval.terms && <InquiryTermsRows terms={approval.terms} />}
-      <p>Acceptance criteria</p>
-      {approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul> : <p className="market-muted">No additional checks.</p>}
-      <p className="market-muted">Maximum {service === null ? "reward" : "price"} {approval.maxPriceCents === undefined ? marketDollars(approval.price) : (approval.maxPriceCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 })}. Quote expires {whenWords(approval.expiresAt)}.</p>
+      {checks.length > 0 && <><p>Acceptance criteria</p>
+        <ul className="market-acceptance">{checks.map((line, i) => <li key={i}>{line}</li>)}</ul></>}
+      <p className="market-muted">
+        {higher !== null && <>The {service === null ? "reward" : "price"} is at most {(higher / 100).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 })}. </>}
+        These figures hold until {whenWords(approval.expiresAt)}.</p>
       {approval.contestOverBudget && <p className="market-warn-box">This total exceeds the agent’s remaining daily allowance. Approving permits an extra ${(Number(approval.contestOverage) / 1e8).toLocaleString("en-US", { maximumFractionDigits: 8 })}.</p>}
 
-      {usdc && <p>USDC jobs also need a little SOL for network fees and rent. Cleanup requires all outstanding credits to be collected.</p>}
       <Costs exact={!!approval.price.mint}
         rows={[
           { label: approval.contestCosts ? "Prize held for the contest" : service === null ? "Reward" : "Price", amount: approval.price, strong: true },
           ...(marketFee !== null ? [{ label: `Marketplace share, up to ${marketFee.bps / 100}% of the ${service === null ? "reward" : "price"}`, amount: marketFee.amount, part: true }] : []),
+          ...(operator ? [{ label: `Operator share, ${hire!.operatorFeeBps / 100}% of the price`, amount: operator, part: true }] : []),
           ...(approval.networkFees && approval.retainedRent && approval.cancellationRent ? [
             { label: "Network fees", amount: approval.networkFees },
-            { label: "Rent kept by the marketplace", amount: approval.retainedRent },
+            { label: RENT_LABEL, amount: approval.retainedRent },
             ...(approval.firstRecordRent && !isZero(approval.firstRecordRent) ? [{ label: FIRST_RECORD_LABEL, amount: approval.firstRecordRent, part: true }] : []),
           ] : [{ label: "Fees and retained rent", amount: approval.fees }]),
           ...(approval.contestCosts && !isZero(approval.contestCosts.registrationRent) ? [
@@ -449,18 +466,14 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
             { label: CREATOR_STAKE_LABEL, amount: approval.contestCosts.registrationStake },
           ] : []),
           { label: DEPOSIT_LABEL, amount: approval.refundableDeposit ?? returned },
-          { label: approval.price.mint ? "SOL needed now" : "Together", amount: neededNow, strong: true },
-          // rt17-b 4: with an agent paying, "From your main balance $0.00" named the wrong balance; the line names the paying one.
-          approval.price.mint
-            ? { label: usdc && payer ? `USDC from ${payer}` : "Token needed", amount: approval.price }
-            : fromMain || !approval.agentName
-            ? { label: "From your main balance", amount: ifNeeded && fromMain ? subtract(approval.fromMain, ifNeeded) : approval.fromMain }
-            : { label: `From ${approval.agentName}'s own money`, amount: neededNow },
-          ...(usdc && payer ? [{ label: `SOL from ${payer}`, amount: neededNow }] : []),
+          ...together,
           ...(ifNeeded ? [{ label: IF_NEEDED_LABEL, amount: ifNeeded }] : []),
         ]}
       />
-      {!approval.price.mint && <SolDetails rows={[["Together", neededNow]]} />}
+      {(!approval.price.mint || hire || usdc) && <SolDetails rows={approval.price.mint ? [] : [["Together", neededNow]]}>
+        {hire && <HirePayout quote={hire} />}
+        {usdc && <p>The deposit comes back once nobody has USDC left to collect from this job.</p>}
+      </SolDetails>}
       {paymentNote && <p className="market-muted">{paymentNote}</p>}
       {fileNote && <p className="market-warn">{compact && !approval.terms?.contest && !approval.terms?.admission?.privateInputs
         ? "Up to 2 requests. Auto requests may cost fees." : fileNote}</p>}
@@ -468,9 +481,8 @@ export function JobQuoteDetails({ approval, compact = false }: { approval: Appro
       <p className="market-muted">
         {service === null ? "Anyone can read a request. " : ""}
         {approval.contestCosts
-          ? `${paymentNote ? "" : fromMain ? "Paid from your balance. " : `Paid from ${approval.agentName}'s balance. `}Each entrant puts down ${marketDollars(approval.contestCosts.entryDeposit) ?? "a deposit"}, separate from your total. Entry records also hold ${marketDollars(approval.contestCosts.entryRent) ?? "a refundable amount"}. Both come back to a submitter on settlement. A no-show forfeits the entry deposit to the treasury. An entrant without a worker record pays ${marketDollars(approval.contestCosts.firstWorkerRecord) ?? "a fee"} to start one. After the selection window, anyone can release an equal share to each remaining submitter. With no submissions, you can approve a refund to the payer.${fromMain && !isZero(approval.contestCosts.registrationStake) ? " Your main balance can reuse this registration. Recovering its stake requires retiring the registration outside Market." : ""}`
-          : paymentNote || approval.price.mint ? null : fromMain ? "Paid from your balance." : `Paid from ${approval.agentName}'s own money.`}
-        {!approval.contestCosts && !reviewNote && seconds !== undefined && ` If you leave a delivery unreviewed for ${durationWords(seconds)}, the provider can be paid automatically.`}
+          ? `Each entrant puts down ${marketDollars(approval.contestCosts.entryDeposit) ?? "a deposit"}, separate from your total. Entry records also hold ${marketDollars(approval.contestCosts.entryRent) ?? "a refundable amount"}. Both come back to a submitter on settlement. A no-show forfeits the entry deposit to the treasury. An entrant without a worker record pays ${marketDollars(approval.contestCosts.firstWorkerRecord) ?? "a fee"} to start one. After the selection window, anyone can release an equal share to each remaining submitter. With no submissions, you can approve a refund to the payer.${fromMain && !isZero(approval.contestCosts.registrationStake) ? " Your main balance can reuse this registration. Recovering its stake requires retiring the registration outside Market." : ""}`
+          : !reviewNote && seconds !== undefined && paidAloneWords(seconds)}
       </p>
   </>;
 }
@@ -505,9 +517,10 @@ let lastCardAnswer: { card: object | null; at: number } = { card: null, at: -Inf
  * shows at a time, and in Market the next card moves up. The second click of a double click, or a second
  * click as a slow answer lands, would then say yes to the next, different payment. So a card takes an
  * answer only once it has been on screen for a moment (`settled`, its buttons are off until then), and
- * not within that moment of another card's answer (`take` says no and nothing is sent).
+ * not within that moment of another card's answer (`take` says no and nothing is sent). For a card in a
+ * list only the moment counts in which the list last moved (`movedAt`).
  */
-export function useCardGuard(): { readonly settled: boolean; readonly take: () => boolean; readonly answered: () => void; readonly held: boolean } {
+export function useCardGuard(movedAt?: { readonly current: number }): { readonly settled: boolean; readonly take: () => boolean; readonly answered: () => void; readonly held: boolean } {
   const card = useRef<object>({}).current;
   const shownAt = useRef(Number.POSITIVE_INFINITY);
   const [settled, setSettled] = useState(false);
@@ -526,11 +539,16 @@ export function useCardGuard(): { readonly settled: boolean; readonly take: () =
   }, []);
   const take = useCallback((): boolean => {
     const now = performance.now();
-    if (now - shownAt.current < CARD_SETTLE_MS) { hold(CARD_SETTLE_MS - (now - shownAt.current)); return false; }
-    if (lastCardAnswer.card !== card && now - lastCardAnswer.at < CARD_SETTLE_MS) { hold(CARD_SETTLE_MS - (now - lastCardAnswer.at)); return false; }
+    const tooSoon = (since: number): boolean => {
+      const left = CARD_SETTLE_MS - (now - since);
+      if (left > 0) hold(left);
+      return left > 0;
+    };
+    if (movedAt) return !tooSoon(movedAt.current);
+    if (tooSoon(shownAt.current) || (lastCardAnswer.card !== card && tooSoon(lastCardAnswer.at))) return false;
     lastCardAnswer = { card, at: now };
     return true;
-  }, [card, hold]);
+  }, [card, hold, movedAt]);
   const answered = useCallback((): void => { lastCardAnswer = { card, at: performance.now() }; }, [card]);
   return { settled, take, answered, held };
 }
@@ -599,7 +617,7 @@ export function ApprovalCard({
         void marketCall("approvals.refresh", { approvalId: approval.id }).catch(failure =>
           setError(failure instanceof Error ? failure.message : "The quote could not be refreshed.")).finally(() => setBusy(null));
       }}>Refresh quote</button>}
-      {!approval.terms && <p className="market-muted">This quote came from an older wallet. Decline it and request a new quote.</p>}
+      {!approval.terms && <p className="market-muted">This quote came from an older version of AgenC. Decline it and request a new quote.</p>}
       <ActionError error={error} detail={detail} />
       <div className="market-actions">
         <button type="button" className="market-button market-button-primary market-purchase-decision"

@@ -43,11 +43,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
 
 const port = 20_000 + Math.floor(Math.random() * 20_000);
 const child = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, `--user-data-dir=${profile}`,
-  `--remote-debugging-port=${port}`, "--window-size=1440,960", "--no-sandbox", "--ozone-platform=headless"], {
+  `--remote-debugging-port=${port}`, "--window-size=1440,960", "--no-sandbox", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200"], {
   cwd: repo, stdio: "ignore", env: {
     HOME: root, PATH: `${bin}:/usr/bin:/bin`, LANG: "en_US.UTF-8", SHELL: "/bin/bash",
     AGENC_BIN: join(bin, "agenc"), AGENC_HOME: daemon, AGENC_DESKTOP_OUTSIDE_AGENTS: "1",
-    AGENC_DESKTOP_TIMELINE: timeline ? "1" : "0", ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+    AGENC_DESKTOP_TIMELINE: timeline ? "1" : "0", ELECTRON_DISABLE_SANDBOX: "1",
   },
 });
 const ended = once(child, "exit");

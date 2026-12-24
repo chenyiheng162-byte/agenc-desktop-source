@@ -1,13 +1,13 @@
-import { PurchaseRecovery } from "./PurchaseRecovery.js";
+import { PurchaseRecovery, PurchaseSetAside } from "./PurchaseRecovery.js";
 import { usePurchaseJournal } from "./purchaseJournal.js";
-import { usePostList } from "./ReadyToPost.js";
+import { PostedLine, usePostList } from "./ReadyToPost.js";
 import { Availability, ListingInquiry, type InquiryClient } from "./ListingInquiry.js";
 import { InquiryCheckout } from "./InquiryCheckout.js";
 import type { ListingAgreement } from "../../../../vendor/agenc-wallet/listing-exchange.js";
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import type { AgentView, JobView, WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import { matchesDisplayedHire, sameHireQuote } from "./displayedHire.js";
-import { MarketError, marketCall, marketDollars, timeAgo, useNow, whenMarketShown } from "../../market.js";
+import { besideTryAgain, MarketError, marketCall, marketDollars, timeAgo, useNow, whenMarketShown } from "../../market.js";
 import type { HireForm, PostRequestForm } from "./MarketHire.js";
 import { MarketTicker } from "./MarketTicker.js";
 import { ServiceSummary, ServiceDetails, ServiceMeta, categoryLabel, hireable } from "./ServiceDetails.js";
@@ -32,10 +32,11 @@ export interface ServiceBrowserProps {
   readonly postCost: WalletOverview["postCost"];
   /** A hire or a request went through: show the job. */
   readonly onHired: (job: JobView) => void;
+  readonly onJobs?: () => void;
   readonly refresh: () => void;
 }
 
-export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, walletScope, search, main, agents, chatAgentId, onHired, refresh, Hire, Post, inquiryFor, supportsListingAgreement }: ServiceBrowserProps & {
+export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, walletScope, search, main, agents, chatAgentId, onHired, onJobs, refresh, Hire, Post, inquiryFor, supportsListingAgreement }: ServiceBrowserProps & {
   Hire: ComponentType<Parameters<typeof HireForm>[0] & { listingAgreement?: ListingAgreement }>;
   supportsListingAgreement?: boolean;
   Post: typeof PostRequestForm;
@@ -68,7 +69,7 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
     journal.postMoved(saved);
     setPosting("");
   });
-  const hasPost = journal.hasPost || list.rows.length > 0 || !!list.pending;
+  const hasPost = journal.hasPost || list.rows.some(row => !row.posted) || !!list.pending;
   useEffect(() => {
     // A search can prefill the form once. After a decision only the saved
     // fields, if any, can open it again.
@@ -105,11 +106,12 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
   }
   return (
     <>
-      {journal.checks.map(check => <PurchaseRecovery key={check.id} id={check.id} check={check} shown={shown}
+      {journal.checks.map(check => <PurchaseSetAside key={check.id} check={check} shown={shown}
         scope={walletScope} finish={async job => {
           await journal.finishCheck(check.id);
           if (job) onHired(job);
         }} />)}
+      <PostedLine list={list} onJobs={onJobs} />
       <div className="market-hire-top">
         <div className="market-search">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
@@ -148,7 +150,7 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
           ? `Job costs start at about ${feeText} on top of the price. Review the full quote before you hire.`
           : "Review the price, fees and payment terms before hiring."}
       </p>
-      {journal.error && <p className="market-error" role="alert">{journal.error}
+      {journal.error && <p className="market-error" role="alert">{journal.retry ? besideTryAgain(journal.error) : journal.error}
         {journal.retry && <> <button type="button" className="market-link" onClick={journal.retry}>Try again</button></>}
       </p>}
       {posting !== null && journal.ready && (
@@ -161,7 +163,7 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
       )}
 
       {error !== null && (
-        <div className="market-warn" role="alert">{error} <button type="button" className="market-link" onClick={search.reload}>Try again</button></div>
+        <div className="market-warn" role="alert">{besideTryAgain(error)} <button type="button" className="market-link" onClick={search.reload}>Try again</button></div>
       )}
       {error !== null && services === null ? null : services === null ? (
         <ul className="market-services" aria-hidden="true">

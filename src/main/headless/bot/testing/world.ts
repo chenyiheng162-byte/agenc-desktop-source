@@ -17,6 +17,7 @@ import { USDC_MINT, parseUsdc } from "../../../../vendor/agenc-wallet/format.js"
 import type { MethodParams, WalletEvent } from "../../../../vendor/agenc-wallet/protocol.js";
 import type { ReviewAction } from "../../../../vendor/agenc-wallet/reviews.js";
 import { DEFAULT_SELLER_TERMS } from "../../../../vendor/agenc-wallet/seller-terms.js";
+import type { SignedTaskReview } from "../../../../vendor/agenc-wallet/task-review.js";
 import { connectWallet, type WalletClient } from "../../../../vendor/agenc-wallet/socket-client.js";
 import type { AgentView, ApprovalView, JobView } from "../../../../vendor/agenc-wallet/types.js";
 import { startLine } from "../background/service.js";
@@ -51,6 +52,8 @@ export interface MarketControls {
   /** Exactly so many lamports, also fewer than before. */
   setBalance(address: string, lamports: bigint): Promise<void>;
   fundUsdc(address: string, usdc: number): Promise<void>;
+  /** The USDC account of this wallet is gone, so what comes for it stays with the marketplace. */
+  loseUsdc(address: string): Promise<void>;
   /** Lamports. */
   balance(address: string): Promise<bigint>;
   /** Millionths. */
@@ -68,6 +71,10 @@ export interface MarketControls {
   disputeTurnDown(input: { task: string; providerAgent: string }): Promise<void>;
   /** A published delivery or file by its sha-256. */
   delivery(hash: string): Promise<Buffer | null>;
+  /** What buyers wrote about posted jobs for everybody to read. */
+  reviews(): Promise<SignedTaskReview[]>;
+  /** The site that keeps them does not answer so many times. */
+  siteAway(times: number): Promise<void>;
   /** Every transaction the chain took, the oldest first. */
   landed(): Promise<Landed[]>;
   /** How many landed transactions hold this step, for one wallet or all. */
@@ -255,6 +262,7 @@ export async function startWorld(options: { pollMs?: number; tickMs?: number; st
     fund: (address, sol) => world("fund", address, lamports(sol)),
     setBalance: (address, amount) => world("setBalance", address, amount),
     fundUsdc: (address, usdc) => world("fundUsdc", address, BigInt(Math.round(usdc * 1e6))),
+    loseUsdc: address => world("loseUsdc", address),
     balance: address => world("balance", address),
     usdc: address => world("usdc", address),
     advance: seconds => world("advance", seconds),
@@ -269,6 +277,8 @@ export async function startWorld(options: { pollMs?: number; tickMs?: number; st
     ruleOnTurnedDown: input => world("ruleOnTurnedDown", input),
     disputeTurnDown: input => world("disputeTurnDown", input),
     delivery: async hash => { const bytes = await world<Uint8Array | null>("delivery", hash); return bytes && Buffer.from(bytes); },
+    reviews: () => world("reviews"),
+    siteAway: times => world("siteAway", times),
     landed: () => world("landed"),
     count: async (step, who) => (await world<Landed[]>("landed")).filter(row => row.steps.includes(step) && (who === undefined || row.who === who)).length,
     cut: (on, who = "bot") => world("cut", on, who),

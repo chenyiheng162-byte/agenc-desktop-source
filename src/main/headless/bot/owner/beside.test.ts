@@ -23,7 +23,7 @@ describe.skipIf(worldMissing)("money beside the bot's wallet", () => {
     // Nothing lies there in a wallet that the chat made.
     expect(words(await show())).not.toContain("before the chat");
     expect(await status()).toEqual([]);
-    expect(told).toContain("Before it can work it needs about 0.05 SOL for the network");
+    expect(told).toContain("Before it can work it needs about 0.06 SOL for the network");
     main = (await look()).main.address;
     await world.market.fund(main, 0.1);
     await world.market.fundUsdc(main, 5);

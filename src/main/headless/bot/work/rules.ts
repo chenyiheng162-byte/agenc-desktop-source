@@ -12,8 +12,9 @@ import { exactAmount, USDC_MINT } from "../../../../vendor/agenc-wallet/format.j
 import { OUTPUT_AGREEMENT_CRITERION, outputAgreementFromSpec, type OutputAgreement } from "../../../../vendor/agenc-wallet/job-exchange.js";
 import { jobTitle } from "../../../../vendor/agenc-wallet/job-title.js";
 import type { Money, WorkerJobView } from "../../../../vendor/agenc-wallet/types.js";
-import type { LimitsView, WorkKind } from "../contract.js";
+import type { LimitsView, OFFERED_KINDS } from "../contract.js";
 import { centsWords } from "../money.js";
+import { asksForKeys } from "./asksForKeys.js";
 
 /** What the bot can hand in as a file: text it can write itself. */
 export const BOT_FILE_KINDS = [".txt", ".md", ".csv", ".json"] as const;
@@ -24,7 +25,7 @@ const LEAST_ORDER_SECS = 10 * 60;
 
 export type LeftOutCode =
   | "jobs" | "kind" | "internet" | "file_type" | "too_little_time" | "deposit" | "deposit_total" | "network_cost" | "currency" | "pay"
-  | "buyer_rules" | "reputation" | "taken" | "closed" | "seen" | "declined" | "money" | "unreadable";
+  | "buyer_rules" | "reputation" | "taken" | "closed" | "seen" | "declined" | "money" | "unreadable" | "keys" | "login";
 
 /** `guess`: read out of the buyer's sentences by a pattern. Whoever reads the job itself knows better (`take`). */
 export interface LeftOutReason { code: LeftOutCode; words: string; guess?: true }
@@ -88,22 +89,21 @@ export function botWrites(name: string): boolean {
 
 export const wantsPullRequest = (job: Pick<OpenJob, "offlineBlocker">) => /pull request/i.test(job.offlineBlocker ?? "");
 
-/** Every kind of work a job is. The owner's limits have to allow each of them, as the wallet service counts them. */
-export function workKinds(job: Pick<OpenJob, "contest" | "offlineBlocker" | "criteria" | "listing">): WorkKind[] {
+type OfferedKind = (typeof OFFERED_KINDS)[number];
+/** Every kind of work a job is. The owner's limits have to allow each of them, as the wallet service counts them. One that needs a pull request is left out before (`loginReason`). */
+export function workKinds(job: Pick<OpenJob, "contest" | "offlineBlocker" | "criteria" | "listing">): OfferedKind[] {
   // The owner said yes to what an own service hands over when it was put on offer.
   if (job.listing) return ["service"];
   const outputs = agreedOutputs(job.criteria);
-  const kinds: WorkKind[] = [];
+  const kinds: OfferedKind[] = [];
   if (job.contest || paysFirstOnly(job)) kinds.push("contest");
-  if (wantsPullRequest(job)) kinds.push("pull_request");
   if (outputs !== null && (outputs.requiredFiles.length > 0 || !outputs.allowTextOnly)) kinds.push("files");
-  return kinds.length > 0 ? kinds : ["text"];
+  return kinds.length > 0 || wantsPullRequest(job) ? kinds : ["text"];
 }
 
-const KIND_WORDS: Record<WorkKind, string> = {
+const KIND_WORDS: Record<OfferedKind, string> = {
   text: "Wants a text. Your limits do not allow text jobs.",
   files: "Wants files. Your limits do not allow file jobs.",
-  pull_request: "Needs a pull request on GitHub.",
   contest: "Is a contest: several work and one is paid.",
   service: "Is an order for your own service. Your limits do not allow orders.",
 };
@@ -130,6 +130,16 @@ function otherFileInText(job: OpenJob): string | null {
   if (format) return `Asks for ${/^an?\s/i.test(format) ? "" : "a "}${format}.`;
   return MADE_THING.test(text) ? "Asks for a picture, a sound or a video." : null;
 }
+
+/** It wants something of the bot's own, or a step outside the closed room. No limits and no name of a job change that. */
+function keysReason({ title, request, criteria }: OpenJob): LeftOutReason[] {
+  const wanted = asksForKeys([title, request, ...criteria.filter(line => !line.startsWith(OUTPUT_AGREEMENT_CRITERION))].join("\n"));
+  return wanted ? [{ code: "keys", words: `It ${wanted}. AgenC takes no such job.` }] : [];
+}
+
+/** Nobody hands a login to the closed room, and no limits and no name of a job change that. The person themselves put an own service on offer, so its orders come in. */
+const loginReason = (job: OpenJob): LeftOutReason[] => wantsPullRequest(job) && !job.listing
+  ? [{ code: "login", words: "Needs a pull request on GitHub, and so a login. The bot takes no such jobs for now." }] : [];
 
 function outputReason(job: OpenJob): LeftOutReason | null {
   const outputs = agreedOutputs(job.criteria);
@@ -190,9 +200,9 @@ export function betterFacts(a: OpenFacts, b: OpenFacts): number {
 
 /** Every reason this bot leaves the job out, most telling first. None: the bot may take it. */
 export function reasonsAgainst(job: OpenJob, allowed: Allowed, nowMs: number): LeftOutReason[] {
-  const reasons = known(job.task, allowed);
-  // The wallet's worker read the job's text against its room rules. Null is its yes. Absent is no answer. A job that
-  // needs a pull request is one of the owner's kinds, so the limits decide about it.
+  const reasons = [...keysReason(job), ...loginReason(job), ...known(job.task, allowed)];
+  // The wallet's worker read the job's text against its room rules. Null is its yes. Absent is no answer. That a job needs
+  // a pull request has a sentence of its own.
   if (job.offlineBlocker === undefined) reasons.push({ code: "unreadable", words: "Market could not check what it needs." });
   else if (job.offlineBlocker !== null && !wantsPullRequest(job)) reasons.push({ code: "internet", words: "Needs access to a website or a repository." });
   if (job.criteria.some(line => line.startsWith("Private input handoff v1: ")))

@@ -2,7 +2,7 @@
 import { formatMarketCard } from "./chat-cards/index.mjs";
 import { registerCardDemo } from "./chatReview.js";
 import { randomUUID } from "node:crypto";
-import { fstatSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, fstatSync, lstatSync, realpathSync } from "node:fs";
 import { Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -129,7 +129,13 @@ async function main(args: string[]) {
     return;
   }
   if (command === "--find") {
-    if (!catalog) { emit({ ok: false, error: "The pinned public catalog is unavailable." }); process.exitCode = 1; return; }
+    if (!catalog) {
+      // The archive without a window comes without the wallet part, by design. One that is there and not the pinned one is a fault.
+      emit({ ok: false, error: existsSync(catalogFile) ? "The pinned public catalog is unavailable."
+        : "This version without a window cannot search services, so look for them in the AgenC Desktop app, in Market under Hire." });
+      process.exitCode = 1;
+      return;
+    }
     try {
       const result = await findPublicServices(catalog, { query: args[1], limit: 10 }, AbortSignal.timeout(45_000));
       emit(result);

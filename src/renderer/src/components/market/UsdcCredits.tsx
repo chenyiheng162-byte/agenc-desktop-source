@@ -7,6 +7,8 @@ import { ActionError, useAction } from "./parts.js";
 import { TransferQuote } from "./TransferQuote.js";
 
 type Props = { overview: WalletOverview; refresh: () => void };
+/** A check that failed is made again by itself, a few times and ever later. */
+const AGAIN_MS: readonly number[] = [20_000, 60_000, 300_000];
 const sameCredit = (a: UsdcCredit, b: UsdcCredit) => a.task === b.task && a.recipient === b.recipient;
 
 function collectionError(cause: unknown) {
@@ -15,11 +17,12 @@ function collectionError(cause: unknown) {
   return cause;
 }
 
-/** Read on opening Home and explicit refresh only. Delisting USDC does not cancel old credits. */
+/** Read on opening Home and explicit refresh only, and again after a check that failed. Delisting USDC does not cancel old credits. */
 export function UsdcCredits({ overview, refresh }: Props) {
   const [rows, setRows] = useState<UsdcCredit[]>([]);
   const [error, setError] = useState("");
   const [load, reload] = useState(0);
+  const [again, lookAgain] = useState(0);
   const [reading, setReading] = useState(true);
   const [quote, setQuote] = useState<CreditQuote>();
   const [outcome, setOutcome] = useState<PaymentOutcome>();
@@ -42,7 +45,7 @@ export function UsdcCredits({ overview, refresh }: Props) {
       if (open) setError("Could not check USDC credits. Any credits shown may be out of date.");
     }).finally(() => { if (open) setReading(false); });
     return () => { open = false; };
-  }, [load]);
+  }, [load, again]);
 
   function review(row: UsdcCredit) {
     void action.run(async () => {
@@ -58,7 +61,7 @@ export function UsdcCredits({ overview, refresh }: Props) {
 
   function receipt(result: PaymentOutcome) {
     if (!quote || !matchesCollection(quote, result, outcome?.signature))
-      throw new Error("The wallet could not verify this receipt.");
+      throw new Error("Market could not verify this receipt.");
     setOutcome(result);
     setUncertain(false);
     if (result.state === "confirmed") setRows(current => current.filter(row => !sameCredit(row, quote)));
@@ -85,6 +88,13 @@ export function UsdcCredits({ overview, refresh }: Props) {
   const reviewing = !!quote && !outcome;
   const pending = outcome?.state === "pending";
   const busy = action.busy || reading || reviewing || pending;
+  // One refused read leaves no sentence standing until somebody presses.
+  const wait = error && !busy && !overview.offline ? AGAIN_MS[again] : undefined;
+  useEffect(() => {
+    if (wait === undefined) return;
+    const timer = setTimeout(() => lookAgain(n => n + 1), wait);
+    return () => clearTimeout(timer);
+  }, [wait]);
   return <section className="market-section" aria-label="USDC credits" style={{ overflowWrap: "anywhere" }}>
     <div className="market-section-head">
       {rows.length > 0 && <h3>USDC owed to you</h3>}

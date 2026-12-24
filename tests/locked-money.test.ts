@@ -89,7 +89,7 @@ describe("Market while the key to the money does not open", () => {
     expect(view.text()).toContain("It holds the balance 7Z9C…AGid and 2 agents.");
     expect(view.text()).toContain("moved aside on this computer, not deleted");
     // Nothing here can be backed up first while it is locked.
-    expect(view.text()).not.toContain("Back up this wallet first");
+    expect(view.text()).not.toContain("Back it up first");
   });
 
   it.each([

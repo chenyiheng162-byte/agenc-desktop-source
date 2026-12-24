@@ -35,7 +35,10 @@ it("offers the model choice before a fresh timeline chat and keeps the selected 
         window.agenc.providerStatus = async () => [
           { provider: 'grok', status: 'unavailable', usable: false, keyStatus: 'missing' },
           { provider: 'ollama', status: 'ready', usable: true },
+          { provider: 'deepseek', status: 'unusable', usable: false, keyEnvVar: 'DEEPSEEK_API_KEY' },
         ];
+        window.agenc.setProviderKey = async name => { calls.keys = [...calls.keys ?? [], name]; };
+        window.agenc.withheldProviderKeys = async () => [{ key: 'DEEPSEEK_API_KEY', providers: ['deepseek'], reason: 'saved', variable: 'DEEPSEEK_BASE_URL' }];
         window.agenc.probeLocalModels = async provider => ({ ok: provider === 'ollama', models: provider === 'ollama' ? ['fixture:7b'] : [] });
         window.agenc.outsideAgents = async () => ({
           enabled: true, agents: [
@@ -108,6 +111,17 @@ it("offers the model choice before a fresh timeline chat and keeps the selected 
           for (const label of ['Use a coding agent', 'Add an API key', 'Sign in with X', 'Use a local model']) {
             assert.ok(await js('return document.querySelector("' + modal + '").innerText.includes(' + JSON.stringify(label) + ')'));
           }
+          await click(modal + ' button', 'Add an API key');
+          await click(modal + ' button', 'DeepSeek');
+          await until('document.activeElement?.type === "password"', 'the field for the key');
+          await web.insertText('sk-invented');
+          await click(modal + ' button', 'Save and use');
+          await until('!!document.querySelector("' + modal + ' [role=alert]")', 'what stands in the way of the key');
+          assert.equal(await js('return document.querySelector("' + modal + ' [role=alert]").innerText'),
+            'DEEPSEEK_BASE_URL points this provider to another server, and keys saved in AgenC are not sent there. Unset DEEPSEEK_BASE_URL and restart AgenC to use this key.');
+          assert.deepEqual(await js('return window.calls.keys'), ['DEEPSEEK_API_KEY']);
+          await click(modal + ' button', 'Back');
+          await click(modal + ' button', 'Back');
           await click(modal + ' .model-choice-card:has(.model-choice-x)');
           await click(modal + ' button', 'Sign in with X');
           await until('typeof window.completeXSignIn === "function"', 'pending X sign-in');

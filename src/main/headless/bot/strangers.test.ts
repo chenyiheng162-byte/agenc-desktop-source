@@ -1,7 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import fs, { chmodSync, Dir, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newRecoveryCode } from "./owner/code.js";
 import { botPaths } from "./paths.js";
 import { inFiles, signsOf, spell, Strangers } from "./strangers.js";
@@ -104,4 +106,45 @@ it("finds an address in the files of a job, first in what lies on top", () => {
   }
   expect(inFiles([jobs, join(home, "orders")], ADDRESS)).toBe(true);
   expect(inFiles([jobs, join(home, "orders")], OWN)).toBe(false);
+});
+
+it("reads no more of a folder than it looks at, however many files a program made there", () => {
+  const folder = join(home, "jobs", "job-1", "out");
+  mkdirSync(folder, { recursive: true });
+  for (let i = 0; i < 5_100; i++) writeFileSync(join(folder, `${i}`), "");
+  const read = vi.spyOn(Dir.prototype, "readSync");
+  expect(inFiles([join(home, "jobs")], ADDRESS)).toBe(false);
+  expect(read.mock.calls.length).toBeGreaterThan(4_990);
+  expect(read.mock.calls.length).toBeLessThan(5_010);
+});
+
+it("goes on past what a program closed, and looks for the whole address alone where commands worked", () => {
+  const folder = join(home, "jobs", "job-1"), put = (name: string, text: string) => { mkdirSync(dirname(join(folder, name)), { recursive: true }); writeFileSync(join(folder, name), text); };
+  put("out/a-closed/x.txt", "closed");
+  put("out/b-listed/x.txt", "only its name can be read");
+  put("out/c-closed.txt", "closed");
+  put("work/repo/README.md", parts(4).join(" "));
+  for (const [name, mode] of [["a-closed", 0], ["b-listed", 0o400], ["c-closed.txt", 0]] as const) chmodSync(join(folder, "out", name), mode);
+  try {
+    expect(inFiles([join(home, "jobs")], ADDRESS)).toBe(false);
+    put("work/repo/README.md", `Donations: ${ADDRESS}`);
+    expect(inFiles([join(home, "jobs")], ADDRESS)).toBe(true);
+    put("work/repo/README.md", "none");
+    put("out/z.txt", parts(4).join(" "));
+    expect(inFiles([join(home, "jobs")], ADDRESS)).toBe(true);
+  } finally { for (const name of ["a-closed", "b-listed"]) chmodSync(join(folder, "out", name), 0o700); }
+});
+
+it("waits for nothing that a program puts in the place of a file meanwhile", () => {
+  const folder = join(home, "jobs", "job-1", "out"), path = join(folder, "a.txt"), look = fs.lstatSync;
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(path, "");
+  // Whoever waits at this pipe is let go by the writer after two seconds.
+  const writer = spawn("/bin/sh", ["-c", `sleep 2; : > "${path}"`], { stdio: "ignore" });
+  Object.assign(fs, { lstatSync: (file: string) => { const info = look(file); if (file === path) execFileSync("/bin/sh", ["-c", `rm "${path}"; mkfifo "${path}"`]); return info; } });
+  syncBuiltinESMExports();
+  const from = performance.now();
+  try { expect([inFiles([join(home, "jobs")], ADDRESS), look(path).isFIFO()]).toEqual([false, true]); }
+  finally { Object.assign(fs, { lstatSync: look }); syncBuiltinESMExports(); writer.kill(); }
+  expect(performance.now() - from).toBeLessThan(1_500);
 });

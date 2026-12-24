@@ -40,6 +40,9 @@ export interface Try {
   costs?: Amount[];
 }
 
+/** One delivery of a contest that gets the prize, and those that are turned down. */
+export interface Choice { winner?: string; out: string[] }
+
 /** A step that signs, by its name in the event store, from before it is sent until its end is known. */
 export interface Step {
   id: string;
@@ -101,6 +104,25 @@ export interface Order {
    * `last`: it does not go back any more, so the owner has to turn it down.
    */
   short?: { at: number; files: string; last?: true };
+  /** The stars it got. They are given once. */
+  rated?: number;
+  /** A contest: the ids of its deliveries in the order they came, each keeps its number, and how many can be chosen now. */
+  deliveries?: string[];
+  there?: number;
+  /** A yes to one of them, or to turning some down, that is being carried out: what the rest of its steps may cost in lamports, and whether the first one went out. */
+  choosing?: Choice & { most: string; begun?: true };
+  /** Changes were asked for, so what comes next is a new version. */
+  again?: true;
+  /** How often somebody took it and gave it back, as far as the chat knows. */
+  givenBack?: number;
+  /** The time of its state was over when the marketplace was read last, so it ends by itself. */
+  over?: true;
+  /** The newest notice about it, and the one that said how it ends because its time was over, with the time. */
+  news?: string;
+  ends?: string;
+  endsAt?: number;
+  /** The money did not come back by itself soon after that. So whoever asks hears that, and its end is told too. */
+  late?: true;
   /** Changes were asked for as often as the marketplace allows. This delivery can only be paid or turned down. */
   final?: true;
   /** The settlement is known but not announced yet: its receipt waits for the chain to be final. */
@@ -111,12 +133,14 @@ export interface Order {
   counting?: number;
 }
 
+export const isContest = ({ wish }: Order): boolean => wish.kind === "post" && wish.entries !== undefined;
 /** Nothing about it is open any more: no receipt, no step without an end, no deposit that is still out. */
 const settled = (order: Order): boolean => ENDED.has(order.state) && order.receipt !== "open" && order.op === undefined && order.counting === undefined;
 /** Ended orders kept with their text. Older ones are still in the wallet's own list. */
 const KEEP_ENDED = 200;
 
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export const digestOf = (...parts: unknown[]): string => digest(parts);
 export const wishDigest = (wish: Wish): string => digest(Object.entries(wish).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 /** A stable name in UUID form: the same input is the same purchase, also when this file was lost. */

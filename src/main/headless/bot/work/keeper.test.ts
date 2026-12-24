@@ -50,6 +50,24 @@ it("looks at the open jobs again after a check that failed while no bot was ther
   expect(lastScan(ctx)).toEqual({ at: 5_000, orders: false });
 });
 
+it("scans for orders alone when a bot waits for those, and never takes such a scan for all open jobs", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bot-keeper-"));
+  try {
+    const asked: object[] = [], ctx = { agentId: "bot", now: () => 5_000, log: () => {}, paths: { home: folder, jobs: join(folder, "jobs"), events: join(folder, "events.jsonl") },
+      wallet: { call: async (_method: string, { agentId: _agent, ...which }: { agentId: string }) => { asked.push(which); return { jobs: [], next: null, held: null, open: [] }; } } } as unknown as BotContext;
+    const keeper = new Keeper(ctx), orders = keeper.rest = await keeper.scan(ctx, true);
+    expect([asked, orders.orders]).toEqual([[{ facts: true, orders: true }], true]);
+    // What the last call did not get to is used once, by whoever wants the same.
+    expect(await keeper.scan(ctx, true)).toBe(orders);
+    keeper.rest = orders;
+    const all = keeper.rest = await keeper.scan(ctx);
+    expect([asked.slice(1), all.orders]).toEqual([[{ facts: true }], false]);
+    // The other way round it is in there.
+    expect(await keeper.scan(ctx, true)).toBe(all);
+    expect(asked).toHaveLength(2);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
 it("looks at a job again within the same call when only the look failed, and later when its text cannot be read from here", () => {
   // The wallet service's own words (agenc-worker, chosen.ts).
   const after = (code: string, message = "") => holds({ job: null, refused: { task: "", title: "", code, message } as never });
@@ -76,7 +94,8 @@ it("asks with the owner's connection again when the first check of a payout fail
     const ctx = { agentId: "bot", now: () => now, log: () => {}, paths: { jobs: join(folder, "jobs"), events: join(folder, "events.jsonl") },
       events: { add: () => ({}) }, notices: { add: () => {} }, asks: { list: () => [], find: () => undefined, close: () => {} },
       wallet: { call: async () => ({ jobs: [view()] }) },
-      reader: { call: async (_: string, { jobId }: { jobId: string }) => {
+      reader: { call: async (method: string, { jobId }: { jobId: string }) => {
+        if (method === "overview") return { agents: [{ id: "bot" }] };
         opened.push(jobId);
         if (busy) throw new WalletClientError("NETWORK", "The network could not be reached.");
         status = "paid";
@@ -98,19 +117,47 @@ it("asks with the owner's connection again when the first check of a payout fail
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
+it("knows what became of a delivered job only when the wallet service does, however fast that one answers", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bot-keeper-"));
+  vi.useFakeTimers();
+  try {
+    const task = "21nS9Wz9sUTQ6MkcYUtnN8aSfPA26xJJP7zqshfzCzqc", answers: object[] = [];
+    let asked = 0;
+    const ctx = { agentId: "bot", now: () => 1_800_000_000_000, log: () => {}, signal: new AbortController().signal, paths: { jobs: join(folder, "jobs"), events: join(folder, "events.jsonl") },
+      events: { add: () => ({}) }, notices: { add: () => {} }, asks: { list: () => [], find: () => undefined, close: () => {} }, alone: (_: string, run: () => Promise<unknown>) => run(),
+      wallet: { call: async () => { asked++; return { job: { id: `earn_bot_${task}`, task, title: "One sentence", ...answers.length > 1 ? answers.shift() : answers[0] } }; } } } as unknown as BotContext;
+    const keeper = new Keeper(ctx), row = { ...keeper.fresh(ctx, task, "One sentence", "open", "chat"), step: "delivered" as const };
+    const look = async (...now: object[]) => {
+      keeper.journal.put(row);
+      [asked, answers.length] = [0, 0];
+      answers.push(...now);
+      const known = keeper.lookAt(ctx, row);
+      await vi.advanceTimersByTimeAsync(20_000);
+      return [await known, asked];
+    };
+    const waits = { status: "delivered" }, behind = { ...waits, behind: true };
+    expect(await look(waits)).toEqual([true, 1]);
+    expect(await look(behind, behind, { status: "paid" })).toEqual([true, 3]);
+    expect(keeper.journal.ended()[0]).toMatchObject({ outcome: "Paid." });
+    const [known, times] = await look(behind) as [boolean, number];
+    expect([known, times > 10, keeper.journal.open().length]).toEqual([false, true, 1]);
+  } finally { vi.useRealTimers(); rmSync(folder, { recursive: true, force: true }); }
+});
+
 it("asks on for a delivered job while the wallet service still reads what its buyer did", async () => {
   const folder = mkdtempSync(join(tmpdir(), "bot-keeper-"));
   vi.useFakeTimers();
   try {
     const task = "21nS9Wz9sUTQ6MkcYUtnN8aSfPA26xJJP7zqshfzCzqc";
-    // The first answer comes after four seconds with what was known before, the read itself ends two seconds later.
-    let asked = 0, read = 0;
+    // The first answer comes after four seconds with what was known before, the read itself ends two seconds later. Until then the wallet service says that it is behind.
+    let asked = 0, read = 0, reads = false;
     const ctx = { agentId: "bot", now: () => 1_800_000_000_000, log: () => {}, signal: new AbortController().signal, paths: { jobs: join(folder, "jobs"), events: join(folder, "events.jsonl") },
       events: { add: () => ({}) }, notices: { add: () => {} }, asks: { list: () => [], find: () => undefined, close: () => {} },
       wallet: { call: async () => {
         const status = performance.now() >= read ? "paid" : "delivered";
+        if (asked === 0) reads = true;
         if (asked++ === 0) await new Promise(resolve => setTimeout(resolve, 4_000));
-        return { job: { id: `earn_bot_${task}`, task, title: "One sentence", status } };
+        return { job: { id: `earn_bot_${task}`, task, title: "One sentence", status, ...(reads && status === "delivered" && { behind: true }) } };
       } } } as unknown as BotContext;
     const keeper = new Keeper(ctx), row = { ...keeper.fresh(ctx, task, "One sentence", "open", "chat"), step: "delivered" as const };
     keeper.journal.put(row);
@@ -123,7 +170,7 @@ it("asks on for a delivered job while the wallet service still reads what its bu
     for (const [first, calls] of [[0, 12], [1, 1]] as const) {
       keeper.journal.put(row);
       read = Infinity;
-      asked = first;
+      [asked, reads] = [first, false];
       const quiet = keeper.lookAt(ctx, row);
       await vi.advanceTimersByTimeAsync(20_000);
       await quiet;

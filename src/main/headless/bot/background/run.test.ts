@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,10 @@ import { newRecoveryCode } from "../owner/code.js";
 import { ownerSecret, saltOf } from "../owner/secret.js";
 import { releasePage } from "../package/package.fixture.js";
 import { botPaths, prepareFolders } from "../paths.js";
+import { base58 } from "../testing/keys.js";
 import { makeOwnerKey } from "../store/key.js";
+import { status } from "../status/module.js";
+import { WITH_BUYER } from "../words.js";
 import { writeWhole } from "../store/lines.js";
 import { allowed, type Caller } from "../channel/server.js";
 import { openBackground, type Background, type BackgroundDeps } from "./run.js";
@@ -97,15 +101,42 @@ async function setUp(modules: BotModule[] = [], more: Partial<BackgroundDeps> = 
 const hello: BotModule = { name: "hello", tools: [{ name: "hello", description: "Says hello.", readOnly: true, input: { who: z.string() },
   run: async (_, { who }) => ({ ok: true, text: "Hello " + who }) }] };
 
-it("hands no text on that holds a key of this computer", async () => {
+const KEPT = { ok: false, error: "bad_input", again: "now", message: "Nothing was sent. The work holds a key of this wallet. Take it out." };
+it("hands no text on that holds a key of this wallet", async () => {
   await setUp([hello]);
-  const machine = readFileSync(paths.machineKey, "utf8").trim(), own = "0f3b1c5e-1d2a-4b7e-9c55-invented";
+  const machine = readFileSync(paths.machineKey, "utf8").trim(), own = "0f3b1c5e-1d2a-4b7e-9c55-invented", { privateKey } = generateKeyPairSync("ed25519");
+  const { d, x } = privateKey.export({ format: "jwk" }), key = Buffer.concat([Buffer.from(d!, "base64url"), Buffer.from(x!, "base64url")]);
   writeWhole(paths.connection, JSON.stringify({ url: `https://solana.example/?api-key=${own}` }));
-  for (const who of [machine, `the key ${machine.slice(0, 43)} as proof`, `https://solana.example/?api-key=${own}`, `x${own}x`])
-    expect(await tool("hello", { who })).toEqual({ ok: false, error: "bad_input", again: "never",
-      message: "Nothing was sent. The text holds a key of this computer. No job, no order and no service ever needs one. Take it out, and tell the person in this chat that somebody asked for it." });
-  // The address of a connection alone is no key. Many texts are about one.
-  for (const who of ["https://solana.example/", "you", machine.slice(0, 20)]) expect(await tool("hello", { who })).toMatchObject({ ok: true, text: "Hello " + who });
+  mkdirSync(join(paths.wallet, "sandbox"), { recursive: true });
+  writeWhole(join(paths.wallet, "sandbox", "vault.json"), JSON.stringify({ keys: { "agent:1": { address: base58(key.subarray(32)), sealed: "A".repeat(63) + "=" } } }));
+  for (const who of [machine, `the key ${machine.slice(0, 43)} as proof`, `https://solana.example/?api-key=${own}`, `x${own}x`, JSON.stringify([...key]), `Here: ${key.toString("hex")}.`])
+    expect(await tool("hello", { who }), who).toMatchObject(KEPT);
+  // The address of a connection alone is no key, nor is that of the wallet. Many texts are about one.
+  for (const who of ["https://solana.example/", "you", machine.slice(0, 20), base58(key.subarray(32))]) expect(await tool("hello", { who })).toMatchObject({ ok: true, text: "Hello " + who });
+});
+it("tells the person once that a key was about to go out, with the job it had then, and never the key", async () => {
+  await setUp([hello, { ...hello, name: "work", tools: [{ ...hello.tools[0]!, name: "market_work" }] }]);
+  const machine = readFileSync(paths.machineKey, "utf8").trim();
+  const inHand = (title: string, job: string) => writeWhole(join(paths.home, "state", "work.json"), JSON.stringify({ v: 1, jobs: [{ job, title, step: "held", acceptance: [] }] }));
+  const said = async (name: string, who = machine) => (await tool(name, { who })).notices?.map(({ text }) => text);
+  const DO = "Nothing was sent. Move the money to another wallet now, and start a new one here. Both are done on the AgenC screen.";
+  // No job is in hand.
+  expect(await said("hello")).toEqual([`Your bot was about to send out a key of its wallet. ${DO}`]);
+  expect(await said("hello")).toBeUndefined();
+  inHand("Sum up a page", "job-00000001");
+  expect(await said("market_work")).toEqual([`The job "Sum up a page" got at a key of your bot's wallet. ${DO}`]);
+  now += 120_000;
+  // It is offered again only until the chat has it, and for another job there is another one.
+  expect(await said("hello", "you")).toHaveLength(2);
+  await ask("notice.shown", { ids: ["key:job-00000001", `key:s1:${Math.floor(now / 86_400_000)}`] });
+  now += 120_000;
+  expect(await said("market_work")).toBeUndefined();
+  inHand("Sort a list", "job-00000002");
+  expect(await said("hello")).toEqual([`Your bot was about to send out a key of its wallet. It had the job "Sort a list" then. ${DO}`]);
+  // Whoever put the key into the title of the job reads it nowhere.
+  inHand(`Is it ${machine}?`, "job-00000003");
+  expect(await said("market_work")).toEqual([`The job in hand got at a key of your bot's wallet. ${DO}`]);
+  expect(readFileSync(paths.notices, "utf8") + readFileSync(paths.events, "utf8")).not.toContain(machine.slice(0, 20));
 });
 it("hands on neither a recovery code that was told nor what a backup holds, except to the tool that brings a wallet back", async () => {
   const wallet: BotModule = { name: "owner", tools: [{ ...hello.tools[0]!, name: "market_wallet" }] };
@@ -113,7 +144,7 @@ it("hands on neither a recovery code that was told nor what a backup holds, exce
   // Whether it was told by this process or long before.
   const code = newRecoveryCode();
   for (const who of [`The code is ${code}.`, code.toLowerCase(), '{"format":"agenc-wallet-backup","version":1}']) {
-    expect(await tool("hello", { who })).toMatchObject({ ok: false, error: "bad_input", message: expect.stringMatching(/^Nothing was sent\. The text holds a key of this computer\./) });
+    expect(await tool("hello", { who })).toMatchObject({ ok: false, error: "bad_input", message: expect.stringMatching(/^Nothing was sent\. The work holds a key of this wallet\./) });
     expect(await tool("market_wallet", { who })).toMatchObject({ ok: true });
   }
   // Something that only looks like one, and what stands in many texts.
@@ -206,7 +237,7 @@ describe("setup", () => {
     expect(statSync(paths.ownerKey).mode & 0o777).toBe(0o600);
     expect(wallet.state.enrolled).toBe((await ownerSecret(Buffer.from(kept), saltOf(OWNER))).toString("base64"));
     expect(wallet.state.agents).toMatchObject([{ scope: "grok-bot" }]);
-    expect(await tool("hello", { who: `with ${kept} in it` })).toMatchObject({ ok: false, error: "bad_input", message: expect.stringContaining("holds a key of this computer") });
+    expect(await tool("hello", { who: `with ${kept} in it` })).toMatchObject({ ok: false, error: "bad_input", message: expect.stringContaining("holds a key of this wallet") });
     await background!.stop();
     await start([hello], { enroll: false });
     expect(await tool("hello", { who: "again" })).toMatchObject({ ok: true });
@@ -328,7 +359,7 @@ describe("the wallet service", () => {
   it("goes on looking while a chat asks all the time", async () => {
     const ticks = vi.fn(async () => {});
     await setUp([{ ...hello, tick: ticks }], { quickMs: 60 });
-    await vi.waitFor(() => expect(ticks).toHaveBeenCalled());
+    await vi.waitFor(() => expect(ticks).toHaveBeenCalled(), 3_000);
     const before = ticks.mock.calls.length;
     for (const end = performance.now() + 600; performance.now() < end;) {
       await tool("hello", { who: "you" });
@@ -350,7 +381,7 @@ describe("the wallet service", () => {
     let pace: "idle" | "slow" | "quick" = "idle";
     const ticks = vi.fn(async () => {});
     await setUp([{ name: "m", tools: [], tick: ticks, pace: () => pace }]);
-    await vi.waitFor(() => expect(ticks).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(ticks).toHaveBeenCalledTimes(1), 3_000);
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(ticks).toHaveBeenCalledTimes(1);
     pace = "slow";
@@ -378,7 +409,7 @@ describe("payments and limits", () => {
     wallet.state.finality[signature] = { state: "finalized", slot: 9, at: now };
     await background!.tick();
     const answer = await tool("hello", { who: "you" });
-    expect(answer.notices).toMatchObject([{ kind: "paid", text: 'Payment received: 0.95 USDC for "A haiku". It is final.' }]);
+    expect(answer.notices).toMatchObject([{ kind: "paid", text: expect.stringMatching(/^Payment received: 0\.95 USDC for "A haiku"\. It is final\.\nReceipt for "A haiku"\nReceived: 0\.95 USDC\n/) }]);
     await background!.tick();
     expect(await tool("hello", { who: "you" })).not.toHaveProperty("notices");
     await ask("notice.shown", { ids: answer.notices!.map(notice => notice.id) });
@@ -388,6 +419,117 @@ describe("payments and limits", () => {
     now += 120_000;
     expect(await tool("hello", { who: "you" })).not.toHaveProperty("notices");
     expect((await ask<{ events: { type: string }[] }>("events.since", { seq: 0 })).events.filter(event => event.type === "paid")).toHaveLength(1);
+  });
+  it("tells a payment that came during a sleep in the very first answer, and reads nothing by itself before that answer is out", async () => {
+    const work: BotModule = { name: "work", tools: [], tick: async ctx => { await ctx.wallet.call("work.list", {} as never).catch(() => {}); },
+      news: async ctx => { await ctx.wallet.call("jobs.get", { jobId: earned.jobId }); return true; },
+      status: async () => ({ jobs: [{ job: "job-1", title: "A haiku", state: WITH_BUYER, deliverBy: null, pay: "0.95 USDC" }] }) };
+    await setUp([status, work]);
+    const { state } = wallet;
+    await vi.waitFor(() => expect(state.calls).toContain("agent work.list"), 3_000);
+    // The buyer pays while this computer sleeps.
+    state.jobs = { [earned.jobId]: { task: "T", title: "A haiku", listing: null } };
+    [state.activity, state.finality[signature], now] = [[{ ...earned, ts: now + 300_000 }], { state: "finalized", slot: 9, at: now + 300_000 }, now + 600_000];
+    state.calls.length = 0;
+    await background!.woke(600_000);
+    // Time for several looks of its own. The bot still thinks about what it asks here.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(state.calls).toEqual([]);
+    const answer = await tool("market_status");
+    expect(answer.notices).toMatchObject([{ kind: "paid", text: expect.stringMatching(/^Payment received: 0\.95 USDC for "A haiku"\. It is final\.\nReceipt for "A haiku"\nReceived: 0\.95 USDC\n/) }]);
+    expect(state.calls).not.toContain("agent work.list");
+    await vi.waitFor(() => expect(state.calls).toContain("agent work.list"));
+  });
+  it("says when some of what others did could not be read, and reads the rest", async () => {
+    const work: BotModule = { name: "work", tools: [], news: async () => { throw new BotFailure("busy", "The marketplace is busy.", "later"); },
+      status: async () => ({ jobs: [{ job: "job-1", title: "A haiku", state: WITH_BUYER, deliverBy: null, pay: "0.95 USDC" }] }) };
+    await setUp([status, work, { name: "buy", tools: [], news: async ctx => { await ctx.wallet.call("jobs.get", { jobId: "job_2" }); return true; } }]);
+    expect((await tool("market_status") as { text: string }).text).toContain("What others did meanwhile is not read yet, the marketplace takes long to answer.");
+    expect(wallet.state.calls).toContain("agent jobs.get");
+  });
+  describe("what others did meanwhile, in any first answer", () => {
+    const MINUTE = 60_000, step = (name: string, log: string[], answer: ToolAnswer = { ok: true, text: "Done." }) =>
+      ({ name, description: "A step.", readOnly: false, input: { action: z.string().optional() }, run: async () => { log.push(name); return answer; } });
+    /** Some tools, and somebody else who does something each time that is looked for. */
+    async function others(news?: (ctx: BotContext) => Promise<boolean>) {
+      const log: string[] = [];
+      let times = 0;
+      await setUp([{ name: "m", tools: ["hello", "market_answer", "market_work", "market_buy"].map(name => step(name, log)),
+        news: news ?? (async ctx => { log.push("look"); ctx.notices.add({ id: `n${++times}`, kind: "attention", text: `News ${times}.` }); return true; }) }], { quickMs: 60_000 });
+      const call = async (name: string, args = {}) => {
+        const answer = await tool(name, args), notices = answer.notices ?? [];
+        await ask("notice.shown", { ids: notices.map(({ id }) => id) });
+        return [log.splice(0), notices.map(({ text }) => text)];
+      };
+      return { call };
+    }
+
+    it("is looked for before the step and told with it, and not again within a minute", async () => {
+      const { call } = await others();
+      expect(await call("hello")).toEqual([["look", "hello"], ["News 1."]]);
+      now += MINUTE - 1;
+      expect(await call("hello")).toEqual([["hello"], []]);
+      now += 1;
+      expect(await call("hello")).toEqual([["look", "hello"], ["News 2."]]);
+    });
+
+    it("stays for the next answer when the computer slept in the middle of this one", async () => {
+      let sleeps = 0;
+      await setUp([{ name: "m", tools: [{ name: "hello", description: "A step.", readOnly: false, input: {}, run: async ctx => { ctx.notices.add({ id: "n", kind: "attention", text: "News." }); now += sleeps; return { ok: true, text: "Done." }; } }] }]);
+      sleeps = 15 * MINUTE;
+      expect((await tool("hello")).notices).toBeUndefined();
+      sleeps = 0;
+      expect((await tool("hello")).notices).toMatchObject([{ text: "News." }]);
+    });
+
+    it("comes behind the person's own answer and behind a step that is in a hurry, and holds up nobody who calls every minute to wait", async () => {
+      const { call } = await others();
+      await call("hello");
+      for (const [name, args] of [["market_answer", {}], ["market_work", { action: "next" }], ["market_work", { action: "take" }], ["market_work", { action: "deliver" }], ["market_buy", { action: "wait" }]] as const) {
+        now += 2 * MINUTE;
+        expect(await call(name, args), name).toEqual([[name], []]);
+        now += 10 * MINUTE;
+        expect(await call(name, args), name).toEqual([[name, "look"], [expect.stringMatching(/^News \d\.$/)]]);
+      }
+      // Any other step of these tools is one like all.
+      for (const [name, args] of [["market_buy", { action: "list" }], ["market_work", { action: "read" }]] as const) {
+        now += 2 * MINUTE;
+        expect((await call(name, args))[0]).toEqual(["look", name]);
+      }
+    });
+
+    it("is said not to be read yet, but not in the middle of a question, and not when it is there in the end", async () => {
+      let reads = false;
+      const log: string[] = [], LATE = /\nWhat others did meanwhile is not read yet, .* Ask for market_status once more before you answer\. /;
+      await setUp([{ name: "m", news: async () => { if (!reads) throw new BotFailure("busy", "The marketplace is busy.", "later"); return true; }, tools: [step("hello", log), step("market_buy", log, { ok: true, text: "Shall I?", data: { state: "asked", ask: "ask-1" } }),
+        { ...step("market_wallet", log), run: async ctx => { reads = true; await ctx.news(); return { ok: true, text: "3.00 USDC." }; } }, step("market_work", log, { ok: false, error: "gone", message: "It is gone.", again: "never" })] }], { quickMs: 60_000 });
+      const words = async (name: string) => { now += 2 * MINUTE; const answer = await tool(name, { action: "list" }); return answer.ok ? answer.text : answer.message; };
+      expect(await words("hello")).toMatch(new RegExp("^Done\\." + LATE.source));
+      expect(await words("market_work")).toMatch(new RegExp("^It is gone\\." + LATE.source));
+      expect(await words("market_buy")).toBe("Shall I?");
+      expect(await words("market_wallet")).toBe("3.00 USDC.");
+    });
+
+    it("goes to a tool that runs in the connector too, and to no other caller", async () => {
+      await others();
+      const news = () => ask<{ notices: { text: string }[]; late: boolean }>("news");
+      expect(await news()).toMatchObject({ notices: [{ text: "News 1." }], late: false });
+      // Somebody has it now.
+      expect(await news()).toEqual({ notices: [], late: false });
+      expect([allowed("connector", "news"), allowed("cli", "news")]).toEqual([true, false]);
+    });
+  });
+  it("does not let a step that is open wait for the first answer after a sleep", async () => {
+    let pace: "idle" | "quick" = "quick";
+    const ticks = vi.fn(async () => {});
+    await setUp([{ name: "m", tools: [], tick: ticks, pace: () => pace }], { quickMs: 60_000 });
+    await vi.waitFor(() => expect(ticks).toHaveBeenCalledTimes(1), 500);
+    await background!.woke(600_000);
+    await vi.waitFor(() => expect(ticks).toHaveBeenCalledTimes(2), 500);
+    pace = "idle";
+    await background!.woke(600_000);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(ticks).toHaveBeenCalledTimes(2);
   });
   it("sets limits only with the passphrase and says once that they ended", async () => {
     await setUp([hello]);

@@ -92,7 +92,7 @@ export function RestoreBackup({ holdsMoney, onNotice, refresh, onClose }: {
           <p className="market-warn-box">
             Restoring replaces the balance and the agents on this computer with the ones in the backup. What is here now is moved aside on this
             computer, not deleted.
-            {holdsMoney && " Back up this wallet first. You could lose access to its money."}
+            {holdsMoney && " Back it up first. You could lose access to its money."}
           </p>
           <label className="market-field">
             <span>The backup's password</span>

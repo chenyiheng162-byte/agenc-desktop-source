@@ -82,13 +82,13 @@ Object.assign(JOURNEYS,{
         c.write('/home/box/Downloads/'+name,bytes);
         const r=await c.run(['bash','-c',`set -e; f=~/Downloads/${name}; echo "${digest}  $f" | sha256sum -c; t=$(mktemp -d); tar -xzf $f -C $t agenc-market/setup.mjs; node $t/agenc-market/setup.mjs install-file $f ${digest}`],{timeout:240_000});
         say(c,r.out+r.err);
-        s.check(c.name,'Attach the verified file, send its message',[`AgenC ${version} is installed`,'Nothing was started and no connector was added.','AgenC Market','Command','/home/box/.local/bin/agenc-market'],r.out+r.err);
+        s.check(c.name,'Attach the verified file, send its message',[`AgenC ${version} is installed`,'To finish the install, add this connector now','AgenC Market','Command','/home/box/.local/bin/agenc-market'],r.out+r.err);
       }
       const check=await c.run([commandOf(c),'--check'],{timeout:120_000}),json=await c.run([commandOf(c),'--check','--json'],{timeout:120_000});
       say(c,check.out+check.err);
-      s.check(c.name,'Check AgenC. The program, the terminal, the displays and their sizes',['terminal',/display/i,/\d{3,4}\s*(?:x|by)\s*\d{3,4}/],check.out+check.err,{note:'exit code '+check.code});
+      s.check(c.name,'Check AgenC. Nothing about a screen as long as nobody asked for a passphrase',['Node.js','Local sockets','Everything AgenC needs works.'],check.out+check.err,{not:[/display|terminal/i],note:'exit code '+check.code});
       let fields=null;try{fields=JSON.parse(json.out);}catch{/* no JSON */}
-      s.check(c.name,'The same check as JSON',['{',/display/i],json.out,{note:fields?'JSON':'not JSON'});
+      s.check(c.name,'The same check as JSON',['{','"works":true'],json.out,{note:fields?'JSON':'not JSON'});
     }
     const agChat=p.bot(ag),peChat=p.bot(buyer);
     for(const b of [agChat,peChat]){
@@ -210,7 +210,7 @@ Object.assign(JOURNEYS,{
       }
       s.check('worker','The four trial values together',['Jobs: 1','for one job: 0.30 USDC','together: 0.30 USDC','Least pay for a job: 0.95 USDC'],o.picture());
       await o.pick('Kinds:');await o.see('answers in words');s.page('worker','kinds',o.picture());
-      s.check('worker','Kinds: answers in words and orders for its own services are on, the rest is off',['[x] answers in words','[x] orders for its own services','[ ] answers with files','[ ] pull requests on GitHub','[ ] contests'],o.picture());
+      s.check('worker','Kinds: answers in words and orders for its own services are on, the rest is off',['[x] answers in words','[x] orders for its own services','[ ] answers with files','[ ] contests'],o.picture());
       await o.pick('orders for its own services');await o.see('[ ] orders for its own services');
       s.check('worker','Only answers in words',['[x] answers in words','[ ] orders for its own services'],o.picture());
       await o.pick('Back');await o.see('Take no jobs');await o.pick('Back');await o.see('Allow this');

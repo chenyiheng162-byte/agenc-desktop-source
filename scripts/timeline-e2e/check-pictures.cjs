@@ -21,7 +21,10 @@ const guard = setTimeout(() => app.exit(1), 75000);
 app.whenReady().then(async () => {
   const window = new BrowserWindow({ width: 1080, height: 940, show: false, webPreferences: { sandbox: true, contextIsolation: true, offscreen: true, preload } });
   try {
-    require(join(directory, "ipc.cjs")).registerPictureViewerIpc();
+    const { mediaFiles, registerPictureViewerIpc } = require(join(directory, "ipc.cjs"));
+    // Only what belongs to a chat can be saved (mediaFiles.ts): this check's folder stands for one.
+    mediaFiles.addAppFolder(directory);
+    registerPictureViewerIpc();
     const saved = join(directory, "saved.png");
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: saved });
     protocol.handle("agenc-media", request => {

@@ -220,7 +220,7 @@ export function offerFigures(quote: EarnFundingQuote): CardFigures | null {
 }
 
 /** The card's name for the buyer's first cancellation or turn-down record (chatCardWords.ts IF_NEEDED_LABEL). */
-export const IF_NEEDED_LABEL = "First cancellation or turn-down, paid only if needed";
+export const IF_NEEDED_LABEL = "Only if you cancel or turn it down, the first time";
 
 /**
  * A hire's or a request's figures, exactly the open lines of its chat card
@@ -278,8 +278,8 @@ export function approvalFigures(given: ApprovalView, main?: boolean): CardFigure
     // (QA 0.1.21: "Moves $3.98" over lines that came to $2.50).
     const registration = contestRegistrationLines(approval).map(([label, money]) => lineOf(label, money)).filter(present);
     lines = [
-      lineOf("Deposit returned after cleanup", deposit),
-      lineOf("Rent kept by the marketplace", approval.retainedRent),
+      lineOf("Comes back when the job is over", deposit),
+      lineOf("Kept for the marketplace's records", approval.retainedRent),
       first ? { ...first, part: true as const } : null,
       ...registration,
       networkCents !== null && networkCents >= 1 ? lineOf("Network fees", network) : null,

@@ -22,6 +22,18 @@ it("waits for exact figures as long as they take, and asks for them once", async
   }
 });
 
+it("finds out anew whether anybody is there after a connection that failed", async () => {
+  let there = false;
+  const { talk: good } = slow(0);
+  const talk = new Talk(async () => {
+    if (!there) throw new BotFailure("failed", "AgenC cannot start now. The disk is full.", "later");
+    return { close() {}, call: (method: "status", params: Record<string, never>) => good.ask(method, params) } as unknown as BotClient;
+  }, 1_000);
+  await expect(talk.ask("status", {})).rejects.toThrow("The disk is full.");
+  there = true;
+  await expect(talk.ask("status", {})).resolves.toEqual({ quote: null });
+});
+
 it("does not wait that long for anything else", async () => {
   const { asked, talk } = slow(35_000);
   await expect(talk.ask("status", {})).rejects.toThrow("Stopped waiting");

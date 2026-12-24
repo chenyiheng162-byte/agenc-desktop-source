@@ -2,12 +2,12 @@
 // replaces the preview's in-memory read/quote methods, never the service.
 // review: the card a Review asks for opens under its row in "Waiting for you".
 module.exports = async function checkWorker({ review, js, place, untilText, panelText, clickText, capture, assert }) {
-  // The worker card's main button names its amount when there is one ("Take job for $0.90").
+  // The worker card's main button names its amount when there is one ("Take job, put down $0.90", "Submit result for $0.01").
   const clickWork = async (label) => {
     let ok = false;
     for (let i = 0; i < 20 && !ok; i++) {
       if (i > 0) await new Promise((resolve) => setTimeout(resolve, 100));
-      ok = await js(`const b=[...document.querySelectorAll('.market-approvals button')].find(x=>{const t=x.innerText.trim(); return (t===${JSON.stringify(label)} || t.startsWith(${JSON.stringify(label + ' for ')})) && !x.disabled && x.offsetParent!==null;}); if(!b) return false; b.click(); return true;`);
+      ok = await js(`const b=[...document.querySelectorAll('.market-approvals button')].find(x=>{const t=x.innerText.trim(); return (t===${JSON.stringify(label)} || t.startsWith(${JSON.stringify(label + ' for ')}) || t.startsWith(${JSON.stringify(label + ', put down ')})) && !x.disabled && x.offsetParent!==null;}); if(!b) return false; b.click(); return true;`);
     }
     assert.ok(ok, `no enabled worker button "${label}"`);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -120,11 +120,11 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   assert.equal(await asked(), '');
   await clickText('Review claim');
   await review();
-  await untilText("Taken from today's amount");
+  await untilText('Counts as spent today');
   const raw = () => js('return document.querySelector(".market-approvals").textContent;');
-  assert.match(await js('return document.querySelector(".market-approvals").innerText;'), /Deposit at risk\s+\$0.50/);
+  assert.match(await js('return document.querySelector(".market-approvals").innerText;'), /Deposit\s+\$0\.50/);
   const terms = await js('return document.querySelector(".market-approvals").innerText;');
-  for (const expected of ['Your agent to Job account', 'Net change for Your agent', 'Include the final criterion.', 'last call can cost more']) assert.ok(terms.includes(expected), expected);
+  for (const expected of ['Your agent to Job account', 'Leaves your agent now', 'Include the final criterion.', 'its last step can go a little over']) assert.ok(terms.includes(expected), expected);
   assert.ok(!/lamports|worker-address/.test(terms), 'raw amounts and addresses stay behind Details');
   assert.ok((await raw()).includes('worker-address to claim-address'), 'the addresses are under Details');
   assert.ok((await js('return document.querySelector(".market-approvals").innerHTML;')).includes('data-lamports="5000000"'), 'the exact figure stays in data-lamports');
@@ -134,7 +134,7 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   await clickText('Refresh jobs');
   // A job room has no internet: the person hands in what they did outside it, and the card shows it before their yes.
   await clickText('Write the delivery myself');
-  await untilText('Nothing is sent until you approve the submission.');
+  await untilText('Nothing is sent before your yes.');
   const jobs = '[aria-labelledby="market-jobs-title"]';
   assert.ok(await js(`const box = document.querySelector('${jobs} textarea').closest('label').parentElement;
     return [...box.querySelectorAll('button')].find(b => b.innerText.trim() === 'Review submission').disabled;`), 'nothing to hand in yet');
@@ -154,10 +154,10 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   await clickText('Refresh jobs');
   await clickText('Review release');
   await review();
-  await untilText('If the release lands after the return window');
+  await untilText('If it is given back too late');
   const release = await js('return document.querySelector(".market-approvals").innerText;');
   // The window in the person's own time and the parties as who they are; the addresses wait behind Details (real test 3).
-  for (const expected of ['If you give it back by ', 'pays the deposit to the buyer', 'Job account to Your agent',
+  for (const expected of ['Give it back by ', 'After that the buyer gets it, as if nothing had been delivered.', 'Job account to Your agent',
     'Job account to Buyer']) assert.ok(release.includes(expected), expected);
   assert.ok(!/worker-address|buyer-address|at or before|\d{4}-\d\d-\d\dT/.test(release), 'no address, UTC time or wallet notice on the release card');
   assert.ok((await raw()).includes('Buyer: buyer-address'), 'the buyer address is under Details');
@@ -193,17 +193,19 @@ module.exports = async function checkWorker({ review, js, place, untilText, pane
   await js('window.__expiredWorkerClaim();');
   await place('Jobs');
   await clickText('Refresh jobs');
-  await untilText('Review cleanup');
+  await untilText('Close overdue job');
   assert.ok(!(await js('return document.body.innerText;')).includes('Review submission'));
-  await clickText('Review cleanup');
+  await clickText('Close overdue job');
   await review();
-  await untilText('Close expired claim');
+  await panelText('Close overdue job for less than $0.01', '.market-approvals');
+  await untilText('Close an overdue job: Describe the garden');
   const cleanup = await js('return document.querySelector(".market-approvals").innerText;');
-  for (const text of ['Deposit recipient', 'Buyer', 'Job account to Your agent', 'Cleanup reward']) assert.ok(cleanup.includes(text), text);
+  for (const text of ['Deposit recipient', 'Buyer', 'Job account to Your agent', 'Reward for closing it',
+    'This job is over for your agent. Its deposit goes to the buyer. Closing it brings back the rest.']) assert.ok(cleanup.includes(text), text);
   for (const text of ['buyer-address', 'claim-address to worker-address']) assert.ok((await raw()).includes(text), text);
   assert.ok((await js('return document.querySelector(".market-approvals").innerHTML;')).includes('data-lamports="2299760"'));
   await capture('market-worker-expired-claim');
-  await clickWork('Close expired claim');
+  await clickWork('Close overdue job');
   await place('Jobs');
   await clickText('Refresh jobs');
   await untilText('Review claim');

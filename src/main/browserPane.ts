@@ -498,6 +498,8 @@ interface BrowserTab {
   readonly downloads: string[];
   agentActions: number;
   pendingNavigations: number;
+  /** The empty page of a new tab, while it loads. */
+  home?: Promise<void>;
   agentGrace?: ReturnType<typeof setTimeout>;
   loadPaint?: ReturnType<typeof setTimeout>;
   stopHiddenPaint?: () => void;
@@ -1220,7 +1222,10 @@ export class BrowserPane {
       };
     }
     this.#layoutTabs(view);
-    if (loadHome) void contents.loadURL(HOME_URL).catch(() => {});
+    if (loadHome) {
+      tab.home = contents.loadURL(HOME_URL).catch(() => {});
+      void tab.home.then(() => { tab.home = undefined; });
+    }
     return view;
   }
 
@@ -1496,6 +1501,9 @@ export class BrowserPane {
     }
     const load = async (): Promise<PageSnapshot> => {
       const user = tab.owner === null && !byAgent;
+      // An address that arrives while a new tab still loads its empty page can get lost: the tab stays empty, and Electron
+      // keeps a frame that is gone. So the empty page comes first. It takes a few hundredths of a second.
+      if (tab.home !== undefined) await Promise.race([tab.home, delay(2_000)]);
       // Only a path the person typed or picked can use the text view in this tab.
       const shown = user && localFiles === "any" && textView ? await textToShowAt(address) : null;
       if (shown !== null) {
@@ -1640,18 +1648,30 @@ export class BrowserPane {
   }
 
   async #snapshotOf(contents: WebContents): Promise<PageSnapshot> {
-    return (await contents.executeJavaScript(SNAPSHOT_SCRIPT, true)) as PageSnapshot;
+    return this.#inPage<PageSnapshot>(contents, SNAPSHOT_SCRIPT);
+  }
+
+  /**
+   * Run a script of this pane in the page. For a moment after a load Electron can still hold the frame the page has just
+   * left, and refuses before anything runs (0.1.39 on a slow computer). The frame in its place answers a moment later.
+   */
+  async #inPage<T>(contents: WebContents, script: string): Promise<T> {
+    for (let left = 20; ; left -= 1) {
+      try { return (await contents.executeJavaScript(script, true)) as T; }
+      catch (error) {
+        if (left === 0 || contents.isDestroyed() || !(error instanceof Error && error.message.includes(FRAME_LEFT))) throw error;
+        await delay(50);
+      }
+    }
   }
 
   async readText(maxChars = 8000, target?: BrowserTarget): Promise<string> {
     const view = this.#entryView(target);
-    const text = await this.#withAgentActivity(view, async () => (await view.webContents.executeJavaScript(
+    const text = await this.#withAgentActivity(view, () => this.#inPage<string>(view.webContents,
       `(() => {
         const main = document.querySelector('main,article') || document.body;
         return (main.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim();
-      })()`,
-      true,
-    )) as string);
+      })()`));
     return text.slice(0, maxChars);
   }
 
@@ -1714,8 +1734,8 @@ export class BrowserPane {
     if (view === undefined) throw new Error("Browser tab is no longer available.");
     for (let attempt = 0; attempt < 40; attempt += 1) {
       checkBrowserCancellation(signal);
-      const point = await withTimeout(contents.executeJavaScript(`(${RESOLVE_FN})(${JSON.stringify(ref)})`, true), Math.max(1, deadline - Date.now())) as
-        { x: number; y: number; viewportWidth: number; viewportHeight: number } | null;
+      const point = await withTimeout(this.#inPage<{ x: number; y: number; viewportWidth: number; viewportHeight: number } | null>(
+        contents, `(${RESOLVE_FN})(${JSON.stringify(ref)})`), Math.max(1, deadline - Date.now()));
       checkBrowserCancellation(signal);
       if (point === null) return null;
       const bounds = view.getBounds();
@@ -1821,14 +1841,12 @@ export class BrowserPane {
       if (options.text === undefined && options.selector === undefined) {
         if (!contents.isLoading()) return "page settled";
       } else {
-        const hit = (await contents.executeJavaScript(
+        const hit = await this.#inPage<boolean>(contents,
           `(() => {
             ${options.selector !== undefined ? `if (document.querySelector(${JSON.stringify(options.selector)})) return true;` : ""}
             ${options.text !== undefined ? `if ((document.body.innerText || "").includes(${JSON.stringify(options.text)})) return true;` : ""}
             return false;
-          })()`,
-          true,
-        )) as boolean;
+          })()`);
         if (hit) return "condition met";
       }
       await delay(400);
@@ -2220,6 +2238,9 @@ export class BrowserPane {
     }
   }
 }
+
+/** What Electron says when a script was meant for a frame that is no longer there. Nothing has run then. */
+const FRAME_LEFT = "Render frame was disposed before WebFrameMain could be accessed";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

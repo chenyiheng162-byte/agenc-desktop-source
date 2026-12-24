@@ -9,7 +9,7 @@ import {join} from 'node:path';
 /** Names a computer can look up, with an address that looks public. Nothing is ever sent there. */
 export const HOSTS=[
   'api.mainnet-beta.solana.com','agenc.ag','attest.agenc.ag','marketplace.agenc.tech','id.agenc.ag',
-  'hppmdbethfb8gze5.public.blob.vercel-storage.com','hermes.pyth.network',
+  'hppmdbethfb8gze5.public.blob.vercel-storage.com','hermes.pyth.network','registry.npmjs.org',
 ].map((name,i)=>({name,ip:`76.76.21.${10+i}`}));
 
 /** A certificate authority that only this bench knows, made fresh for every bench. */

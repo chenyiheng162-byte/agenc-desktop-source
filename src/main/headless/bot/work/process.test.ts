@@ -8,6 +8,7 @@ import { keepHome, markRestored } from "../owner/testing/restored.js";
 import { prepareFolders } from "../paths.js";
 import { killProcesses, openChat, runBot, type Chat } from "../testing/bot.js";
 import { eventually, sampleLimits, startWorld, worldMissing, type BotHome, type Party, type World } from "../testing/world.js";
+import { firstLine } from "../testing/words.js";
 
 let world: World | undefined;
 afterEach(async () => { killProcesses(); await world?.close(); world = undefined; }, 40_000);
@@ -15,7 +16,7 @@ afterEach(async () => { killProcesses(); await world?.close(); world = undefined
 /** A bot after setup, registered and with limits. Nothing runs. */
 async function ready(): Promise<{ home: BotHome; buyer: Party }> {
   world = await startWorld();
-  const [buyer, home] = await Promise.all([world.party("buyer", { sol: 3, usdc: 50 }), world.enrolledHome({ sol: 1, usdc: 5 })]);
+  const [buyer, home] = await Promise.all([world.party("buyer", { sol: 3, usdc: 50 }), world.enrolledHome({ sol: 0.4, usdc: 5 })]);
   const run = await runBot(world, home);
   await run.ask("limits.set", { limits: sampleLimits(world.now()), secret: home.secret });
   const asked = await run.ask("tool.call", { name: "market_work", args: { action: "next" }, session: "setup", call: "1" });
@@ -116,7 +117,7 @@ describe.skipIf(worldMissing)("a computer that was replaced", () => {
     await delay(2_000);
     await hear();
     // The yes of the beginning may come again: it depends on the second of the copy whether that had been told by then.
-    expect(told.filter(text => !text.startsWith("You said yes: "))).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
+    expect(told.filter(text => !text.startsWith("You said yes: ")).map(firstLine)).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
     expect(await world!.market.count("SubmitTaskResult", "bot")).toBe(1);
     await chat.close();
   }, 200_000);
@@ -126,7 +127,7 @@ describe.skipIf(worldMissing).each([["a copy of its files", false], ["a backup",
   it("keeps that registration, pays for none, and has its job in hand again after one yes", async () => {
     world = await startWorld();
     const { market } = world;
-    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 3, usdc: 50 }), world.enrolledHome({ sol: 1, usdc: 5 })]);
+    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 3, usdc: 50 }), world.enrolledHome({ sol: 0.4, usdc: 5 })]);
     // As most people do it: the copy first, then the yes and the first job.
     const back = keepHome(home, join(world.dir, "earlier"));
     let run = await runBot(world, home), calls = 0;
@@ -193,7 +194,7 @@ describe.skipIf(worldMissing)("K: kill -9", () => {
     }, "the receipt", 40_000);
     await delay(2_000);
     told.push(...((await chat.tool("market_status")).notices ?? []).filter(notice => notice.kind === "paid").map(notice => notice.text));
-    expect(told).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
+    expect(told.map(firstLine)).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
     for (const step of ["ClaimTaskWithJobSpec", "SubmitTaskResult"]) expect(await world!.market.count(step, "bot"), step).toBe(1);
     await chat.close();
   }, 150_000);

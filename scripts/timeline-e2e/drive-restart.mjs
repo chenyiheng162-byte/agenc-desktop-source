@@ -39,7 +39,7 @@ const nodeBin = dirname(process.execPath);
 const env = { HOME: home, USER: "tester", LOGNAME: "tester", LANG: "C.UTF-8", SHELL: "/bin/bash",
   PATH: `${nodeBin}:/usr/local/bin:/usr/bin:/bin`, AGENC_HOME: core, AGENC_BIN: bin,
   DEEPSEEK_API_KEY: "via-recorder", DEEPSEEK_BASE_URL: process.env.E2E_PROXY_URL,
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
   AGENC_WALLET_SERVICE: join(root, "absent.mjs"), AGENC_DESKTOP_TURN_RECORD: join(root, "turns.jsonl") };
 const port = Number(process.env.E2E_PORT ?? 9332);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,7 +79,7 @@ async function shot(name) {
 async function launch(timeline) {
   await until(() => spawnSync("/usr/bin/python3", ["-I", "-c", `import socket; s=socket.socket(); s.bind(('127.0.0.1',${port})); s.close()`], { stdio: "ignore" }).status === 0, "debug port", 90000);
   app = spawn(join(repo, "node_modules/electron/dist/electron"),
-    [repo, "--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--window-size=1480,1050",
+    [repo, "--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1480,1050",
       `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`],
     { cwd: repo, env: { ...env, ...(timeline ? { AGENC_DESKTOP_TIMELINE: "1" } : {}) }, stdio: ["ignore", log, log] });
   evidence.apps.push(app.pid);

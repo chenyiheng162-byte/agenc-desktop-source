@@ -33,9 +33,11 @@ describe.skipIf(worldMissing)("a tap for money out", () => {
       await wait(ms);
       await run.kill();
       run = await runBot(world, home);
-      let said = waitMs < 1_000 ? await eventually(async () => (await told(chat)).find(text => text.startsWith("On the card")), "the word about it", 60_000) : wordsOf(await answered);
-      // On a busy computer the call can be over before the new background part knows the end. Then a later answer says it.
-      if (said.includes(" is being carried out now.")) said = await eventually(async () => (await told(chat)).at(-1), "the word about the end", 60_000);
+      // Each word is told once, and the end can come before the word about the card.
+      const heard: string[] = [], hears = async (test: (text: string) => boolean) => { heard.push(...await told(chat)); return heard.filter(test).at(-1); };
+      let said = waitMs < 1_000 ? await eventually(() => hears(text => text.startsWith("On the card")), "the word about it", 60_000) : wordsOf(await answered);
+      // On a busy computer the call can be over before the new background part knows the end. Then another answer says it.
+      if (said.includes(" is being carried out now.")) said = await eventually(() => hears(text => !text.includes(" is being carried out now.")), "the word about the end", 60_000);
       const gone = await world.market.usdc(to) - before;
       expect(said, `${ms} ms`).toMatch(gone === 0n ? /Nothing was sent\.$/ : new RegExp(`${amount.replace(".", "\\.")} USDC went out to `));
       expect(gone === 0n || gone === BigInt(round + 1) * 1_000_000n, `${ms} ms: ${gone}`).toBe(true);

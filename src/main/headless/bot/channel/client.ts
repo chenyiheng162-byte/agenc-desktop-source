@@ -24,6 +24,9 @@ async function link(paths: BotPaths): Promise<Link | null> {
   }
 }
 
+/** The background part ended while a call was with it, such as for an update or because another wallet took its place. */
+export const STOPPED = "AgenC stopped in the middle of this. Ask for the status.";
+
 function failure(e: unknown): BotFailure {
   const { error, message, again, data } = (e ?? {}) as { error?: ErrorWord; message?: string; again?: Again; data?: Record<string, unknown> };
   return new BotFailure(ERROR_WORDS.includes(error!) ? error! : "failed", message ?? "AgenC gave no reason.", again ?? "never", data);
@@ -41,7 +44,7 @@ export async function connectBot(paths: BotPaths, as: ClientRole, helloMs = 5_00
   line.onEnd(() => {
     over = true;
     // The step may have been sent before the end.
-    for (const call of waiting.values()) call.reject(new BotFailure("unknown_outcome", "AgenC stopped in the middle of this. Ask for the status.", "later"));
+    for (const call of waiting.values()) call.reject(new BotFailure("unknown_outcome", STOPPED, "later"));
     waiting.clear();
     end();
   });

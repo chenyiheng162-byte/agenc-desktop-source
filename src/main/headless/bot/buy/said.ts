@@ -17,7 +17,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^The quote expired before funding\./, "The offer ran out before anything was sent. Nothing was spent."],
 ];
 /** A sentence that only sends the reader to a page of AgenC Desktop, or asks for something that is done here in another way. */
-const ELSEWHERE = /\b(?:[Oo]n|[Ii]n|[Oo]pen|[Rr]efresh) (?:the )?(?:Market|Home|Jobs|Settings|Notifications|Waiting for you)\b|\b(?:[Gg]et|[Rr]equest|[Rr]eview) a (?:new|fresh) (?:hire |contest )?quote\b|\bapprove this quote again\b|\bAdd money and approve\b/;
+const ELSEWHERE = /\b(?:[Oo]n|[Ii]n|[Oo]pen|[Rr]efresh) (?:the )?(?:Market|Home|Jobs|Settings|Notifications|Waiting for you)\b(?!')|\b(?:[Gg]et|[Rr]equest|[Rr]eview) a (?:new|fresh) (?:hire |contest )?quote\b|\bapprove this quote again\b|\bAdd money and approve\b/;
 
 /** The one sentence that names a service. Its provider chose the name, so it is no part of ours. The bot knows which one it asked for. */
 const NAMED = /(\byour earlier hire of it) \(.*\)(?= is not finished\b)/;

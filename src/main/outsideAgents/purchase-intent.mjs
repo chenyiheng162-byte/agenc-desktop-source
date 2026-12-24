@@ -90,11 +90,11 @@ export async function forwardPurchaseIntent(input) {
   const operationId = purchaseIntent(input);
   try {
     const existing = await input.lookup(operationId);
-    if (existing === undefined) throw new Error("The wallet did not answer the operation lookup.");
+    if (existing === undefined) throw new Error("Market did not answer the operation lookup.");
     const outcome = existing === null ? await input.dispatch(operationId) : existing;
     return { operationId, outcome };
   } catch (cause) {
-    throw Object.assign(new Error(`Check operation ${operationId} for its wallet outcome.`, { cause }), { operationId });
+    throw Object.assign(new Error(`Check the outcome of operation ${operationId} in Market.`, { cause }), { operationId });
   }
 }
 
@@ -107,7 +107,7 @@ export function bindSellerQuote(input, seller, quoteId) {
   const id = purchaseIntent(input);
   const saved = keep(input.directory, "seller-" + id, { operationId: id, network: input.scope.network, seller, quoteId });
   if (saved.network !== input.scope.network || saved.seller !== seller || saved.quoteId !== quoteId || saved.operationId !== id)
-    throw new Error("This seller operation already has a funding quote. Check its wallet receipt.");
+    throw new Error("This seller operation already has a funding quote. Check its receipt in Market.");
   return saved;
 }
 

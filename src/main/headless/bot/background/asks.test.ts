@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { WalletClientError } from "../../../../vendor/agenc-wallet/socket-client.js";
-import { BotFailure, NoAnswer, type AskHandler, type BotContext, type BotModule } from "../contract.js";
+import { BotFailure, NoAnswer, type Ask, type AskHandler, type AskKind, type BotContext, type BotModule } from "../contract.js";
 import { openAsks } from "../store/asks.js";
 import { askDesk } from "./asks.js";
 
@@ -54,6 +54,13 @@ function held(kind: "pay" | "register" = "pay") {
   const { id } = book.open({ kind, subject: "order-1@1", title: "Pay 1.00 USDC", reason: "", by: "chat", data: null });
   return { book, desk, ctx, id, gate, answers, said, sent, end: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+it("says nothing of a question about a delivery whose time is over: what follows from that is said with the order", () => {
+  const t = held(), ended = (kind: AskKind) => t.desk.said({ kind, state: "expired", title: "Haiku", outcome: "Nobody answered in time. Nothing was sent." } as Ask);
+  expect((["pay", "changes", "turn_down"] as const).map(ended)).toEqual([null, null, null]);
+  expect(ended("claim")).toBe('You did not answer in time: "Haiku". Nobody answered in time. Nothing was sent.');
+  t.end();
+});
 
 it("sends nothing for a request that was answered or replaced while the passphrase was checked", async () => {
   for (const [what, state] of [["a no", "declined"], ["another wish", "replaced"], ["its time", "expired"]] as const) {

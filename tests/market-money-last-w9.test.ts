@@ -1,7 +1,7 @@
 /**
  * Real test 8: Market's own approval card and the Hire tab's quote counted the
  * buyer's first cancellation or turn-down record ($0.18, paid only if needed)
- * in "Together" and "From your main balance" ($1.60 shown, $1.42 moved), and
+ * in the total "From your main balance" ($1.60 shown, $1.42 moved), and
  * the hire form showed SOL figures, the provider's full address and raw
  * seconds in the open.
  */
@@ -31,23 +31,21 @@ function post(): ApprovalView {
 }
 
 describe("Market's approval card counts what moves", () => {
-  it("leaves the first cancellation or turn-down record out of Together and the main balance, after them", () => {
+  it("leaves the first cancellation or turn-down record out of the total, after it", () => {
     const shown = text(renderToStaticMarkup(createElement(JobQuoteDetails, { approval: post() })));
-    expect(shown).toMatch(/Together \$1\.42/);
-    expect(shown).toMatch(/From your main balance \$1\.42 First cancellation or turn-down, paid only if needed \$0\.18/);
+    expect(shown).toMatch(/From your main balance \$1\.42 Only if you cancel or turn it down, the first time \$0\.18/);
     expect(shown).not.toMatch(/\$1\.60/);
   });
 });
 
 describe("the hire form in dollars and words", () => {
-  it("shows the hire's exact terms in dollars, with SOL and the operator's address behind Details", () => {
+  it("keeps the hire's exact terms and the operator's address behind Details", () => {
     const quote = { listingVersion: 3, price: usd("0.5", "5000000"), operator: "Op1111111111111111111111111111111111111111",
       operatorFeeBps: 0, operatorFee: usd("0", "0"), marketplaceFeeBps: 500, maximumMarketplaceFee: usd("0.025", "250000"),
       minimumSellerNet: usd("0.475", "4750000"), minimumSellerNetIfOperatorCannotReceive: usd("0.475", "4750000") } as unknown as HirePayoutQuote;
-    const html = renderToStaticMarkup(createElement(HirePayout, { quote }));
-    expect(open(html)).toContain("Exact price $0.50");
-    expect(open(html)).not.toMatch(/SOL|Op1111/);
-    expect(text(html)).toContain("0.005 SOL");
+    const html = renderToStaticMarkup(createElement(JobQuoteDetails, { approval: { ...post(), terms: { reviewWindowSecs: 86_400, hire: quote } } as unknown as ApprovalView }));
+    expect(open(html)).not.toMatch(/SOL|Op1111|Exact price|Listing version/);
+    expect(text(html)).toContain("Exact price 0.005 SOL");
     expect(text(html)).toContain("Op1111111111111111111111111111111111111111");
   });
 

@@ -5,34 +5,31 @@ import { inRun, offerRoutine, routineRuns, runGoesOn } from "./routine.js";
 
 const HOUR = 3_600_000;
 function computer(name: string) {
-  const known = new Set<string>(), clock = { now: Date.UTC(2026, 11, 22, 13, 20) };
-  const events = { has: (key: string) => known.has(key), add: (key: string) => { known.add(key); } };
+  const rows: { key: string; type: string }[] = [], clock = { now: Date.UTC(2026, 11, 22, 13, 20) }, has = (key: string) => rows.some(row => row.key === key);
+  const events = { has, add: (key: string, body: { type: string }) => { if (!has(key)) rows.push({ key, ...body }); }, last: (type: string) => rows.filter(row => row.type === type).reverse() };
   return { clock, ctx: { paths: { home: name }, now: () => clock.now, events } as unknown as BotContext };
 }
 
-it("asks once, in all answers of the turn in which it began, and again after two days", () => {
-  const { ctx, clock } = computer("one"), ask = (chat: string, turn?: boolean) => offerRoutine(ctx, chat, "whether it is paid", turn);
-  expect(ask("a")).toMatch(/^\n.* Shall I set up a routine that looks every 2 hours whether it is paid\? /);
-  clock.now += 40_000;
-  expect(ask("a")).not.toBe("");
-  // Whoever asks how it stands does not hear it a second time, and another conversation does not at all.
-  expect(ask("a", false)).toBe("");
-  expect(ask("b")).toBe("");
-  clock.now += 20 * HOUR;
-  expect(ask("a")).toBe("");
-  clock.now += 48 * HOUR;
-  expect(ask("b", false)).not.toBe("");
+it("asks once for each bot, in one sentence, and never again whatever the answer was", () => {
+  const { ctx, clock } = computer("one"), ask = (chat: string) => offerRoutine(ctx, chat);
+  expect(ask("a")).toMatch(/^\nAsk the person this in your answer: [^.?]* so shall I set up a routine that looks every 2 hours and tells you what is new\?$/);
+  for (const later of [0, 40_000, 20 * HOUR, 72 * HOUR, 400 * 24 * HOUR]) {
+    clock.now += later;
+    expect([ask("a"), ask("b")]).toEqual(["", ""]);
+  }
+  // Another computer is another bot.
+  expect(offerRoutine(computer("another").ctx, "a")).not.toBe("");
 });
 
 it("never asks in a run of a routine, and nowhere while one runs", () => {
   const { ctx, clock } = computer("two");
   routineRuns(ctx, "run");
-  expect(offerRoutine(ctx, "run", "whether it is paid")).toBe("");
-  expect(offerRoutine(ctx, "a", "whether somebody delivered")).toBe("");
+  expect(offerRoutine(ctx, "run")).toBe("");
+  expect(offerRoutine(ctx, "a")).toBe("");
   // The routine was deleted. The conversation that was one of its runs stays one.
   clock.now += 72 * HOUR;
-  expect(offerRoutine(ctx, "run", "whether it is paid")).toBe("");
-  expect(offerRoutine(ctx, "a", "whether somebody delivered")).not.toBe("");
+  expect(offerRoutine(ctx, "run")).toBe("");
+  expect(offerRoutine(ctx, "a")).not.toBe("");
 });
 
 it("is over twenty seconds after its last call, and with a job in hand not before that is handed in", () => {
@@ -59,6 +56,16 @@ it("is over twenty seconds after its last call, and with a job in hand not befor
   routineRuns(ctx, "chat");
   runGoesOn(ctx, "chat", { state: "yours", job: "job-2", round: 0 });
   expect([after(599), after(1)]).toEqual([true, false]);
+});
+
+it("goes on through calls that take long, and ends when nobody called for twenty seconds", () => {
+  const { ctx, clock } = computer("five"), call = (after: number, takes: number) => { clock.now += after * 1_000; const begun = clock.now; clock.now += takes * 1_000; runGoesOn(ctx, "chat", { state: "running" }, begun); return inRun(ctx, "chat"); };
+  routineRuns(ctx, "chat");
+  // A command of ten minutes, which each call waits for as long as it can.
+  for (let calls = 0; calls < 16; calls++) expect(call(3, 38), String(calls)).toBe(true);
+  expect([call(19, 1), call(20, 38)]).toEqual([true, false]);
+  // The person writes later. Nothing brings the run back.
+  expect(call(60, 1)).toBe(false);
 });
 
 it("is held up by a job only while that is new: one that takes a day leaves the person their yes after every later run", () => {

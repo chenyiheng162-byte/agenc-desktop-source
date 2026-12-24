@@ -3,28 +3,15 @@
  * decides. There is no unlocked state. The secret made from it goes into the
  * calls of this one yes and is cleared before the next page appears.
  */
-import { BotFailure, type BotConfig } from "../contract.js";
+import { BotFailure } from "../contract.js";
+import { why, type App } from "./app.js";
 import { afterChange } from "./bar.js";
-import type { Home } from "./home.js";
-import type { SetupTools } from "./setup.js";
-import type { Body, Status, Ui } from "./pages.js";
+import type { Body } from "./pages.js";
 import { askPassphrase } from "./passphrase.js";
 import { ownerSecret } from "./secret.js";
-import type { Talk } from "./talk.js";
 import { span } from "./text.js";
 
-/** What every page of a set up wallet works with. */
-export interface App {
-  readonly ui: Ui;
-  readonly home: Home;
-  readonly talk: Talk;
-  readonly now: () => number;
-  readonly log: (line: string) => void;
-  /** For another wallet in the place of this one. */
-  readonly replace: SetupTools;
-  config: BotConfig;
-  status: Status;
-}
+export { why, type App };
 
 /** A page that is left alone this long ends. Nothing on it is sent. */
 export const PAGE_IDLE_MS = 10 * 60_000;
@@ -33,16 +20,6 @@ export const WRONG = "That is not your passphrase. Nothing was sent. Mind capita
 
 /** The background part checks the passphrase before it does anything else with it, and marks this one refusal. */
 export const wrongPassphrase = (error: unknown): boolean => error instanceof BotFailure && error.data?.passphrase === true;
-
-/** The wallet service words it for AgenC Desktop, where the owner's wallet is the main balance. */
-const here = (message: string): string => message.replace(/\b(Your|The|your|the) main balance\b/g, (_all, first: string) => /^[YT]/.test(first) ? "Your wallet" : "your wallet");
-
-/** What went wrong, in words for the screen. The parts of this program pass sentences that are safe to show. */
-export function why(app: Pick<App, "log">, error: unknown): string {
-  if (error instanceof BotFailure) return here(error.message);
-  app.log(error instanceof Error ? error.stack ?? error.message : String(error));
-  return "AgenC did not answer. Nothing was changed.";
-}
 
 export interface YesPage {
   readonly title: string;
@@ -58,14 +35,27 @@ export interface YesPage {
 
 /**
  * Ask for the passphrase and hand its secret (base64) to `use`, once. Null
- * when the person goes back. A wrong passphrase is asked for again. Every
- * other problem is the caller's.
+ * when the person goes back. A wrong passphrase is asked for again. While
+ * nobody answers, this page says so and waits for the person: a caller that
+ * tries again after a problem must never go round by itself. Every other
+ * problem is the caller's.
  */
 export async function withPassphrase<T>(app: App, page: YesPage, use: (secret: string) => Promise<T>): Promise<T | null> {
   const { ui, talk } = app;
   let trouble: string | null = null;
   for (;;) {
-    const { waitUntil } = await talk.ask("owner.state", {});
+    let waitUntil: number | null;
+    try {
+      ({ waitUntil } = await talk.ask("owner.state", {}));
+    } catch (error) {
+      const pick = await ui.choose<"again" | "back">({
+        title: page.title, body: [{ text: why(app, error), tone: "alarm" }], idleMs: PAGE_IDLE_MS,
+        options: [{ key: "a", label: "Try again", value: "again" }, { key: "b", label: "Back", value: "back" }],
+      });
+      if (pick === "back") return null;
+      ui.busy(page.title, ["Asking AgenC once more."]);
+      continue;
+    }
     if (waitUntil !== null && waitUntil > app.now()) {
       const pick = await ui.choose<"back" | "again">({
         title: "Too many wrong tries",

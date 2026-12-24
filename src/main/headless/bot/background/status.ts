@@ -1,14 +1,17 @@
 /** One picture from every part. A module that cannot answer leaves its lines empty, it never stops the others. */
 import type { WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import type { AskBook, BotContext, BotModule, BotPaths, BotStatus, EventStore, PaidEvent, SpentEvent } from "../contract.js";
-import { amountOf, sum, words } from "../money.js";
+import { amountOf, sum, words, worth } from "../money.js";
 import { backupNeed, readBackupNote } from "../owner/backups.js";
 import { moneyBeside } from "../owner/beside.js";
+import { owedMoney } from "../owner/owed.js";
 import { Home } from "../owner/home.js";
 import { screenAnswers } from "../owner/windows.js";
 import { plain, SENT_OUT } from "../words.js";
 
-const last = new WeakMap<BotContext, { at: number; view?: WalletOverview }>();
+const last = new WeakMap<BotContext, { at: number; view?: WalletOverview; reading?: Promise<WalletOverview | null | undefined> }>();
+/** The balance that a status reads right now, for as long as the status itself waits for it. Who needs it only to explain something asks for no second one beside it. */
+export const balanceOnItsWay = (ctx: BotContext): Promise<WalletOverview | null | undefined> | undefined => last.get(ctx)?.reading;
 /** Whoever asks may have sent money a moment ago. So the balance is read anew, at most this often. */
 const FRESH_MS = 10_000;
 /** On a slow connection the figures from before are better than none. */
@@ -33,15 +36,17 @@ function lastPayments(events: EventStore, limit = 5): BotStatus["paid"] {
  * The wallet service keeps a balance for two minutes and reads USDC only when it is asked for it. Null in its answer is
  * "not read", never "nothing". `anew`: somebody asked about the money itself.
  */
-async function overviewOf(ctx: BotContext, anew: boolean): Promise<WalletOverview | null> {
-  const before = last.get(ctx);
-  if (!anew && before && ctx.now() - before.at < FRESH_MS) return ctx.reader.call("overview", {}).catch(() => null);
-  last.set(ctx, { ...before, at: ctx.now() });
-  const read = ctx.reader.call("overview", { fresh: true }).then(view => { last.set(ctx, { at: ctx.now(), view }); return view; }, () => null);
-  const fresh = await Promise.race([read, new Promise<null>(resolve => { setTimeout(resolve, LATE_MS, null).unref(); })]);
-  if (fresh) return fresh;
+async function overviewOf(ctx: BotContext, anew: boolean): Promise<{ view: WalletOverview | null; late: boolean }> {
+  const before = last.get(ctx), began = ctx.now(), again = !anew && before !== undefined && began - before.at < FRESH_MS;
+  const known = (view: WalletOverview | undefined, at: number) => { if (!again) last.set(ctx, { at, ...(view && { view }) }); };
+  const read = ctx.reader.call("overview", again ? {} : { fresh: true }).then(view => { known(view, ctx.now()); return view; }, () => { known(before?.view, began); return null; });
+  const inTime = Promise.race([read, new Promise<undefined>(resolve => { setTimeout(resolve, LATE_MS, undefined).unref(); })]);
+  if (!again) last.set(ctx, { ...before, at: began, reading: inTime });
+  const view = await inTime;
+  if (view) return { view, late: false };
   const old = before?.view ?? await ctx.reader.call("overview", { localOnly: true }).catch(() => null);
-  return old && { ...old, offline: true };
+  // Not in time is another thing than no answer: the network may be slow, and then the rest of the status is as good as ever.
+  return view === undefined ? { view: old, late: true } : { view: old && { ...old, offline: true }, late: false };
 }
 
 export async function collectStatus({ version, newer, paths, network, setup, ready, ctx, modules, asks, events, anew = false, goes = () => false }: {
@@ -65,24 +70,31 @@ export async function collectStatus({ version, newer, paths, network, setup, rea
     status.paid = lastPayments(events);
     return status;
   }
-  const [overview, limits, ...parts] = await Promise.all([
-    overviewOf(ctx, anew),
-    ctx.limits().catch(() => null),
-    ...modules.map(module => Promise.resolve(module.status?.(ctx)).catch((error): Partial<BotStatus> => { ctx.log(`${module.name} status: ${error?.message}`); return {}; })),
-  ]);
-  status.limits = limits;
-  if (overview) try { moneyBeside(ctx, overview, "status"); } catch (error) { ctx.log(`money beside the bot's: ${(error as Error)?.message}`); }
+  const read = async () => {
+    const [limits, ...parts] = await Promise.all([
+      ctx.limits().catch(() => null),
+      ...modules.map(module => Promise.resolve(module.status?.(ctx)).catch((error): Partial<BotStatus> => { ctx.log(`${module.name} status: ${error?.message}`); return {}; })),
+    ]);
+    return { limits, parts };
+  };
+  const going = status.pending ?? [], [{ view: overview, late }, first] = await Promise.all([overviewOf(ctx, anew), read()]);
+  if (overview) try { moneyBeside(ctx, overview, "status"); owedMoney(ctx, overview, "status"); } catch (error) { ctx.log(`money beside the bot's: ${(error as Error)?.message}`); }
   // One of these can have asked for something just now, and what was on its way can have ended meanwhile.
   Object.assign(status, { asks: open(), pending: pending() });
+  // The balance takes seconds. A step that ended in them is over in the jobs and orders too, or they ask for a decision that was made.
+  const { limits, parts } = going.every(({ id }) => status.pending?.some(row => row.id === id)) ? first : await read();
+  status.limits = limits;
   const bot = overview?.agents.find(row => row.id === ctx.agentId);
-  status.offline = !overview || overview.offline;
+  status.offline = !overview || (!late && overview.offline);
+  if (late) status.balanceLate = true;
   if (status.backup) {
     const need = backupNeed(note, overview);
-    status.backup.safe = need === "good";
+    status.backup.safe = need === "good" || (need === "unconfirmed" && !!ctx.chat && "only when the person has both, its file and its code");
     status.backup.older = need === "older";
   }
+  const solWorth = bot && worth(bot.balance);
   if (bot) status.purse = {
-    known: bot.balanceKnown, sol: words(amountOf(bot.balance)), usdc: bot.usdcBalance ? words(amountOf(bot.usdcBalance)) : null,
+    known: bot.balanceKnown, sol: words(amountOf(bot.balance)), ...(solWorth && { solWorth }), usdc: bot.usdcBalance ? words(amountOf(bot.usdcBalance)) : null,
     heldSol: words(amountOf(bot.held)), heldUsdc: bot.usdcHeld ? words(amountOf(bot.usdcHeld)) : "0.00 USDC",
   };
   status.deposits = sum(parts.flatMap(part => part?.deposits ?? []));

@@ -425,6 +425,9 @@ EXPORT int fchownat(int fd, const char *path, uid_t u, gid_t g, int f) { REAL(in
 EXPORT int truncate(const char *path, off_t n) { REAL(int, truncate, const char *, off_t); SEE(path, 1) return real_truncate(gb_path, n); }
 EXPORT int truncate64(const char *path, off64_t n) { REAL(int, truncate64, const char *, off64_t); SEE(path, 1) return real_truncate64(gb_path, n); }
 EXPORT int mkfifo(const char *path, mode_t mode) { REAL(int, mkfifo, const char *, mode_t); SEE(path, 1) return real_mkfifo(gb_path, mode); }
+EXPORT int mkfifoat(int fd, const char *path, mode_t mode) { REAL(int, mkfifoat, int, const char *, mode_t); SEE(path, 1) return real_mkfifoat(fd, gb_path, mode); }
+EXPORT int mknod(const char *path, mode_t mode, dev_t dev) { REAL(int, mknod, const char *, mode_t, dev_t); SEE(path, 1) return real_mknod(gb_path, mode, dev); }
+EXPORT int mknodat(int fd, const char *path, mode_t mode, dev_t dev) { REAL(int, mknodat, int, const char *, mode_t, dev_t); SEE(path, 1) return real_mknodat(fd, gb_path, mode, dev); }
 EXPORT int statfs(const char *path, struct statfs *st) { REAL(int, statfs, const char *, struct statfs *); SEE(path, 0) return real_statfs(gb_path, st); }
 EXPORT int statfs64(const char *path, struct statfs64 *st) { REAL(int, statfs64, const char *, struct statfs64 *); SEE(path, 0) return real_statfs64(gb_path, st); }
 EXPORT int statvfs(const char *path, struct statvfs *st) { REAL(int, statvfs, const char *, struct statvfs *); SEE(path, 0) return real_statvfs(gb_path, st); }

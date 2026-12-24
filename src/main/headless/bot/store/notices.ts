@@ -4,6 +4,7 @@
  */
 import type { BotEvent, Notice, NoticeBook } from "../contract.js";
 import { words } from "../money.js";
+import { AS_IT_STANDS } from "../receipt.js";
 import { quoted, withoutAddress } from "../words.js";
 import { Lines } from "./lines.js";
 
@@ -11,12 +12,10 @@ type Row = Notice | { shown: string };
 /** How long one conversation may hold a notice before another one gets it. */
 const HOLD_MS = 60_000;
 
-/** Payments are told from their event alone, so a crash between the two cannot lose the notice. */
-export function noticeOf(event: BotEvent): Omit<Notice, "at"> | null {
-  if (event.type === "paid") return { id: event.key, kind: "paid",
-    text: `Payment received: ${words(event.amount)} for ${quoted(event.title)}. It is final.` };
-  if (event.type === "spent") return { id: event.key, kind: "spent",
-    text: `Payment sent: ${words(event.amount)} for ${quoted(event.title)}. It is final.` };
+/** Payments are told from their event alone, so a crash between the two cannot lose the notice. `why`: what a payment was made for without a word of the person. */
+export function noticeOf(event: BotEvent, why?: string | null): Omit<Notice, "at"> | null {
+  if (event.type === "paid" || event.type === "spent") return { id: event.key, kind: event.type,
+    text: [`Payment ${event.type === "paid" ? "received" : "sent"}: ${words(event.amount)} for ${quoted(event.title)}. It is final.${why ? ` ${why}` : ""}`, ...(event.receipt ? [event.receipt, AS_IT_STANDS] : [])].join("\n") };
   if (event.type === "limits" && event.state === "ended") return { id: event.key, kind: "limits_ended",
     // With a job in hand it comes together with that very job, or in the middle of it.
     text: event.working ? "Your limits allow nothing new after this job. It still goes on to its end. For more set new limits."
@@ -52,7 +51,7 @@ export function openNotices(file: string, events: readonly BotEvent[] = [], now:
       for (const notice of free) held.set(notice.id, now() + HOLD_MS);
       return free;
     },
-    unsaid: () => [...all.keys()].filter(id => !said.has(id)).length,
+    unsaid: only => [...all.keys()].filter(id => !said.has(id) && (only === undefined || id === only)).length,
     shown(ids) {
       for (const id of ids) {
         if (!all.has(id) || said.has(id)) continue;
@@ -60,6 +59,11 @@ export function openNotices(file: string, events: readonly BotEvent[] = [], now:
         said.add(id);
         held.delete(id);
       }
+    },
+    drop(id) {
+      if (!all.has(id) || said.has(id) || (held.get(id) ?? 0) > now()) return null;
+      this.shown([id]);
+      return all.get(id)!.text;
     },
     close: () => lines.close(),
   };

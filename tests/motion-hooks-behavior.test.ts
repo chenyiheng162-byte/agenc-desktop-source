@@ -205,7 +205,7 @@ async function run(): Promise<Record<string, Record<string, unknown>>> {
     ].join("\n"));
     const stdout = await new Promise<string>((resolveOut, reject) => {
       const child = spawn(electronPath, ["--headless", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + join(dir, "profile"), join(dir, "main.cjs")],
-        { cwd: repoRoot, env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true", ELECTRON_OZONE_PLATFORM_HINT: "headless", MOTION_HOOKS_HTML: join(dir, "index.html") }, stdio: ["ignore", "pipe", "pipe"] });
+        { cwd: repoRoot, env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true", MOTION_HOOKS_HTML: join(dir, "index.html") }, stdio: ["ignore", "pipe", "pipe"] });
       let out = ""; let err = "";
       const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("motion hooks harness timed out\n" + err)); }, 60_000);
       child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });

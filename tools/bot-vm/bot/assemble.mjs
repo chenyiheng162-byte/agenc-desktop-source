@@ -15,7 +15,8 @@ export function fromSources({sources,modules}){
     b.onResolve({filter:/^@tetsuo-ai\/agenc-worker$/},()=>({path:join(sources,'packages/agenc-worker/src/index.ts')}));
     b.onResolve({filter:/^agenc-catalog\//},a=>({path:join(sources,'packages/agenc-wallet/src',a.path.slice(14).replace(/\.js$/,'.ts'))}));
     b.onResolve({filter:/^(?:@tetsuo-ai\/marketplace-sdk|@solana|@noble|@napi-rs)/},async a=>{
-      if(a.pluginData==='own'||!a.resolveDir.startsWith(sources))return;
+      // A package finds what it needs by itself: another version of it can lie beside the wallet.
+      if(a.pluginData==='own'||!a.resolveDir.startsWith(sources)||a.resolveDir.includes('/node_modules/'))return;
       return b.resolve(a.path,{kind:a.kind,resolveDir:wallet,pluginData:'own'});
     });
   }};

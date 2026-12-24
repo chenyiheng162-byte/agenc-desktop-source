@@ -52,7 +52,7 @@ const env = {
   PATH: `${process.env.HOME}/.local/bin:${runtimeNode}:/usr/local/bin:/usr/bin:/bin`,
   AGENC_HOME: home, AGENC_BIN: process.env.E2E_AGENC_BIN,
   DEEPSEEK_API_KEY: "via-recorder", DEEPSEEK_BASE_URL: process.env.E2E_PROXY_URL,
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
   AGENC_DESKTOP_TURN_RECORD: record,
   AGENC_DESKTOP_TIMELINE: "1", AGENC_DESKTOP_OUTSIDE_AGENTS: "1",
   AGENC_WALLET_SERVICE: join(repo, "scripts", "delegation-e2e", "stub-wallet.cjs"),
@@ -66,7 +66,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function launch() {
   const port = 9400 + Math.floor(Math.random() * 400);
-  child = spawn(electron, [repo, `--user-data-dir=${userData}`, `--remote-debugging-port=${port}`, "--window-size=1360,1000", "--use-mock-keychain"],
+  child = spawn(electron, [repo, `--user-data-dir=${userData}`, `--remote-debugging-port=${port}`, "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1360,1000", "--use-mock-keychain"],
     { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.on("data", (d) => { mainLog += d; });
   child.stderr.on("data", (d) => { mainLog += d; });

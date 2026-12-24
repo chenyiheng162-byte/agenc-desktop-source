@@ -13,10 +13,11 @@ try {
   await build({ entryPoints: ["scripts/timeline-e2e/pictures-preview.tsx"], bundle: true, outfile: join(directory, "preview.js"),
     platform: "browser", loader: { ".png": "dataurl", ".svg": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".woff": "dataurl" },
     define: { "process.env.NODE_ENV": '"test"' } });
-  await build({ entryPoints: ["src/main/pictureViewerIpc.ts"], bundle: true, outfile: join(directory, "ipc.cjs"), platform: "node", external: ["electron"] });
+  await build({ stdin: { contents: 'export { registerPictureViewerIpc } from "./src/main/pictureViewerIpc.ts";\nexport { mediaFiles } from "./src/main/mediaFiles.ts";',
+    resolveDir: resolve("."), loader: "ts" }, bundle: true, outfile: join(directory, "ipc.cjs"), platform: "node", external: ["electron"] });
   writeFileSync(join(directory, "index.html"), '<html><head><link rel="stylesheet" href="preview.css"></head><body><div id="root"></div><script src="preview.js"></script></body></html>');
   const electron = createRequire(import.meta.url)("electron");
-  const child = spawn(electron, ["--no-sandbox", "--ozone-platform=headless", resolve("scripts/timeline-e2e/check-pictures.cjs"), directory, captures],
+  const child = spawn(electron, ["--no-sandbox", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", resolve("scripts/timeline-e2e/check-pictures.cjs"), directory, captures],
     { stdio: "inherit", env: { ...process.env, HOME: directory, AGENC_DESKTOP_TIMELINE: "1" } });
   process.exitCode = await new Promise(resolve => child.once("exit", code => resolve(code ?? 1)));
 } finally { rmSync(directory, { recursive: true, force: true }); }

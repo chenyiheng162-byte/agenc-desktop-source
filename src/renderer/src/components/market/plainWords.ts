@@ -38,6 +38,24 @@ export function partyWords(address: string, job: { worker: string; buyer: string
   return "Job account";
 }
 
+/** Such a party inside a sentence: "leaves your agent", "to the buyer". */
+export function partyInText(party: string): string {
+  return party === "Your agent" ? "your agent" : `the ${party.charAt(0).toLowerCase()}${party.slice(1)}`;
+}
+
+/** Every agent starts with this reputation on the marketplace. */
+export const STARTING_REPUTATION = 3000;
+
+/** A lowest reputation, beside the one a new agent has: "9500 or more (a new one has 3000)". */
+export function reputationWords(lowest: number): string {
+  return `${lowest} or more (a new one has ${STARTING_REPUTATION})`;
+}
+
+/** Whether a job asks more of a worker than what every one can do. Then it says so, else it needs no line. */
+export function asksAbility(mask: string): boolean {
+  return !/^0*1?$/.test(mask);
+}
+
 /** What a job's required capability mask asks of a worker. */
 export function requiredAbilityWords(mask: string): string {
   return /^0+$/.test(mask) ? "Nothing special" : capabilityWords(mask);
@@ -48,6 +66,11 @@ export function approveAndPayLabel(price: string | null, stars: { maximumDebit?:
   if (price === null) return "Approve and pay";
   const starsCost = stars?.maximumDebit ? marketDollars(stars.maximumDebit) : null;
   return starsCost === null ? `Approve and pay ${price}` : `Approve and pay ${price} plus ${starsCost} for the stars`;
+}
+
+/** An amount as a limit: "up to $0.02". "less than $0.01" is one already. */
+export function limitWords(amount: string): string {
+  return amount.startsWith("less than ") ? amount : `up to ${amount}`;
 }
 
 /** Why a worker's job button is off when the job needs more of the daily amount than is left. */
@@ -61,15 +84,19 @@ export function dailyAmountShortWords(name: string, need: Money, left: Money): s
 }
 
 /** A worker action's button names what it takes from the agent's daily amount, when that is known. */
-export function workButtonLabel(label: string, charge: Money): string {
+export function workButtonLabel(label: string, charge: Money, words = " for"): string {
   const dollars = BigInt(charge.lamports) > 0n ? marketDollars(charge) : null;
-  return dollars === null ? label : `${label} for ${dollars}`;
+  return dollars === null ? label : `${label}${words} ${dollars}`;
 }
+
+/** What taking a job costs is mostly put down, not paid: "for $0.86" beside a job that pays $1.00 read like its price. */
+const costWords = (quote: WorkerQuote): string => (quote.action === "claim" ? ", put down" : " for");
 
 /** A token claim's SOL charge alone would leave the deposit out of the button's price. */
 export function workApprovalLabel(label: string, quote: WorkerQuote): string {
   const complete = quote.action === "submit" && quote.job.direct;
   if (quote.job.reward.mint) return complete ? "Complete job" : label;
+  if (quote.action === "claim") return workButtonLabel(label, quote.charge, costWords(quote));
   return workButtonLabel(complete ? "Complete job and collect pay" : label, quote.charge);
 }
 
@@ -80,7 +107,7 @@ export function workPayment(label: string, quote: WorkerQuote, name?: string, re
   const exact = receiptAmount(quote.charge);
   const token = usdcWork(quote);
   const words = token || retry || marketDollars(quote.charge) === null
-    ? `${verb} for ${token?.moves ?? exact} from ${payer}` : verb;
+    ? `${verb}${retry ? " for" : costWords(quote)} ${token?.moves ?? exact} from ${payer}` : verb;
   const full = words === verb ? `${words} from ${payer} (${exact})` : words;
   return { children: words, title: full, "aria-label": full, "data-market-exact-amount": token ? "" : undefined };
 }

@@ -66,5 +66,7 @@ export async function remoteMarket(socketPath, who, shape) {
     taskThreadTransport: { baseUrl: "https://sandbox.invalid", get: route => ask("thread", "get", [route]), post: (...args) => ask("thread", "post", args) },
   };
   for (const name of shape.services) if (!(name in services)) services[name] = (...args) => ask("services", name, args);
-  return { chain, services, prices: { solUsd: () => ask("prices", "solUsd", []) }, close: () => remote.close() };
+  // The site that keeps what a buyer writes about a posted job.
+  const reviewRelay = async (url, { body }) => new Response(JSON.stringify(await ask("site", "review", [String(url), String(body)])));
+  return { chain, services, reviewRelay, prices: { solUsd: () => ask("prices", "solUsd", []) }, close: () => remote.close() };
 }

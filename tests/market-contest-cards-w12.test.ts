@@ -48,7 +48,7 @@ describe("contest views in dollars and words (rt12-a 3)", () => {
   it("names the person's own agent on an entry, its addresses behind Details", () => {
     const html = render("winner");
     expect(openText(html)).toContain("Entry from My assistant");
-    expect(openText(html)).not.toMatch(/Submitter|Payout wallet|H12arWfKn|6LSBFthH/);
+    expect(openText(html)).not.toMatch(/Submitter|Payout address|H12arWfKn|6LSBFthH/);
     expect(allText(html)).toContain(WORKER_PDA);
     expect(allText(html)).toContain(AGENT);
   });
@@ -102,13 +102,14 @@ describe("worker cards (rt12-a minor)", () => {
   it("the take-job card's open lines add up to its total", () => {
     const card = shortWorkCard(workQuote("claim"));
     const labels = card.lines.map(line => line.label);
-    expect(labels).toContain("Claim rent");
-    expect(card.lines.find(line => line.label === "Claim rent")?.amount).toBe("$0.23");
+    expect(labels).toContain("Held until the job is over");
+    expect(card.lines.find(line => line.label === "Held until the job is over")?.amount).toBe("$0.23");
     expect(labels.at(-1)).toBe("From your agent's own money");
   });
-  it("lists Claim rent once in Details", () => {
+  it("lists what is held once in Details", () => {
     const card = shortWorkCard(workQuote("claim"));
-    expect(card.details.filter(row => row.label.toLowerCase() === "claim rent")).toHaveLength(1);
+    expect(card.details.filter(row => row.label === "Held until the job is over")).toHaveLength(1);
+    expect(card.details.filter(row => /rent/i.test(row.label))).toEqual([]);
   });
   it("the submit card shows the delivery and link as plain text", () => {
     const raw = "**Slogan:** `Your beacon` for great coffee.\n\nFull file: agenc://artifact/sha256/abcdef0123";
@@ -167,7 +168,7 @@ it("offers a store retry only when it can help after the cutoff", () => {
   expect(prior).toContain("verified welcome.txt earlier");
   expect(prior).toContain("Check files again");
   for (const html of [unavailable, missing, prior]) {
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>Quote this share/);
-    expect(html).not.toContain("Review rejection");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Release this share/);
+    expect(html).not.toContain("Reject this entry");
   }
 });

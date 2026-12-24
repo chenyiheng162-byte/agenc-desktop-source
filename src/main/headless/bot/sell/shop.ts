@@ -6,7 +6,8 @@
  * that. It is on offer only while a bot waits for work, and 20 seconds after that it goes. The wallet service holds each
  * word from here for a few seconds only and then takes the services off by itself, also when this process is gone.
  */
-import type { BotContext, LimitsView } from "../contract.js";
+import type { Amount, BotContext, LimitsInput, LimitsView } from "../contract.js";
+import { withOrders } from "../owner/limits.js";
 import { moneyComesIn } from "../words.js";
 import type { Own, Service } from "./services.js";
 import { ofBot, readOwn } from "./services.js";
@@ -25,7 +26,7 @@ const ORDER_FEES = 50_000n;
 const cents = (units: string) => Math.ceil(Number(units) / 10_000);
 
 /** Why no order for this service could be taken now. Null: one could. */
-export function whyAway(service: Service, now: { here: boolean; limits: LimitsView | null; own: Own }): Reason | null {
+export function whyAway(service: Pick<Service, "deposit" | "asleep">, now: { here: boolean; limits: LimitsView | null; own: Own }): Reason | null {
   const { limits, own } = now;
   const work = limits?.limits?.work;
   if (limits?.state !== "on" || !limits.left) return { why: "limits",
@@ -44,6 +45,12 @@ export function whyAway(service: Service, now: { here: boolean; limits: LimitsVi
   if (own.bot.earn.heldChosenJob) return { why: "busy", text: "The bot has a job in hand and takes the next order after it." };
   if (!now.here) return { why: "nobody", text: "No bot waits for orders. It is on offer again when a bot starts waiting." };
   return null;
+}
+
+/** The limits that are missing for an order with this deposit to be taken alone. Undefined: what holds is enough. */
+export async function missingLimits(ctx: BotContext, own: Own, deposit: Amount): Promise<LimitsInput | undefined> {
+  const limits = await ctx.limits();
+  return whyAway({ deposit, asleep: false }, { here: true, limits, own })?.why === "limits" ? withOrders(limits, ctx.now(), cents(deposit.units)) : undefined;
 }
 
 export interface Shop {

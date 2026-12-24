@@ -7,6 +7,7 @@ import { shortId } from "../ids.js";
 import { openEvents } from "../store/events.js";
 import { openNotices } from "../store/notices.js";
 import { watchReceipts } from "./receipts.js";
+import { firstLine } from "../testing/words.js";
 
 it.each(["error", "incomplete"])("waits for the earned task after a lookup %s, even across a restart", async state => {
   const dir = mkdtempSync(join(tmpdir(), "agenc-receipt-"));
@@ -66,6 +67,25 @@ it("keeps the task of a payment the bot made", async () => {
       wallet: { call: async () => ({ job: { title: "A haiku", task: "T" } }) }, finality: async () => ({ state: "finalized", slot: 9, at: Date.now() }),
     } as unknown as BotContext);
     expect(events.last("spent")).toMatchObject([{ task: "T", title: "A haiku", signature: row.signature, slot: 9 }]);
+  } finally {
+    notices.close(); events.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([["with its reason", "Nobody decided about the delivery in time.", ['Payment sent: 0.000005 SOL for "A haiku". It is final. Nobody decided about the delivery in time.']],
+  ["as always", undefined, ['Payment sent: 0.000005 SOL for "A haiku". It is final.']], ["without its reason after somebody heard that", null, ['Payment sent: 0.000005 SOL for "A haiku". It is final.']]] as const)("tells a payment that went out %s", async (_how, why, told) => {
+  const dir = mkdtempSync(join(tmpdir(), "agenc-receipt-"));
+  const events = openEvents(join(dir, "events")), notices = openNotices(join(dir, "notices"), []);
+  try {
+    const row = { agentId: "a", jobId: "job_1", kind: "paid", amount: { lamports: "5000" }, signature: "3".repeat(88) };
+    await watchReceipts([], (_ctx, job) => job === "job_1" ? why : undefined).look({
+      agentId: "a", events, notices, reader: { call: async () => ({ activity: [row] }) },
+      wallet: { call: async () => ({ job: { title: "A haiku", task: "T" } }) }, finality: async () => ({ state: "finalized", slot: 9, at: Date.now() }),
+    } as unknown as BotContext);
+    expect(notices.pending().map(({ text }) => firstLine(text))).toEqual(told);
+    // The history has it in any case.
+    expect(events.last("spent")).toHaveLength(1);
   } finally {
     notices.close(); events.close();
     rmSync(dir, { recursive: true, force: true });
@@ -132,7 +152,7 @@ it("tells nothing again on a new computer, and once what became final after its 
   bot = open();
   await bot.look();
   await bot.look();
-  expect(bot.told()).toEqual(['Payment received: 0.000005 SOL for "Job 4". It is final.', 'Payment received: 0.000005 SOL for "Job 5". It is final.']);
+  expect(bot.told().map(firstLine)).toEqual(['Payment received: 0.000005 SOL for "Job 4". It is final.', 'Payment received: 0.000005 SOL for "Job 5". It is final.']);
   bot.close();
   rmSync(dir, { recursive: true, force: true });
 });

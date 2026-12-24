@@ -6,7 +6,8 @@
  */
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { BotFailure, MAX_LIMITS_MS, type Ask, type BotContext, type LimitsEnd, type LimitsInput, type LimitsView, type WorkKind } from "../contract.js";
+import type { WalletMethod } from "../../../../vendor/agenc-wallet/protocol.js";
+import { BotFailure, MAX_LIMITS_MS, OFFERED_KINDS, type Ask, type BotContext, type LimitsEnd, type LimitsInput, type LimitsView, type OwnerRun, type WorkKind } from "../contract.js";
 import { centsWords, sol, words } from "../money.js";
 import { when } from "../words.js";
 import { afterChange } from "./bar.js";
@@ -14,13 +15,24 @@ import { Interrupted, type Body, type Line } from "./pages.js";
 import { span } from "./text.js";
 import { PAGE_IDLE_MS, why, withPassphrase, type App } from "./yes.js";
 
-const HOUR = 3_600_000;
+const HOUR = 3_600_000, DAY = 24 * HOUR;
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
 
 const KIND_WORDS: Readonly<Record<WorkKind, string>> = {
   text: "answers in words", files: "answers with files", pull_request: "pull requests on GitHub",
   contest: "contests, where only one is paid", service: "orders for its own services",
 };
+
+/**
+ * Limits can have been saved with a kind that nobody offers any more (`OFFERED_KINDS`). They count without it, and where it
+ * was the only one they allow no work and say why.
+ */
+export function offered(view: LimitsView): LimitsView {
+  const work = view.limits?.work, kinds = work?.kinds.filter(kind => OFFERED_KINDS.some(one => one === kind)) ?? [];
+  if (!work || kinds.length === work.kinds.length) return view;
+  return { ...view, limits: { ...view.limits!, work: kinds.length > 0 ? { ...work, kinds } : null },
+    ...(kinds.length === 0 && { note: "The limits allow only jobs that need a pull request on GitHub, and the bot takes no such jobs for now." }) };
+}
 
 /** Low on purpose: enough for a first day, small enough to lose. */
 export function firstLimits(now: number): LimitsInput {
@@ -42,13 +54,13 @@ const several = (count: number, one: string): string => `${count} ${one}${count 
 export const mostAtRisk = (limits: LimitsInput): string =>
   `${centsWords((limits.work?.totalCents ?? 0) + (limits.buy?.totalCents ?? 0))} and ${words(sol(limits.networkLamports))}`;
 
-/** The limits, one line for each part. */
-export function limitsLines(limits: LimitsInput, now: number): { label: string; value: string }[] {
+/** The limits, one line for each part. `idle`: that part allows nothing. */
+export function limitsLines(limits: LimitsInput, now: number): { label: string; value: string; idle?: true }[] {
   const { work, buy } = limits;
   return [
-    { label: "Work", value: work === null ? "takes no jobs"
+    { label: "Work", ...(work === null && { idle: true as const }), value: work === null ? "takes no jobs"
       : `up to ${several(work.jobs, "job")} that ${work.jobs === 1 ? "pays" : "pay"} ${centsWords(work.minPayCents)} or more. Puts down at most ${centsWords(work.perJobCents)} for one and ${centsWords(work.totalCents)} together. Kinds: ${work.kinds.map((kind) => KIND_WORDS[kind]).join(", ")}` },
-    { label: "Buying", value: buy === null ? "orders nothing"
+    { label: "Buying", ...(buy === null && { idle: true as const }), value: buy === null ? "orders nothing"
       : `up to ${several(buy.orders, "order")}, at most ${centsWords(buy.perOrderCents)} each and ${centsWords(buy.totalCents)} together. ${buy.payAlone ? "Pays for deliveries by itself" : "You say yes to each payment"}` },
     { label: "Network", value: `at most ${words(sol(limits.networkLamports))}` },
     // To the nearest minute: somebody who said three days does not read of two days and 23 hours.
@@ -119,7 +131,7 @@ async function changeWork(app: App, start: LimitsInput): Promise<LimitsInput> {
         { key: "2", label: `Most to put down for one job: ${centsWords(work.perJobCents)}`, value: "each" },
         { key: "3", label: `Most to put down together: ${centsWords(work.totalCents)}`, value: "all" },
         { key: "4", label: `Least pay for a job: ${centsWords(work.minPayCents)}`, value: "pay" },
-        { key: "5", label: `Kinds: ${work.kinds.length} of ${Object.keys(KIND_WORDS).length}`, value: "kinds" },
+        { key: "5", label: `Kinds: ${work.kinds.length} of ${OFFERED_KINDS.length}`, value: "kinds" },
         { key: "6", label: "Take no jobs", value: "off" },
         { key: "b", label: "Back", value: "back" },
       ],
@@ -146,16 +158,15 @@ async function changeWork(app: App, start: LimitsInput): Promise<LimitsInput> {
 async function chooseKinds(app: App, start: readonly WorkKind[]): Promise<WorkKind[]> {
   let kinds = [...start];
   for (;;) {
-    const all = Object.keys(KIND_WORDS) as WorkKind[];
     const pick = await app.ui.choose<WorkKind | "back">({
       title: "Kinds of work", body: ["A number switches a kind on or off."], idleMs: PAGE_IDLE_MS,
       options: [
-        ...all.map((kind, index) => ({ key: String(index + 1), label: `[${kinds.includes(kind) ? "x" : " "}] ${KIND_WORDS[kind]}`, value: kind })),
+        ...OFFERED_KINDS.map((kind, index) => ({ key: String(index + 1), label: `[${kinds.includes(kind) ? "x" : " "}] ${KIND_WORDS[kind]}`, value: kind })),
         { key: "b", label: "Back", value: "back" as const },
       ],
-      preselected: all.length,
+      preselected: OFFERED_KINDS.length,
     });
-    if (pick === "back") return all.filter((kind) => kinds.includes(kind));
+    if (pick === "back") return OFFERED_KINDS.filter((kind) => kinds.includes(kind));
     kinds = kinds.includes(pick) ? kinds.filter((kind) => kind !== pick) : [...kinds, pick];
   }
 }
@@ -199,10 +210,16 @@ const ENDED: Readonly<Record<LimitsEnd, string>> = {
 
 /** What the page starts from: what holds now, what held until its end for as long again, or the first proposal. */
 function proposalOf({ limits, state }: LimitsView, now: number): LimitsInput {
-  if (limits === null || state === "off") return firstLimits(now);
+  if (limits === null || state === "off" || (state === "ended" && !limits.work && !limits.buy)) return firstLimits(now);
   const { until, setAt, networkLamports, work, buy } = limits;
   return { until: state === "on" ? until : now + Math.min(MAX_LIMITS_MS, Math.max(HOUR, until - setAt)), networkLamports, work, buy };
 }
+
+/** Such limits came with a service (withOrders), and say nothing about other work. */
+export const ordersOnly = (work: LimitsInput["work"] | undefined): boolean => !!work && work.kinds.every(kind => kind === "service");
+/** Whoever wants other work beside the orders gets the usual limits for it, and the service keeps what it has. */
+const forWork = (work: LimitsInput["work"]): NonNullable<LimitsInput["work"]> => work === null || !ordersOnly(work) ? work ?? FIRST_WORK
+  : { ...FIRST_WORK, jobs: Math.max(FIRST_WORK.jobs, work.jobs), perJobCents: Math.max(FIRST_WORK.perJobCents, work.perJobCents), totalCents: Math.max(FIRST_WORK.totalCents, work.totalCents) };
 
 /**
  * What the bot asks for in the chat: the same work for as long again, or a week with small sums and nothing bought.
@@ -212,7 +229,45 @@ export function proposal(view: LimitsView, now: number, kind?: WorkKind): Limits
   const had = view.state === "off" ? null : view.limits;
   const draft: LimitsInput = had?.work ? proposalOf({ ...view, state: "ended" }, now)
     : { until: now + 7 * 24 * HOUR, networkLamports: FIRST_NETWORK, work: kind ? { ...FIRST_WORK, kinds: [kind] } : FIRST_WORK, buy: had?.buy ?? null };
-  return kind && !draft.work!.kinds.includes(kind) ? { ...draft, work: { ...draft.work!, kinds: [...draft.work!.kinds, kind] } } : draft;
+  if (!kind) return { ...draft, work: forWork(draft.work) };
+  return draft.work!.kinds.includes(kind) ? draft : { ...draft, work: { ...draft.work!, kinds: [...draft.work!.kinds, kind] } };
+}
+
+/** Of a service so many deposits can be out or lost before the bot asks again. Each comes back with its delivery. */
+const DEPOSITS = 3;
+/**
+ * What has to hold so that the bot takes orders for a service alone, with `deposit` cents down for each. A service is there to
+ * stay, so they hold for a month, to the end of a day. Every order counts for good, also one that is delivered and paid.
+ * What holds now stays, with what is left of it, because new limits begin every count again. What is over does not come back by this.
+ */
+export function withOrders({ state, limits, left }: LimitsView, now: number, deposit: number): LimitsInput {
+  const held = state === "on" ? limits : null, { work = null, buy = null } = held ?? {}, { jobs = 0, riskCents = 0, orders = 0, spendCents = 0, networkLamports = "0" } = (held && left) ?? {};
+  const totalCents = Math.max(DEPOSITS * deposit, riskCents);
+  return {
+    until: held?.until ?? Math.ceil((now + 29 * DAY) / DAY) * DAY,
+    networkLamports: BigInt(networkLamports) > BigInt(FIRST_NETWORK) ? networkLamports : FIRST_NETWORK,
+    work: { kinds: OFFERED_KINDS.filter(kind => kind === "service" || work?.kinds.includes(kind)), jobs: Math.max(FIRST_WORK.jobs, jobs),
+      perJobCents: Math.max(deposit, Math.min(work?.perJobCents ?? 0, totalCents)), totalCents, minPayCents: (work ?? FIRST_WORK).minPayCents },
+    buy: buy && orders > 0 && spendCents > 0 ? { ...buy, orders, totalCents: spendCents, perOrderCents: Math.min(buy.perOrderCents, spendCents) } : null,
+  };
+}
+/** The same in one line, for the question about that service. */
+export const ordersWords = ({ until, work }: LimitsInput): string =>
+  `up to ${work!.jobs} ${work!.kinds.length === 1 ? "orders" : "orders and jobs"} until ${when(until)}, with at most ${centsWords(work!.perJobCents)} put down for one and ${centsWords(work!.totalCents)} together`;
+/** Their end moves on with the clock. */
+export const sameLimits = (one: LimitsInput | undefined, other: LimitsInput | undefined): boolean =>
+  isDeepStrictEqual(one && { ...one, until: 0 }, other && { ...other, until: 0 });
+
+/** Sets them and writes that down. False: somebody turned everything off while this was on its way (chat.ts), and off is the last word. */
+export async function saveLimits(ctx: BotContext, run: OwnerRun, limits: LimitsInput, off: () => boolean): Promise<boolean> {
+  const view = await run("limits.set" as WalletMethod, { agentId: ctx.agentId, limits } as never) as unknown as LimitsView;
+  if (off()) {
+    await ctx.reader.call("limits.off" as WalletMethod, { agentId: ctx.agentId } as never);
+    return false;
+  }
+  ctx.events.add(`limits:${view.limits?.id}:set`, { type: "limits", id: view.limits?.id ?? null, state: "set" });
+  await ctx.limits().catch(() => undefined);
+  return true;
 }
 
 /** What a person names in the chat. */
@@ -235,8 +290,8 @@ export function wished(view: LimitsView, now: number, wish: Wish): LimitsInput {
   let { work, buy } = from;
   if (wish.jobs === 0) work = null;
   else if (wantsWork) {
-    const had = work ?? FIRST_WORK, [perJobCents, totalCents] = both(had.perJobCents, had.totalCents, wish.perJobCents, wish.totalCents);
-    work = { kinds: wish.kinds ?? had.kinds, jobs: wish.jobs ?? had.jobs, minPayCents: wish.minPayCents ?? had.minPayCents, perJobCents, totalCents };
+    const had = forWork(work), [perJobCents, totalCents] = both(had.perJobCents, had.totalCents, wish.perJobCents, wish.totalCents);
+    work = { kinds: !wish.kinds ? had.kinds : ordersOnly(work) && !wish.kinds.includes("service") ? [...wish.kinds, "service"] : wish.kinds, jobs: wish.jobs ?? had.jobs, minPayCents: wish.minPayCents ?? had.minPayCents, perJobCents, totalCents };
   }
   if (wish.orders === 0) buy = null;
   else if (wantsBuy) {

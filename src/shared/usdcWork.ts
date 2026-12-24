@@ -1,4 +1,5 @@
 import { receiptAmount } from "./market.js";
+import { AGENT_RECORD, DEPOSIT, HELD_UNTIL_OVER } from "./workLabels.js";
 import { formatUsd } from "../vendor/agenc-wallet/format.js";
 import type { MethodResult } from "../vendor/agenc-wallet/protocol.js";
 import type { Money, WorkerJobView, WorkerQuote } from "../vendor/agenc-wallet/types.js";
@@ -30,16 +31,16 @@ export function usdcReleaseTerms(job: Release, date = utc): string {
   const window = job.releaseWindow;
   if (!window || job.releaseBy == null) return "";
   const late = window.lateRecipient === job.worker ? "your agent" : "the buyer";
-  const expired = "A release after the window counts as an expired claim.";
-  if (!positive(job.deposit)) return `This claim holds no deposit. ${expired}`;
+  const counts = "counts as if nothing had been delivered.";
+  if (!positive(job.deposit)) return `This job holds no deposit. Given back after its return window, it ${counts}`;
   if (window.phase === "paused") {
-    return `Giving it back is paused until ${date(window.resumeAt)}. After that, the deposit is due to ${late}. ${expired}`;
+    return `Giving it back is paused until ${date(window.resumeAt)}. After that, the deposit is due to ${late}. Giving it back then ${counts}`;
   }
   const due = job.depositDeferred ? "a credit for the deposit" : "the deposit";
   if (window.phase === "early") {
-    return `Your agent is due ${due} if this release lands by ${date(job.releaseBy)}. After that, this release fails. A new release counts as an expired claim and the deposit goes to ${late}.`;
+    return `Give it back by ${date(job.releaseBy)}, and your agent is due ${due}. After that the deposit goes to ${late}, as if nothing had been delivered.`;
   }
-  return `The return window has ended. ${window.lateRecipient === job.worker ? "Your agent" : "The buyer"} is due ${due}. ${expired}`;
+  return `The return window has ended. ${window.lateRecipient === job.worker ? "Your agent" : "The buyer"} is due ${due}. Giving it back now ${counts}`;
 }
 
 function depositRecipient(job: WorkerJobView, action: WorkerQuote["action"]) {
@@ -82,9 +83,9 @@ export function usdcWork(quote: WorkerQuote, date = utc) {
   if (take) {
     const growth = paid("Token ledger rent");
     line("Your agent gets after fees", job.payout);
-    item("Deposit at risk", deposit, job.deposit);
-    item("Claim rent", paid("Claim rent"), job.rent);
-    item("First worker record cost", paid("Worker record rent") ?? paid("First worker record cost"), job.recordRent);
+    item(DEPOSIT, deposit, job.deposit);
+    item(HELD_UNTIL_OVER, paid("Claim rent"), job.rent);
+    item(AGENT_RECORD, paid("Worker record rent") ?? paid("First worker record cost"), job.recordRent);
     item("Token ledger rent", growth, job.ledgerGrowth);
     if (positive(principal)) {
       notes.push("The daily amount covers SOL costs only. The USDC deposit is separate. It is due back on delivery or if you give the job back within the first hour. After that it can go to the buyer. A delayed payment becomes a credit.");
@@ -100,7 +101,7 @@ export function usdcWork(quote: WorkerQuote, date = utc) {
     if (payout) item(payoutDeferred ? "Payout credit for your agent" : "Payout to your agent", payout);
     const to = recipient === job.worker ? "your agent" : recipient === job.buyer ? "the buyer" : "the recipient";
     item(deferred ? `Deposit credit for ${to}` : `Deposit to ${to}`, deposit, job.deposit);
-    item("Claim rent and balance back to your agent", back("Claim rent and remaining balance returned"));
+    item("Held for the job, back to your agent", back("Claim rent and remaining balance returned"));
     item("Ledger rent back to your agent", back("Token ledger rent returned"), job.ledgerRentReturned);
     item("Rent held with your agent's credit", undefined, job.ledgerRentDeferred);
     if (action === "release") notes.push(usdcReleaseTerms({ ...job, depositDeferred: deferred }, date));

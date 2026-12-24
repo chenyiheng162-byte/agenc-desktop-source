@@ -84,7 +84,7 @@ describe("job rooms on Market Home", () => {
     vi.stubGlobal("window", { agenc: { marketRoomPeer } });
     try {
       const html = home(false);
-      expect(html.match(/>Paired job room</g)).toHaveLength(1);
+      expect(html.match(/>Do paid work on another computer</g)).toHaveLength(1);
       expect(html).not.toContain("Room invitation");
       expect(marketRoomPeer).not.toHaveBeenCalled();
     } finally {
@@ -93,7 +93,7 @@ describe("job rooms on Market Home", () => {
   });
 
   it("omits pairing where the native bridge is absent", () => {
-    expect(home(false)).not.toContain("Paired job room");
+    expect(home(false)).not.toContain("Do paid work on another computer");
   });
 });
 

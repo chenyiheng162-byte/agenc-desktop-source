@@ -158,7 +158,7 @@ describe("the filters above the public rows", () => {
     const read = vi.fn(async () => ({ ok: true, tasks: all }));
     const view = await open(read);
     try {
-      expect(view.text()).toContain("Filters apply only to the jobs loaded so far.");
+      expect(view.text()).toContain("This looks only through the jobs shown here.");
       expect(read).toHaveBeenCalledTimes(1);
       expect(read).toHaveBeenCalledWith({ page_size: 100 });
       expect(view.field("Minimum reward").hasAttribute("disabled")).toBe(true);

@@ -304,7 +304,7 @@ describe("a turned-down delivery is live, and ends in a refund unless a ruling p
     expect(text).toBe(
       "The price stays on hold. The provider has 72 hours to dispute the turn-down. If it does not, the price comes back to you. " +
         "If it is disputed, the marketplace's reviewers decide. If they do not rule in time, the price comes back to you. " +
-        "It also goes on the provider's record.",
+        "The turn-down also goes on the provider's record.",
     );
     expect(text).not.toMatch(/provider is paid|\u2014/);
     // A request the person posted: the reward, and whoever did it.
@@ -563,8 +563,8 @@ describe("what money the wallet names", () => {
     } as unknown as ApprovalView);
     const card = (fees: Money) => shown(renderToStaticMarkup(createElement(ApprovalCard, { approval: approval(fees), onDecide: async () => {} })));
     expect(card({ ...kept(964_720, 7), quotedUsd: "0.070019" })).toContain("Fees and retained rent $0.07 ");
-    expect(card(kept(964_720, 7))).toMatch(/Fees and retained rent \$0\.07 Deposit returned after cleanup \$0\.78/);
-    expect(card(kept(4_886_480, 36))).toMatch(/Fees and retained rent \$0\.36 Deposit returned after cleanup \$0\.49/);
+    expect(card(kept(964_720, 7))).toMatch(/Fees and retained rent \$0\.07 Comes back when the job is over \$0\.78/);
+    expect(card(kept(4_886_480, 36))).toMatch(/Fees and retained rent \$0\.36 Comes back when the job is over \$0\.49/);
 
     const search = (fee: Money | null): ServiceSearch => ({
       filters: {}, setFilters: () => {}, pending: false, recordsUnavailable: false, nextOffset: 0,
@@ -759,7 +759,7 @@ it("shows verified public evidence and the unconfirmed decision in the review re
 });
 
 it("shows only changes when the wallet quotes a token delivery", () => {
-  const token = job({ canApprove: false, canRefund: false, autoApproveAt: null, statusText: "Delivered. This wallet cannot pay token rewards." });
+  const token = job({ canApprove: false, canRefund: false, autoApproveAt: null, statusText: "Delivered. Market cannot pay a reward in this currency." });
   const summary = shown(renderToStaticMarkup(createElement(NeedsYou, {
     data: data({ buying: [token] }), onDecide: async () => {}, onDecideOffer: async () => {}, onLook: () => {},
   })));

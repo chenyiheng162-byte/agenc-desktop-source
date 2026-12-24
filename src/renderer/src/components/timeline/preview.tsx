@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { DiffReviewProvider } from "../DiffReview.js";
 import { ChangesCard } from "./ChangesCard.js";
 import { PictureStrip } from "./PictureStrip.js";
 import { PlanCard } from "./PlanCard.js";
@@ -69,7 +70,8 @@ function Preview() {
   return <main className="tl-preview"><header className="tl-preview-title"><div><span>AgenC / chat parts</span><h1>{ { work: "Work and decisions", pictures: "Pictures", commands: "Command output", usage: "Usage and turn endings" }[page] }</h1></div><span>{theme}</span></header>
     <nav aria-label="Preview pages">{["work", "pictures", "commands", "usage"].map(item => <a key={item} href={`?page=${item}&theme=${theme}`} aria-current={page === item ? "page" : undefined}>{item}</a>)}</nav>
     {page === "work" ? <div className="tl-preview-grid">
-      <div className="tl-preview-column"><h2>Changed files</h2><div data-test="changes"><ChangesCard part={changes} /></div><ChangesCard part={{ ...changes, id: "c2", from: "checkpoint", files: [{ path: "src/a/very/long/folder/name/with/a/long-file-name-that-must-stay-readable.ts", op: "update", added: 16, removed: 9 }] }} /><ChangesCard part={{ id: "empty", from: "tools", files: [] }} />
+      <div className="tl-preview-column"><h2>Changed files</h2>{/* As in the app: a line of the change takes a comment. */}
+      <div data-test="changes"><DiffReviewProvider sessionId="preview" onSend={() => false} onReview={() => {}}><ChangesCard part={changes} /></DiffReviewProvider></div><ChangesCard part={{ ...changes, id: "c2", from: "checkpoint", files: [{ path: "src/a/very/long/folder/name/with/a/long-file-name-that-must-stay-readable.ts", op: "update", added: 16, removed: 9 }] }} /><ChangesCard part={{ id: "empty", from: "tools", files: [] }} />
       <h2>Reasoning</h2><div data-test="reasoning"><ReasoningPreview part={{ id: "r1", preview: "Check the totals before showing a price", text: "Cached tokens are part of the input count.\nReasoning tokens may be part of the output count.\nKeep the source's counts separate so no tokens are counted twice." }} /></div><ReasoningPreview defaultOpen part={{ id: "r2", preview: "Only a preview was sent" }} /><ReasoningPreview defaultOpen part={{ id: "r3", preview: "Rendering is text only", text: '<script>alert("This stays text")</script>\nA long line stays inside the card.' }} /></div>
       <div className="tl-preview-column"><h2>Plans</h2><div data-test="plan"><PlanCard part={plan} onCopy={copy} /></div><PlanCard part={{ ...plan, id: "p2" }} defaultOpen={false} onCopy={copy} /><PlanCard part={{ id: "p3", steps: [{ text: "All checks passed", state: "done" }] }} onCopy={copy} /><PlanCard part={{ id: "p4", steps: [] }} /><div data-test="copy-failed"><PlanCard part={{ id: "p5", steps: [{ text: "Keep this step", state: "pending" }] }} onCopy={async () => { throw new Error("Fixture copy refused"); }} /></div></div>
     </div> : null}

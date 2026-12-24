@@ -1,4 +1,4 @@
-// ELECTRON_OZONE_PLATFORM_HINT=headless electron --headless --no-sandbox scripts/stream-benchmark/run.cjs
+// electron --no-sandbox --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/stream-benchmark/run.cjs
 // STREAM_RESULTS writes JSON. STREAM_CAPTURES saves the finished views.
 // STREAM_VERIFY=1 also checks code preview, wrapped diffs and long histories.
 // STREAM_HISTORY=1 measures opening a 300-turn chat and streaming turn 301.
@@ -25,7 +25,8 @@ async function main() {
       webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true } });
     const wc = win.webContents;
     let paints = 0;
-    wc.debugger.on("message", (_e, method) => { if (method === "LayerTree.layerPainted") paints++; });
+    // The page is drawn offscreen, so every picture of it arrives here. Electron 45 sends no LayerTree.layerPainted any more.
+    wc.on("paint", () => { paints++; });
     wc.setFrameRate(60);
     wc.startPainting();
     wc.session.webRequest.onBeforeRequest((details, done) => done({ cancel: !details.url.startsWith(new URL(url).origin + "/") && !/^(blob:|data:|about:)/.test(details.url) }));
@@ -42,7 +43,6 @@ async function main() {
       await win.loadURL(url);
       if (!wc.debugger.isAttached()) {
         wc.debugger.attach("1.3");
-        await wc.debugger.sendCommand("LayerTree.enable");
         await wc.debugger.sendCommand("Performance.enable", {timeDomain: "timeTicks"});
       }
       let opening;

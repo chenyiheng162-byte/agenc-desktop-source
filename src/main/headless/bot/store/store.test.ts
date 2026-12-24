@@ -69,13 +69,13 @@ describe("events", () => {
     writeFileSync(file, 'broken\n{"seq":1}\n');
     expect(() => openEvents(file, clock)).toThrow(/damaged/);
   });
-  it("forgets old events but never a payment", () => {
+  it("forgets old events but never a payment, and not that a routine was offered", () => {
     const file = join(dir, "events.jsonl");
-    const rows = Array.from({ length: 4_500 }, (_, i) => JSON.stringify({ seq: i + 1, at: now, key: i ? "run:" + i : "paid:A", ...(i ? { type: "run", what: "woke" } : paid("A")) }));
+    const rows = Array.from({ length: 4_500 }, (_, i) => JSON.stringify({ seq: i + 1, at: now, key: i ? "run:" + i : "paid:A", ...(i ? { type: "run", what: i === 1 ? "routine_offered" : "woke" } : paid("A")) }));
     writeFileSync(file, rows.join("\n") + "\n", { mode: 0o600 });
     const events = openEvents(file, clock);
-    expect(events.has("paid:A")).toBe(true);
-    expect(events.all().length).toBe(2_001);
+    expect([events.has("paid:A"), events.has("run:1"), events.has("run:2")]).toEqual([true, true, false]);
+    expect(events.all().length).toBe(2_002);
     expect(events.add("run:new", { type: "run", what: "woke" }).event.seq).toBe(4_501);
     events.close();
   });
@@ -104,6 +104,22 @@ describe("notices", () => {
     expect(again.pending()).toEqual([]);
     again.close();
     events.close();
+  });
+  it("lets something newer take the place of one that nobody heard, and says whether that was so", () => {
+    const file = join(dir, "notices.jsonl"), notices = openNotices(file, [], clock);
+    for (const id of ["a", "b"]) notices.add({ id, kind: "attention", text: `It is ${id}.` });
+    expect([notices.unsaid(), notices.unsaid("a"), notices.unsaid("c")]).toEqual([2, 1, 0]);
+    expect(notices.drop("a")).toBe("It is a.");
+    expect([notices.drop("a"), notices.drop("c"), notices.unsaid("a")]).toEqual([null, null, 0]);
+    // An answer takes this one along just now. Whether it arrives is known a moment later.
+    expect(notices.pending().map(({ id }) => id)).toEqual(["b"]);
+    expect(notices.drop("b")).toBeNull();
+    now += 61_000;
+    expect(notices.drop("b")).toBe("It is b.");
+    notices.close();
+    const again = openNotices(file, [], clock);
+    expect(again.pending()).toEqual([]);
+    again.close();
   });
 });
 

@@ -28,7 +28,7 @@ export async function lookupSellerPayment(intent: ApprovedSellerPayment, lookup:
   };
   if (found.state === "failed") return {
     ok: false, outcome: "refused" as const, operation_id: intent.operationId, payment: receipt,
-    message: "The wallet confirmed that the funding transaction failed.",
+    message: "Market confirmed that the payment for it failed.",
   };
   return {
     ok: true, outcome: "pending" as const, operation_id: intent.operationId, payment: receipt,

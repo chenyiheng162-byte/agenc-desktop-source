@@ -96,7 +96,7 @@ export function MarketApprovalToast({
       ) : work ? (
         <div className="market-wait-line market-toast-row">
           <div className="market-wait-text">
-            <strong>{({ claim: "Take job", submit: "Send room result", release: work.job.cleanup ? "Close expired claim" : "Give job back" })[work.action]}</strong>
+            <strong>{({ claim: "Take job", submit: "Send room result", release: work.job.cleanup ? "Close overdue job" : "Give job back" })[work.action]}</strong>
             <span className="market-wait-meta">{work.job.title}</span>
           </div>
           <button className="market-button market-button-primary" onClick={onOpenMarket}>Review all terms in Market</button>

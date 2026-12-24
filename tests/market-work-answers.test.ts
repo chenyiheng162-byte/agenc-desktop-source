@@ -89,7 +89,7 @@ describe("market_work take, submit and give back say their card's figures", () =
     const { answer } = await (await chat(CLAIM_QUOTE))({ action: "claim", task: TASK });
     expect(answer.ok).toBe(true);
     // The card's open lines only (rt14-b bug 1): the network fee stays behind Details.
-    expect(answer.message).toContain("Its card says: Reward $0.10; Your agent gets after fees $0.10; Deposit, back on delivery $0.50; Claim rent $0.14; First worker record cost $0.26; From your agent's own money $0.90.");
+    expect(answer.message).toContain("Its card says: Reward $0.10; Your agent gets after fees $0.10; Deposit, back on delivery $0.50; Held until the job is over $0.14; Your agent's marketplace record, once $0.26; From your agent's own money $0.90.");
     expect(answer.message).not.toMatch(/Network fee/);
     expect(answer.message).toContain("The deposit comes back on delivery, or if the job is given back within its first hour.");
     expect(answer.message).toContain("Tell the user every one of these lines");

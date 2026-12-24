@@ -26,7 +26,7 @@ it("keeps hosted pairing optional and verifies only the selected seller on reque
     })));
     expect(box.textContent).toContain("You can still hire here");
     expect(peer).not.toHaveBeenCalled();
-    await click("Paired job room");
+    await click("Do paid work on another computer");
     expect(peer.mock.calls).toEqual([["status"]]);
     expect(box.textContent).toContain("Mock seller");
     const select = box.querySelector("select")!;
@@ -47,8 +47,8 @@ it("keeps hosted pairing optional and verifies only the selected seller on reque
     await click("Verify and pair");
     expect(box.textContent).toContain("Could not verify this room");
     expect(box.textContent).not.toContain("private-test-input");
-    await click("Paired job room");
-    await click("Paired job room");
+    await click("Do paid work on another computer");
+    await click("Do paid work on another computer");
     expect(box.querySelector("textarea")!.value).toBe("");
   } finally {
     await act(async () => root.unmount());

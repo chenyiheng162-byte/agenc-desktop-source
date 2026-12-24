@@ -27,8 +27,14 @@ afterEach(async () => {
 });
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** Wait for work outside this thread, such as a digest. By time, not by turns: a busy computer needs more of them. */
+const until = async (done: () => boolean) => {
+  const end = performance.now() + 4_000;
+  while (!done() && performance.now() < end) await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+};
 
-async function cancellable(kind: JobView["kind"], status: "starting" | "waiting" = "waiting") {
+/** `more`: what a newer wallet says besides its words, such as the figures of a cancel. */
+async function cancellable(kind: JobView["kind"], status: "starting" | "waiting" = "waiting", more: Partial<JobView> = {}) {
   const { MarketJobs } = await import("../src/renderer/src/components/market/MarketJobs.js");
   const { USDC_MINT } = await import("../src/vendor/agenc-wallet/format.js");
   const job: JobView = {
@@ -41,7 +47,7 @@ async function cancellable(kind: JobView["kind"], status: "starting" | "waiting"
   const amount = kind === "request" ? "reward of 1.000000 USDC" : "price of 0.005000001 SOL";
   const refundQuote = `Cancelling refunds the full ${amount} to the payer. Cleanup returns the refundable SOL rent actually paid. ` +
     "Cancellation and cleanup each cost up to 0.000005 SOL in network fees. The one-time marketplace record costs 0.0013 SOL. Fees and permanent rent stay paid.";
-  const whole: JobView & { refundQuote?: string } = { ...job, refundQuote };
+  const whole: JobView & { refundQuote?: string } = { ...job, refundQuote, ...more };
   // The mini DOM has no native dialog. Chromium sends 'cancel' on Escape.
   vi.stubGlobal("HTMLElement", MiniElement);
   const create = dom.document.createElement.bind(dom.document);
@@ -101,6 +107,25 @@ it.each(["starting", "waiting"] as const)("keeps a %s job on Escape or Keep and 
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(dom.document.querySelector("dialog")).toBeNull();
   expect(buttonNamed(dom, "Cancel and get the reward back")!.hasAttribute("disabled")).toBe(true);
+});
+
+it("says what comes back and what does not in figures, with the wallet's own words behind Details", async () => {
+  const { USDC_MINT } = await import("../src/vendor/agenc-wallet/format.js");
+  const usdc = (units: string) => ({ mint: USDC_MINT, decimals: 6, units, lamports: units, usdCents: null });
+  const refund = { back: usdc("5000000"), to: "agent" as const, deposits: { lamports: "4899625", usdCents: 49 }, fees: { lamports: "10000", usdCents: 0.1 }, record: { lamports: "1300000", usdCents: 13 } };
+  const { ask, refundQuote } = await cancellable("request", "waiting", { refund });
+  await ask();
+  const dialog = dom.document.querySelector("dialog[open]")!;
+  const rows = dialog.querySelector("dl")!.querySelectorAll("div").map(row => row.textContent);
+  expect(rows).toEqual(["Comes back to the agent's own money5.00 USDC", "Comes back when the job is closed, at most$0.49",
+    "Does not come back: network feesless than $0.01", "Does not come back: your marketplace record, once$0.13"]);
+  // The record is named once, and the wallet's words stand behind Details.
+  expect(dialog.textContent.split("$0.13")).toHaveLength(2);
+  const details = dialog.querySelector("details")!.textContent;
+  expect(details).toContain(refundQuote);
+  expect(dialog.textContent.replace(details, "")).not.toContain(refundQuote);
+  expect(dialog.textContent).toContain("If the USDC cannot be sent there, it waits for you on Home.");
+  expect(dom.document.activeElement).toBe(buttonNamed(dom, "Keep job"));
 });
 
 it("drops a starting hire's confirmation if the refreshed job has no quote, even when the list still has one", async () => {
@@ -192,6 +217,38 @@ it.each([true, false])("holds Approve while the file read is pending, then respe
     expect(pay()).toBeUndefined();
     expect(approvals).toEqual([]);
   }
+});
+
+// Every delivery that waits stands open. When one is paid, the next one moves up to where the pointer still rests.
+it("takes no yes for the next delivery in the moment the list moves", async () => {
+  const { MarketJobs } = await import("../src/renderer/src/components/market/MarketJobs.js");
+  const first = { ...deliveredJob(), id: "first" }, second = { ...deliveredJob(), id: "second" }, paid: string[] = [];
+  dom.window.agenc = { timeline: true, marketCall: async (method: string, params: { jobId: string }) => {
+    if (method === "jobs.approve") { paid.push(params.jobId); return { ok: true, result: null }; }
+    if (method !== "jobs.reviewRecord") return { ok: true, result: null };
+    const quote = { id: "quote", submissionCount: 1, deliveryHash: first.result!.hash, actions: ["reject"], fee: first.price, canPay: true };
+    return { ok: true, result: { quote, termsAvailable: true, entries: [], historyAvailable: true, draft: null } };
+  } };
+  const clock = vi.spyOn(performance, "now");
+  const draw = (at: number, ...buying: JobView[]) => {
+    clock.mockReturnValue(at);
+    return act(async () => root.render(createElement(MarketJobs, {
+      data: { overview: { agents: [] }, buying, working: [] } as never,
+      role: "buying", onRole() {}, focusJobId: null, onFocused() {}, onFindSomeone() {}, refresh() {},
+    })));
+  };
+  const pay = async (at: number) => {
+    clock.mockReturnValue(at);
+    const button = dom.document.querySelectorAll("button").find(b => b.textContent.startsWith("Approve and pay"))!;
+    await act(async () => { button.dispatchEvent(new MiniEvent("click")); });
+    return [...paid];
+  };
+  await draw(10_000, first, second);
+  expect(await pay(10_001)).toEqual(["first"]);
+  await draw(12_000, { ...first, status: "paid", canApprove: false, canRefund: false }, second);
+  expect(await pay(12_699)).toEqual(["first"]);
+  expect(dom.document.body.textContent).toContain("Ready in a moment");
+  expect(await pay(12_700)).toEqual(["first", "second"]);
 });
 
 async function reviewCosts() {
@@ -291,7 +348,7 @@ async function longDeliveries(count = 1, shortened = false) {
   const pay = () => act(async () => { buttons("Approve and pay")[0]?.dispatchEvent(new MiniEvent("click")); });
   const ready = () => buttons("Approve and pay").filter(b => {
     const panel = b.closest(".market-job-panel")!;
-    return !b.hasAttribute("disabled") && !panel.hasAttribute("disabled") && panel.textContent.includes("Held price");
+    return !b.hasAttribute("disabled") && !panel.hasAttribute("disabled") && panel.textContent.includes("Put aside already");
   }).length;
   const opened = () => rows.filter(({ full }) => dom.document.body.textContent.includes(full.text)).length;
   return { ...rows[0]!, calls, wallet, approvals, perSecond, draw, show, pay, ready, opened };
@@ -303,7 +360,7 @@ it.each(["first", "new-rent"])("withdraws payment when a later check blocks the 
   await f.show();
   expect(f.ready()).toBe(1);
   // Rent on a different review action can change the ID without changing the fee for Pay.
-  const reason = "This wallet cannot check a required file without a name.";
+  const reason = "Market cannot check a required file without a name.";
   f.wallet.page = { id, canPay: false, paymentBlockedReason: reason };
   await f.draw(true);
   expect(f.ready()).toBe(0);
@@ -374,7 +431,7 @@ it.each(["BUSY", "NETWORK"])("keeps the shown terms across one %s failure and us
   await f.draw(true);
   expect(f.opened()).toBe(1);
   expect(f.ready()).toBe(1);
-  expect(dom.document.body.textContent).toContain("Held price");
+  expect(dom.document.body.textContent).toContain("Put aside already");
   await f.pay();
   const displayHash = createHash("sha256").update(JSON.stringify([f.full.text, []])).digest("hex");
   const shown = { jobId: f.job.id, claim: "claim", generation: "4", round: 1, hash: f.full.hash, displayHash };
@@ -396,7 +453,7 @@ it.each(["same", "claim", "generation", "round", "review end", "hash", "quote ha
   await f.show();
   f.wallet.absent = true;
   await f.draw(true);
-  expect(dom.document.body.textContent).not.toContain("Held price");
+  expect(dom.document.body.textContent).not.toContain("Put aside already");
   expect(f.opened()).toBe(1);
   await f.pay();
   expect(f.approvals).toEqual([]);
@@ -434,10 +491,10 @@ it.each(["deadline", "outage", "price", "refusal"])("drops unusable costs withou
     for (let i = 0; i < 11; i++) { await advance(10_000); await f.draw(true); }
     expect(f.calls.terms).toBe(5);
     expect(f.ready()).toBe(1);
-    expect(dom.document.body.textContent).toContain("Held price");
+    expect(dom.document.body.textContent).toContain("Put aside already");
     await advance(10_000);
   }
-  expect(dom.document.body.textContent).not.toContain("Held price");
+  expect(dom.document.body.textContent).not.toContain("Put aside already");
   expect(f.opened()).toBe(1);
   await f.pay();
   expect(f.approvals).toEqual([]);
@@ -801,9 +858,7 @@ it.each([true, false])("requires the verified whole replacement on screen withou
   };
   const settle = async () => {
     // Web Crypto verifies the newly read bytes off the main thread.
-    for (let i = 0; i < 100 && !buttonNamed(dom, "Show all of it") && pay().hasAttribute("disabled"); i++) {
-      await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
-    }
+    await until(() => !!buttonNamed(dom, "Show all of it") || !pay().hasAttribute("disabled"));
   };
   await draw();
   await settle();
@@ -854,8 +909,7 @@ it.each([true, false])("a short replacement needs a checked owner quote and all 
     role: "buying", onRole() {}, focusJobId: null, onFocused() {}, onFindSomeone() {}, refresh() {},
   })));
   const pay = () => dom.document.querySelectorAll("button").find(b => b.textContent.startsWith("Approve and pay"))!;
-  for (let i = 0; choice && i < 100 && pay().hasAttribute("disabled"); i++)
-    await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  if (choice) await until(() => !pay().hasAttribute("disabled"));
   expect(pay().hasAttribute("disabled")).toBe(!choice);
   if (choice) {
     expect(dom.document.body.textContent).not.toContain("It is paid in 24 hours.");
@@ -910,7 +964,7 @@ it.each(["job", "contest", "private"])("sends the displayed caption and file lis
   expect(dom.document.body.textContent).toContain(text);
   expect(pay().hasAttribute("disabled")).toBe(false);
   await act(async () => { pay().dispatchEvent(new MiniEvent("click")); });
-  for (let i = 0; i < 100 && !calls.length; i++) await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+  await until(() => calls.length > 0);
   const displayHash = createHash("sha256").update(JSON.stringify([text, [[file.name, file.type, file.bytes, file.sha256]]])).digest("hex");
   expect(calls).toEqual([{ jobId: job.id, quoteId: quote.id, ...(contest && { approve: true }),
     shown: { jobId: job.id, ...(contest && { entryId: entry.id }), claim: "claim", generation: "4", round: 2, hash, displayHash } }]);

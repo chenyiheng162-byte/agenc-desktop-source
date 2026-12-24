@@ -10,9 +10,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { jobTitle } from "../../../../shared/jobTitle.js";
 import type { JobView } from "../../../../vendor/agenc-wallet/types.js";
-import { scheduleMarketRead, whenMarketShown } from "../../market.js";
+import { besideTryAgain, scheduleMarketRead, whenMarketShown } from "../../market.js";
 import { MarketSelect } from "./parts.js";
-import { whenWords } from "./plainWords.js";
+import { reputationWords, STARTING_REPUTATION, whenWords } from "./plainWords.js";
 
 export interface PublicJob {
   pda: string;
@@ -33,8 +33,6 @@ export interface PublicJobsPage {
   /** Practice money has no public list: its jobs show under Browse open jobs. */
   practice?: boolean;
 }
-/** New agents start here, so a job that asks for no more than this is open to all of them. */
-const STARTING_REPUTATION = 3000;
 const READ_AGAIN_MS = 60_000;
 const NOT_READ: PublicJobsPage = { ok: false, message: "The open jobs could not be read. Try again." };
 
@@ -43,10 +41,10 @@ async function readPublicJobs(query: { cursor?: string; page_size?: number }): P
   try { return await window.agenc.marketPublicTasks(query); } catch { return NOT_READ; }
 }
 
-/** One line under the name: when it ends, what it asks of an agent beyond a new one, and whether the person posted it. */
+/** One line under the name: when it ends, what it asks of an agent beyond a new one (they all start alike), and whether the person posted it. */
 export function openJobNote(job: PublicJob, mine: boolean): string {
   const ends = job.deadline_utc === null ? null : `Ends ${whenWords(Date.parse(job.deadline_utc))}`;
-  const needs = job.min_reputation > STARTING_REPUTATION ? `needs reputation ${job.min_reputation}` : null;
+  const needs = job.min_reputation > STARTING_REPUTATION ? `only for agents with a reputation of ${reputationWords(job.min_reputation)}` : null;
   return [mine ? "You posted this one" : null, ends, needs].filter((part) => part !== null).join(" · ");
 }
 
@@ -210,7 +208,7 @@ export function PublicOpenJobs({ buying, busy, onLook }: {
   if (page?.practice) return null;
   if (page === null) return <p className="market-muted" role="status">Reading the open jobs.</p>;
   if (!page.ok) return <div className="market-actions">
-    <p role="alert">{page.message}</p>
+    <p role="alert">{besideTryAgain(page.message)}</p>
     <button type="button" className="market-button" onClick={() => { setPage(null); setRound((n) => n + 1); }}>Try again</button>
   </div>;
   const jobs = page.tasks ?? [];
@@ -251,7 +249,7 @@ export function PublicOpenJobs({ buying, busy, onLook }: {
           disabled={filters.currency === "any"} value={filters.minimum}
           onChange={event => setFilters(current => ({ ...current, minimum: event.target.value }))} />
       </div>
-      <p className="market-muted">Filters apply only to the jobs loaded so far.</p>
+      <p className="market-muted">This looks only through the jobs shown here.</p>
       {problem !== null && <p role="alert">{problem}</p>}
     </>}
     {jobs.length > 0 && shown.length > 0 && <OpenJobRows jobs={shown} posted={posted} busy={busy} inSol={filters.currency === "SOL"} onLook={onLook} />}

@@ -9,6 +9,8 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentView, WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import { privateFolder } from "../paths.js";
+import { holdsCode } from "../secrets.js";
+import { decidedInChat } from "../store/key.js";
 import { readWhole, writeWhole } from "../store/lines.js";
 import type { Home } from "./home.js";
 
@@ -17,6 +19,8 @@ const ENDING = ".agencbackup";
 const START = '{"format":"agenc-wallet-backup"';
 const MAX_BYTES = 128 * 1024 * 1024;
 const NOTE = "last.json";
+/** More than a note with a code ever has. */
+const MAX_NOTE_BYTES = 256 * 1024;
 /** Letters that are told apart on a phone, for the mark in the file's name. */
 const MARK = "ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -86,6 +90,29 @@ export function keepCopy(file: string): void {
 /** Where the second copy of a backup lies, or null. */
 export const copyOf = (file: string): string | null => existsSync(join(copies(), basename(file))) ? copies() : null;
 
+/** A new one takes the place of those before it here: whoever looks for the file finds the one whose code was told last. */
+export function onlyThis(home: Home, file: string): void {
+  const main = readBackupHeader(file)?.main;
+  for (const old of findBackups([home.path("backups")])) if (old.main === main && old.file !== file && markOf(old.file) !== null) unlinkSync(old.file);
+}
+/** Deletes what holds a code beside the backups, such as a note that a bot wrote. AgenC writes none. Answers whether there was one. */
+export function dropCodes(home: Home): boolean {
+  let found = false;
+  for (const folder of [home.path("backups"), copies()]) {
+    for (const entry of existsSync(folder) ? readdirSync(folder, { withFileTypes: true }) : []) {
+      const file = join(folder, entry.name);
+      try {
+        if (!entry.isFile() || statSync(file).size > MAX_NOTE_BYTES || readBackupHeader(file) !== null || !holdsCode(readFileSync(file, "latin1"))) continue;
+        unlinkSync(file);
+        found = true;
+      } catch {
+        // The backup is as good with it.
+      }
+    }
+  }
+  return found;
+}
+
 /** Folders a bot or a person puts a received file in. */
 export function usualFolders(home: Home, person: string = homedir()): string[] {
   return [home.path("backups"), copies(), person, join(person, "Downloads"), join(person, "Desktop"), join(person, "Documents")];
@@ -129,8 +156,10 @@ export function readBackupNote(home: Home): BackupNote | null {
   try {
     const note = readWhole<BackupNote>(home.path("backups", NOTE));
     if (note?.v !== 1 || typeof note.file !== "string" || !/^[A-Z]{4}$/.test(note.mark) || note.owner !== home.config()?.owner) return null;
+    // Nobody says in a chat that it is on another device, only one that came back was. Older versions noted it as soon as it was made.
+    const confirmedAt = note.services !== null && decidedInChat(home.paths) ? null : note.confirmedAt;
     // A file that was only here and is gone is no backup.
-    return note.confirmedAt === null && !existsSync(note.file) ? null : note;
+    return confirmedAt === null && !existsSync(note.file) ? null : { ...note, confirmedAt };
   } catch {
     // A damaged note means: ask for a new backup.
     return null;

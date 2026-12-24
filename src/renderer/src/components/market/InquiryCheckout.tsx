@@ -69,7 +69,7 @@ export function InquiryCheckout({ agreement, service, inquiries, buyer, maxPrice
     </dl>}
     {quote && <JobQuoteDetails approval={quote} />}
     {draft.change && <p className="market-muted" data-market-exact-amount="" role="status">{draft.change}</p>}
-    {quote && !bound && <p role="alert">This wallet could not confirm the selected terms.</p>}
+    {quote && !bound && <p role="alert">Market could not confirm the selected terms.</p>}
     {expired && <p role="alert">The quote expired. <button onClick={draft.refresh}>Refresh quote</button></p>}
     {(draft.error || error) && <p role="alert">{draft.error || error} <button onClick={draft.refresh}>Refresh quote</button></p>}
     <button type="button" key={quote?.id} disabled={!quote || !bound || expired || busy || paused || shown === false} onClick={async () => {

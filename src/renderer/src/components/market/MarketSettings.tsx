@@ -1,6 +1,6 @@
 import { LockedSetting } from "./LockedSetting.js";
 import { PaidAgentRow } from "./PaidAgentRow.js";
-import { marketCall, marketMessage, timeAgo, useNow } from "../../market.js";
+import { besideTryAgain, marketCall, marketMessage, timeAgo, useNow } from "../../market.js";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { jobRoomSize, type MarketConnectionState, type MarketEarningState, type MarketSharedReadsState } from "../../../../shared/market.js";
 import { CODEX_PLAN_UNAVAILABLE, paidJobsOff } from "../../../../shared/paidAgent.js";
@@ -233,7 +233,7 @@ export function TakeJobsRow({ state, unreadable, busy, error, onChange, onRetry,
         ))}
         {error === null && state?.problem !== undefined && (
           <p className="settings-feedback is-error market-take-jobs-error" role="alert">
-            {state.problem}{" "}
+            {besideTryAgain(state.problem)}{" "}
             <button type="button" className="market-take-jobs-retry" disabled={busy || state.pending === true} onClick={onRetry}>Try again</button>
           </p>
         )}

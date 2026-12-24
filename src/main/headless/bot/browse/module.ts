@@ -9,6 +9,7 @@ import { formatMarketCard } from "../../chat-cards/index.mjs";
 import { BotFailure, type BotModule, type BotTool, type ToolAnswer, type ToolCall } from "../contract.js";
 import { serviceFile } from "../programs.js";
 import { inChat, OTHERS_WORDS, plain, quoted } from "../words.js";
+import { refusedReason } from "../work/rules.js";
 
 const READ_MS = 45_000;
 
@@ -18,6 +19,16 @@ function cleaned(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(cleaned);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, cleaned(part)]));
   return value;
+}
+
+/** Every newly registered bot has this much. One that lost a dispute has less, and hears that from market_work. */
+const NEW_BOT = { reputation: 5_000, capabilities: 1n };
+interface JobRow { pda?: string; title?: string; min_reputation?: number; required_capabilities?: string; known_capabilities?: string[]; verified?: boolean }
+/** What the marketplace asks of a worker says nothing to a person. They need to know whether this bot can take the job. */
+function forThisBot(row: JobRow) {
+  const { pda, min_reputation = 0, required_capabilities = "0", known_capabilities: _names, verified: _checked, ...rest } = row;
+  const why = min_reputation > NEW_BOT.reputation ? "reputation" : (BigInt(required_capabilities) & ~NEW_BOT.capabilities) !== 0n ? "capability" : null;
+  return { task: pda, ...rest, bot_can_take: why === null, ...(why && { why_not: refusedReason({ code: why, message: "" }).words }) };
 }
 
 /** A card ends with a word to a person who clicks. Where they decide in the chat, the bot hears what it does with the list. */
@@ -34,11 +45,12 @@ function answer(tool: "market_open_tasks" | "market_find", page: Record<string, 
     return { ok: false, error: page.unreadable ? "offline" : "bad_input", message, again: page.unreadable ? "later" : "never" };
   }
   const { tasks, services, next_cursor, next_offset, total } = page as Record<string, unknown[]>;
-  const rows = tasks ?? services ?? [];
+  const jobs = tasks?.map(row => forThisBot(row as JobRow)), rows = tasks ?? services ?? [];
   const card = rows.length ? formatMarketCard(tool, page, { network: "mainnet", now: Date.now() }) : empty, text = inChat() ? card?.replace(NEXT[tool][0], NEXT[tool][1]) : card;
-  return { ok: true, text: text ?? empty, data: {
+  const cannot = (jobs ?? []).flatMap(({ title, why_not }) => why_not ? [`This bot cannot take ${quoted(title ?? "")}. ${why_not}`] : []);
+  return { ok: true, text: [text ?? empty, ...cannot].join("\n"), data: {
     // "task" is the word market_work asks for.
-    about: OTHERS_WORDS, ...(tasks ? { jobs: cleaned(rows.map(row => ({ task: (row as { pda?: string }).pda, ...row as object }))) } : { services: cleaned(rows) }),
+    about: OTHERS_WORDS, ...(jobs ? { jobs: cleaned(jobs) } : { services: cleaned(rows) }),
     ...(total !== undefined && { total }), ...(next_cursor && { next_cursor }), ...(next_offset !== undefined && { next_offset }),
   } };
 }
@@ -65,7 +77,7 @@ export const browse: BotModule = {
   name: "browse",
   tools: [
     { name: "market_open_tasks", readOnly: true, input: openTaskInputs,
-      description: "Browse public jobs with their pay and deadline, for a person who only wants to look around. To find work and do it use market_work with action next, it takes the best one. Use next_cursor for more. " +
+      description: "Browse public jobs with their pay and deadline, for a person who only wants to look around. To find work and do it use market_work with action next, it takes the best one. " +
         "A query has to stand in a title word for word, and most titles are in English. So leave it out to find a job that the person names.",
       ...here(async (args, call) => answer("market_open_tasks",
         await listOpenTasks("mainnet", () => null, args as z.infer<z.ZodObject<typeof openTaskInputs>>, { scope: call.session, signal: signalOf(call), workEnabled: false }),

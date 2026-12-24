@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import type { PaymentOutcome } from "../../../../vendor/agenc-wallet/money-operations.js";
 import type { Ask, BotContext, Quote } from "../contract.js";
-import { module, refusedWords } from "./module.js";
+import { refusedWords } from "../money.js";
+import { module } from "./module.js";
 
 it("says that the network took its cost only when the wallet service names one", () => {
   const failed: PaymentOutcome = { id: "q-1", signature: "s", state: "failed" };

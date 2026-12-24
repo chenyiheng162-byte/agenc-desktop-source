@@ -1,6 +1,6 @@
 // Start: npx vite --config vite.timeline-parts.config.ts
-// Run: ELECTRON_DISABLE_SANDBOX=1 ELECTRON_OZONE_PLATFORM_HINT=headless \
-//      npx electron --no-sandbox scripts/check-timeline-parts.cjs
+// Run: npx electron --no-sandbox \
+//      --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/check-timeline-parts.cjs
 const { app, BrowserWindow } = require('electron');
 const { mkdirSync, mkdtempSync } = require('node:fs');
 const { writeFile } = require('node:fs/promises');
@@ -84,6 +84,14 @@ app.whenReady().then(async () => {
         if (i > 0) await click(`[data-test="changes"] .tl-files li:nth-child(${i + 1}) button`);
         const contents = await js('return document.querySelector("[data-test=changes] .tl-diff").innerText;');
         assert.ok(contents.includes(['formatCost', 'planLabel', 'export const cost', 'Diff not available'][i]), 'Selected file diff');
+        // Each line is drawn as code: small, in the code font, and what came or went on a ground of its own.
+        const lines = await js(`return [...document.querySelectorAll("[data-test=changes] .tl-diff .review-line")].map(line => { const style = getComputedStyle(line);
+          return { kind: /diff-(add|del|ctx)/.exec(line.className)?.[1], mono: /mono/i.test(getComputedStyle(line.querySelector(".diff-text")).fontFamily), ground: style.backgroundColor, least: parseFloat(style.minHeight) || 0 }; });`);
+        for (const line of lines) {
+          assert.ok(line.mono && line.least < 20, 'A changed line in the code font and no taller than its text: ' + JSON.stringify(line));
+          if (line.kind !== 'ctx') assert.notEqual(line.ground, 'rgba(0, 0, 0, 0)', 'A line that came or went needs its ground: ' + JSON.stringify(line));
+        }
+        if (i < 3) assert.ok(lines.length > 0, 'The diff has lines');
         await capture(`${theme}-diff-${i + 1}`);
         await click(`[data-test="changes"] .tl-files li:nth-child(${i + 1}) button`);
       }
@@ -124,9 +132,9 @@ app.whenReady().then(async () => {
       await js('document.querySelectorAll(".tl-terminal")[7].scrollTop=999999;');
       await capture(`${theme}-command-tail`);
       await load(theme, 'usage');
-      assert.equal(await js('return document.querySelectorAll(".tl-end").length;'), 13);
-      assert.equal(await js('return document.querySelectorAll(".tl-usage")[4].textContent.includes("$");'), false);
-      assert.equal(await js('return document.querySelectorAll(".tl-usage")[2].textContent.includes("0");'), false);
+      assert.equal(await js('return document.querySelectorAll(".tl-end").length;'), 10); assert.equal(await js('return document.querySelectorAll(".notice-line.chat-open").length;'), 3);
+      assert.equal(await js('return document.querySelectorAll(".tl-usage").length;'), 6); assert.equal(await js('return document.querySelectorAll(".tl-usage")[3].textContent.includes("$");'), false);
+      assert.equal(await js('return document.querySelectorAll(".tl-preview-usage")[2].querySelector(".tl-usage");'), null);
       await noOverflow(); await capture(`${theme}-usage-and-ends`);
       window.setSize(390, 900);
       await load(theme, 'work'); await noOverflow(); await capture(`${theme}-narrow`);

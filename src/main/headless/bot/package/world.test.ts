@@ -93,7 +93,7 @@ const OPEN = "The bot has a paid job in hand.";
 describe.skipIf(worldMissing || !existsSync(walletCli))("a computer with a job in hand", () => {
   it("is updated only after the delivery, and the pay is told once by the new version", async () => {
     world = await startWorld();
-    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 1, usdc: 5 })]);
+    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 0.4, usdc: 5 })]);
     const { setup, get } = await installed(home);
     expect((await get("0.1.39")).ok).toBe(true);
     let bot = await startBot(world, home, [quiet]);
@@ -131,7 +131,7 @@ describe.skipIf(worldMissing || !existsSync(walletCli))("a computer with a job i
 
   it("keeps the job when the program is removed all the same, and delivers it after a new install", async () => {
     world = await startWorld();
-    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 1, usdc: 5 })]);
+    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 0.4, usdc: 5 })]);
     const { places, setup, get } = await installed(home);
     await get("0.1.39");
     let bot = await startBot(world, home, [quiet]);

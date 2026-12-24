@@ -63,7 +63,14 @@ export function restoreWaits(home: Home): boolean {
   return note !== null && note.settled !== true;
 }
 
-function settle(home: Home): void {
+/** When the backup was made whose wallet still waits for the owner's word. What it knows is so old. Null: nobody can say when. Undefined: none waits. */
+export function waitsSince(home: Home): number | null | undefined {
+  const note = noteOf(home);
+  return note === null || note.settled === true ? undefined : note.madeAt ?? null;
+}
+
+/** The owner's word is there. */
+export function restoreSettled(home: Home): void {
   const note = noteOf(home);
   if (note === null) return;
   try {
@@ -78,7 +85,7 @@ export async function stillWaits(app: Pick<App, "home" | "talk">): Promise<boole
   if (!restoreWaits(app.home)) return false;
   const view = await app.talk.read("business.status", {}).catch(() => undefined);
   if (view === undefined || view?.requiresConsent === true) return true;
-  settle(app.home);
+  restoreSettled(app.home);
   return false;
 }
 
@@ -117,7 +124,7 @@ export async function goOnHere(app: App): Promise<void> {
     try {
       view = await talk.read("business.status", {});
       if (view === null || !view.requiresConsent) {
-        settle(home);
+        restoreSettled(home);
         return;
       }
     } catch (error) {
@@ -158,7 +165,7 @@ export async function goOnHere(app: App): Promise<void> {
         });
       });
       if (works === null) continue;
-      settle(home);
+      restoreSettled(home);
       await ui.read({
         title: "Your bot may work here now",
         body: [{ text: "Now write to your bot in the chat: Go on with your work.", tone: "strong" }, "",

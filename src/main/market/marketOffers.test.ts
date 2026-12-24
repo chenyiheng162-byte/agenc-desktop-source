@@ -1444,7 +1444,7 @@ describe("market_offer, ordered by the wallet service that took a change (review
     expect(await second.offers.serialized("agent_a", pause(w))).toEqual({ ok: false, error: { code: "STILL_SAVING", message: STILL } });
     const replay = await second.offers.run("agent_a", { action: "change", service: "offer_1", price_usd: 40 }, { idempotencyKey: "chat-1:before-restart" });
     expect(replay.outcome).toBe("unknown");
-    expect(replay.message).toContain("the wallet that took it may still make it");
+    expect(replay.message).toContain("it may still be made");
     // Once another service answers, the change can no longer be made: settled as not known, and the lock is free.
     run.restart();
     expect((await second.offers.run("agent_a", { action: "change", service: "offer_1", price_usd: 40 }, { idempotencyKey: "chat-1:before-restart" })).message)

@@ -58,7 +58,11 @@ async function show(job: JobView, host: Partial<MarketHostState> = {}, others: J
   let push: ((state: MarketHostState) => void) | undefined;
   const reads = { buying: 0, working: 0, overview: 0 };
   const fresh: boolean[] = [];
+  /** Why the window says "Offline", if it does. */
+  const shown = { trouble: null as string | null };
   const state = { job, delay: 0, workingDelay: 0, fail: false as boolean | JobView["role"], offline: false,
+    /** What a list that fails is answered with. */
+    refusal: NETWORK as { ok: false; error: { code: string; message: string } },
     /** The balances are asked for and never answer. */
     parked: false,
     /** Only the activity list fails. */
@@ -87,7 +91,7 @@ async function show(job: JobView, host: Partial<MarketHostState> = {}, others: J
         const jobs = [state.job, ...others].filter(row => row.role === params.role).map(view);
         const delay = state.delay + (params.role === "working" ? state.workingDelay : 0);
         if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-        return state.fail === true || state.fail === params.role ? NETWORK : { ok: true, result: { jobs } };
+        return state.fail === true || state.fail === params.role ? state.refusal : { ok: true, result: { jobs } };
       }
       if (method === "jobs.get") {
         whole.asked++;
@@ -108,7 +112,8 @@ async function show(job: JobView, host: Partial<MarketHostState> = {}, others: J
     },
   };
   function Panel() {
-    const { data, refresh } = useMarketPanel();
+    const { data, loadError, refresh } = useMarketPanel();
+    shown.trouble = loadError;
     return data && createElement(MarketJobs, {
       data, role: job.role, onRole() {}, focusJobId: null, onFocused() {}, onFindSomeone() {}, refresh,
     });
@@ -124,7 +129,7 @@ async function show(job: JobView, host: Partial<MarketHostState> = {}, others: J
     else others[other] = saved(others[other]!);
     event?.({ type: "job", jobId });
   };
-  return { reads, state, emit, fresh, answer, whole, change };
+  return { reads, state, emit, fresh, answer, whole, change, shown };
 }
 
 it("updates a waiting buyer card on a burst of job events without refreshing balances", async () => {
@@ -394,9 +399,9 @@ it("keeps the previous receipt and backs off when the list fails", async () => {
   await emit();
   await advance(2_000);
   expect(reads).toEqual({ buying: 2, working: 2, overview: 1 });
-  // The server asks for 15 minutes between reads. A held card tries sooner, then later each time. Events change nothing.
+  // The server asks for 15 minutes between reads. A held card tries sooner, then later each time, up to two minutes. Events change nothing.
   const waits: number[] = [];
-  for (let second = 0; second < 630; second++) {
+  for (let second = 0; second < 390; second++) {
     const before = reads.buying;
     if (second % 20 === 0) await emit();
     await advance(1_000);
@@ -404,9 +409,58 @@ it("keeps the previous receipt and backs off when the list fails", async () => {
     waits.push((Date.now() - last) / 1_000);
     last = Date.now();
   }
-  expect(waits).toEqual([20, 40, 80, 160, 320]);
+  expect(waits).toEqual([20, 40, 80, 120, 120]);
   expect(row()).toContain("Paid to the provider.");
   expect(reads).toEqual({ buying: 7, working: 7, overview: 6 });
+});
+
+it("keeps to the server's pace after failures while it asks for one", async () => {
+  const { reads, state, emit } = await show({ ...deliveredJob(), status: "paid", canApprove: false, statusText: "Paid to the provider." }, { refreshesSlower: true });
+  state.fail = true;
+  await emit();
+  const waits: number[] = [];
+  let last = Date.now();
+  for (let second = 0; second < 700; second++) {
+    const before = reads.buying;
+    await advance(1_000);
+    if (reads.buying === before) continue;
+    waits.push(Math.round((Date.now() - last) / 1_000));
+    last = Date.now();
+  }
+  // The lists once more for the held card, then all of it, later each time.
+  expect(waits.slice(2)).toEqual([40, 80, 160, 320]);
+});
+
+it("reads at once when the computer's network is back, and at most two minutes later in any case", async () => {
+  const { reads, state, shown } = await show(deliveredJob(), { refreshSeconds: { marketPanel: 20, settingsOverview: 20 } });
+  expect(shown.trouble).toBeNull();
+  state.fail = true;
+  state.offline = true;
+  await run(10 * 60_000);
+  expect(shown.trouble).not.toBeNull();
+  expect(held()).toEqual([true]);
+  // The network is back, and the computer says so.
+  state.fail = false;
+  state.offline = false;
+  const before = reads.overview;
+  await act(async () => { dom.window.dispatchEvent(new MiniEvent("online")); });
+  await run(250);
+  expect(reads.overview).toBe(before + 1);
+  expect(shown.trouble).toBeNull();
+  expect(held()).toEqual([false]);
+  // Nobody hears of it when only the server was away.
+  state.fail = true;
+  state.offline = true;
+  await run(20 * 60_000);
+  state.fail = false;
+  state.offline = false;
+  await run(121_000);
+  expect(shown.trouble).toBeNull();
+  // With everything there the event asks for nothing.
+  const settled = reads.overview;
+  await act(async () => { dom.window.dispatchEvent(new MiniEvent("online")); });
+  await run(250);
+  expect(reads.overview).toBe(settled);
 });
 
 it("backs off a failed covered read, then accepts the next event without a wake", async () => {
@@ -596,6 +650,30 @@ it("keeps the cards free when only the activity list fails", async () => {
   await run(1_000);
   expect(reads).toEqual({ buying: 2, working: 2, overview: 2 });
   expect(held()).toEqual([false]);
+});
+
+it("is not offline when only the activity list fails, or when the wallet has too many calls at hand", async () => {
+  const { state, emit, shown } = await show(deliveredJob(), { refreshSeconds: { marketPanel: 20, settingsOverview: 20 } });
+  state.activityFails = true;
+  await comeBack();
+  await run(1_000);
+  expect(shown.trouble).toBeNull();
+  state.activityFails = false;
+  // The wallet answers, only not this call. The card waits for the next one.
+  state.fail = true;
+  state.refusal = { ok: false, error: { code: "BUSY", message: "Busy for a moment. Try again." } };
+  await emit();
+  await run(12_000);
+  expect(held()).toEqual([true]);
+  expect(shown.trouble).toBeNull();
+  // No answer from the network is what it was.
+  state.refusal = NETWORK;
+  await run(41_000);
+  expect(shown.trouble).toEqual(expect.any(String));
+  state.fail = false;
+  await run(82_000);
+  expect(held()).toEqual([false]);
+  expect(shown.trouble).toBeNull();
 });
 
 it("ends every hold in a visible window without focus, then rests as the server asks", async () => {

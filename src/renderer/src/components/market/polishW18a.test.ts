@@ -76,10 +76,11 @@ describe("rt17-a 5: Market's Take card lists the worker record once", () => {
       flows: [{ label: "Worker record rent", from: "W", to: "Job", amount: money("1733000", 17) }],
     } as unknown as WorkerQuote;
     const html = text(renderToStaticMarkup(createElement(WorkApproval, { quote, name: "My assistant", refresh: () => {}, onNotice: () => {} })));
-    expect(html).toContain("Worker record rent");
-    expect(html).not.toContain("First worker record cost");
+    const open = (card: string) => card.split("Addresses and exact sums")[0]!;
+    expect(open(html).match(/Your agent's marketplace record, once/gu)?.length).toBe(1);
     const without = text(renderToStaticMarkup(createElement(WorkApproval, { quote: { ...quote, flows: [] }, name: "My assistant", refresh: () => {}, onNotice: () => {} })));
-    expect(without.match(/First worker record cost/gu)?.length).toBe(1);
+    expect(without.match(/Your agent's marketplace record, once/gu)?.length).toBe(1);
+    for (const card of [html, without]) expect(card).not.toMatch(/record rent|record cost/iu);
   });
 });
 

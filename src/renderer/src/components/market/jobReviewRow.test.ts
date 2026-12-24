@@ -22,7 +22,7 @@ describe("the review row on a paid job", () => {
 
   it("says before publishing that the review is public, and signs and publishes with the same request as before", () => {
     const source = readFileSync("src/renderer/src/components/market/JobRating.tsx", "utf8");
-    expect(PUBLIC_REVIEW_LINE).toBe("Your review is public. It is signed with your wallet and published.");
+    expect(PUBLIC_REVIEW_LINE).toBe("Your review is public. Market signs it with the address that paid and publishes it.");
     expect(source).toContain("{PUBLIC_REVIEW_LINE}");
     expect(source).toContain("Sign and publish creator review");
     expect(source).toContain("onReview(stars, text.trim())");

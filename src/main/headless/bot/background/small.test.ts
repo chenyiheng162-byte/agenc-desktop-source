@@ -25,7 +25,7 @@ async function goes(kind: AskKind, costs: Amount[], more: Partial<Quote> = {}, {
       decline: async () => ({ state: "declined", outcome: "" }) };
     const book = openAsks(join(dir, "asks.json")), desk = askDesk([{ name: "m", tools: [], asks: [handler as never] }], book, async () => async () => { sent++; return {} as never; });
     const chat = openChat({ desk, now: Date.now, secret: async () => "", alone: work => work() });
-    const ctx = { now: Date.now, paths: { home: dir }, events: { add: () => {} }, strange: () => strange } as unknown as BotContext, call = { session: "s", call: "", signal: new AbortController().signal };
+    const ctx = { now: Date.now, paths: { home: dir }, events: { has: () => false, add: () => {} }, strange: () => strange } as unknown as BotContext, call = { session: "s", call: "", signal: new AbortController().signal };
     if (run) routineRuns(ctx, call.session);
     const { id } = book.open({ kind, subject: "s", title: "One step", reason: "", by: "s", data: null });
     const said = await chat.follow(ctx, { ok: true, text: "It needs a yes.", data: { state: "asked", ask: id } }, call, performance.now() + 5_000, async () => ({ ok: true, text: "Next." }));

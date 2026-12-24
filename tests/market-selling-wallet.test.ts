@@ -283,7 +283,7 @@ describe("paid job receipts", () => {
     expect(preview).toContain("OperatorAddress");
     expect(preview).toContain("Operator receives (0.01%) 0 SOL");
     expect(preview).toContain("Seller keeps after fees, estimated 0.00000855 SOL");
-    expect(preview).not.toContain("If the operator cannot receive the fee");
+    expect(preview).not.toContain("If the operator cannot be paid");
     const paid = job({ status: "paid", operatorPayment: {
       address: "OperatorAddress", paid: amount("0"), forfeited: amount("0"), sellerNet: amount("8550"),
     } });

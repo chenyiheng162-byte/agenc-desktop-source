@@ -9,14 +9,15 @@
  * with a Retry. Never a grey button and one static line.
  */
 
-import { plainName, shownWords } from "../../../../shared/strangersWords.js";
+import { plainName } from "../../../../shared/strangersWords.js";
+import { askedChecks } from "./askedChecks.js";
 import { jobTitle } from "../../../../shared/jobTitle.js";
 import { MarketBoundary } from "./MarketBoundary.js";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApprovalView, JobView, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 import { setupCardId, type MarketOfferAsk, type WorkerSetupCard } from "../../../../shared/market.js";
 import { STILL_SAVING } from "../../../../shared/market.js";
-import { MarketError, readOfferOutcome, servicePaymentNote, useNow } from "../../market.js";
+import { MarketError, readOfferOutcome, selectMarketJob, servicePaymentNote, useNow } from "../../market.js";
 import { approvalButton, CardReadyNote, hireMovesNow, RestartMarket, useCardGuard } from "./parts.js";
 import { MarketTicker } from "./MarketTicker.js";
 import {
@@ -610,6 +611,7 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
   const service = approval.service;
   const what = service === null ? `wants to post a ${approval.contestCosts ? "contest" : "request"}` : `wants to hire ${readableText(service.name)}`;
   const priced = approvalButton(approval, phase.kind === "failed" ? "Retry" : "Approve");
+  const checks = askedChecks(approval.acceptance);
   const steps = [service === null ? "Posting the request" : `Hiring ${service.name}`];
   const answer = async (approve: boolean): Promise<void> => {
     if ((approve && approval.expiresAt <= Date.now()) || !guard.take()) return;
@@ -629,6 +631,8 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
       guard.answered();
     }
   };
+  /** Market opens on the job this card is about, as from a worker's card (`openWorkJob`). */
+  const follow = () => { selectMarketJob({ jobId: approval.jobId, role: "buying" }); onOpenMarket(); };
   // What became of the job since the yes (rt16-b bug 4); null while the card's own end still says it.
   const later = waiting ? null : buyerLaterWords(job);
   const inMarket = !waiting && phase.kind === "asking" ? marketAnswer(approval.id) : undefined;
@@ -650,9 +654,9 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
       {reviewNote && <p className="market-warn">{reviewNote}</p>}
       {approval.contestOverBudget && <p className="market-warn">This is more than the agent may still spend today. Your yes allows it once.</p>}
       {waiting && approval.spendLimitExceeded && <p className="market-warn">{POST_LIMIT_WORDS}</p>}
-      <Details card={card}>{approval.acceptance?.length ? <ul className="market-acceptance">{approval.acceptance.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul> : null}</Details>
+      <Details card={card}>{checks.length > 0 ? <ul className="market-acceptance">{checks.map((line, i) => <li key={i}>{line}</li>)}</ul> : null}</Details>
       {phase.kind === "working" && <Steps steps={steps} current={0} since={phase.since} />}
-      {phase.kind === "done" && <p className="chat-market-done" role="status">{later ?? phase.words} <button type="button" className="market-link" onClick={onOpenMarket}>Follow it in Market</button></p>}
+      {phase.kind === "done" && <p className="chat-market-done" role="status">{later ?? phase.words} <button type="button" className="market-link" onClick={follow}>Follow it in Market</button></p>}
       {phase.kind === "failed" && <p className={waiting ? "market-error" : "market-muted"} role={waiting ? "alert" : undefined}>{phase.message}</p>}
       {waiting && phase.kind !== "done" && phase.kind !== "working" && (
         <div className="market-actions">
@@ -664,7 +668,7 @@ export function ChatApprovalCard({ approval, waiting, job, onDecide, onOpenMarke
         </div>
       )}
       {waiting && approval.expiresAt <= now && <p className="market-muted">This quote expired. Decline it and ask for a new quote.</p>}
-      {!approval.terms && <p className="market-muted">This quote came from an older wallet. Decline it and ask for a new quote.</p>}
+      {!approval.terms && <p className="market-muted">This quote came from an older version of AgenC. Decline it and ask for a new quote.</p>}
     </article>
   );
 }

@@ -46,6 +46,17 @@ html:root dialog:modal {
   max-width: calc(100vw - 2 * var(--modal-viewport-gap));
   max-height: calc(100dvh - 2 * var(--modal-viewport-gap));
 }
+/* A question whose card stands in the dialog element itself: that element shows nothing of its own.
+   Without this the browser draws its plain white frame around the card and darkens the gap a second time. */
+html:root body dialog:is(.overlay, .dialog-backdrop):modal {
+  margin: auto;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  border: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 html:root dialog:modal::backdrop,
 html:root .media-lightbox {
   background: var(--modal-backdrop-color);

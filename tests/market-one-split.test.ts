@@ -14,7 +14,7 @@ import { JobQuoteDetails } from "../src/renderer/src/components/market/parts.js"
 const usd = (dollars: number) => ({ lamports: String(Math.round(dollars * 1e7)), usdCents: dollars * 100, quotedUsd: String(dollars) });
 
 // rt10's hire: price $0.20, network $0.0038, rent kept $0.2630 (first record $0.1300 of it), deposit back $1.3962,
-// first cancellation record $0.18 paid only if needed. Together $1.86.
+// first cancellation record $0.18 paid only if needed. $1.86 in all.
 function approval(first: boolean): ApprovalView {
   const rent = first ? 0.263 : 0.133;
   const kept = 0.0038 + rent;
@@ -31,7 +31,7 @@ function approval(first: boolean): ApprovalView {
 }
 
 const marketText = (view: ApprovalView) => renderToStaticMarkup(createElement(JobQuoteDetails, { approval: view }))
-  .replace(/<\/(dt|dd)>/g, " | ").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  .replace(/<\/(dt|dd)>/g, " | ").replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 describe("one split of the same money on the chat card and Market's card", () => {
   it("names the deposit and the rent kept with Market's cents", () => {
@@ -39,20 +39,20 @@ describe("one split of the same money on the chat card and Market's card", () =>
     const card = shortApprovalCard(view);
     const line = (label: string) => card.lines.find((entry) => entry.label === label)?.amount;
     expect(card.total).toBe("Moves $1.86 from your main balance");
-    expect(line("Deposit returned after cleanup")).toBe("$1.40");
-    expect(line("Rent kept by the marketplace")).toBe("$0.26");
+    expect(line("Comes back when the job is over")).toBe("$1.40");
+    expect(line("Kept for the marketplace's records")).toBe("$0.26");
     expect(card.lines.map((entry) => entry.label)).not.toContain("Returns after cleanup");
     expect(card.lines.map((entry) => entry.label)).not.toContain("Fees, not returned");
     const market = marketText(view);
-    expect(market).toContain("Deposit returned after cleanup | $1.40");
-    expect(market).toContain("Rent kept by the marketplace | $0.26");
-    expect(market).toContain("Together | $1.86");
+    expect(market).toContain("Comes back when the job is over | $1.40");
+    expect(market).toContain("Kept for the marketplace's records | $0.26");
+    expect(market).toContain("From your main balance | $1.86");
   });
 
   it("names the first time's marketplace record on both cards, and not on the next job", () => {
     const card = shortApprovalCard(approval(true));
     expect(card.lines.find((entry) => entry.label === "First time only: your marketplace record")?.amount).toBe("$0.13");
-    expect(card.lines.some((entry) => entry.label.startsWith("First cancellation"))).toBe(true);
+    expect(card.lines.some((entry) => entry.label === "Only if you cancel or turn it down, the first time")).toBe(true);
     expect(card.lines.length).toBeLessThanOrEqual(4);
     expect(marketText(approval(true))).toContain("First time only: your marketplace record | $0.13");
     const next = shortApprovalCard(approval(false));

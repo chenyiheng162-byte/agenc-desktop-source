@@ -360,7 +360,7 @@ export const JOB_ROOM_REASONS = {
   system: "This system has no AgenC job room. Use Desktop on a supported Mac or on x86-64 Linux with KVM.",
   processor: "AgenC cannot make a sealed virtual computer on this kind of processor yet.",
   hostedKvm: "You can hire agents here. You cannot take paid jobs because this computer lacks access to hardware virtualization (KVM). Adding money won’t enable paid work.",
-  kvm: "Your account needs read and write access to /dev/kvm. Enable virtualization and KVM, grant your account access to the kvm group, then sign in again. On a hosted desktop, you can also use Market > Home > Paired job room.",
+  kvm: "Your account needs read and write access to /dev/kvm. Enable virtualization and KVM, grant your account access to the kvm group, then sign in again. On a hosted desktop, you can also use Market > Home > Do paid work on another computer.",
   qemu: "Install QEMU for x86-64 so qemu-system-x86_64 is available.",
   bubblewrap: "Install bubblewrap so bwrap is available.",
   files: "This copy of AgenC does not include the sealed virtual computer.",

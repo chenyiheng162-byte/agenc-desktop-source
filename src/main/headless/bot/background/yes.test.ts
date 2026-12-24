@@ -56,7 +56,7 @@ describe("one question", () => {
   ];
   it.each(MOVED)("when %s", async (_, move, goes) => {
     // The question keeps its few words, and the most it can cost is there for when they ask.
-    expect(await says("show")).toMatchObject({ text: expect.stringMatching(/^Hire\?\nTogether: 1\.00 USDC\nPut this /),
+    expect(await says("show")).toMatchObject({ text: expect.stringMatching(/^Hire\?\nTogether: 1\.00 USDC\nThis question stands in this conversation already\. .+ If not: Put this /),
       data: { figures: { together: "1.00 USDC and 0.000005 SOL", most: "1.00 USDC and at most 0.0002 SOL" } } });
     now += SOON_MS + 1;
     move();
@@ -145,7 +145,7 @@ describe("one question", () => {
     } finally { vi.useRealTimers(); }
   });
   it.each<[string, () => void, string | null]>([
-    ["its figures came late and were others", () => { figures.costs = [usdc(3_000_000n)]; }, "This changed since the question, so nothing was sent."],
+    ["its figures came late and were others", () => { figures.costs = [usdc(3_000_000n)]; }, "This changed since the question, so nothing was sent. It costs at most 3.00 USDC now, and it was at most 1.00 USDC and 0.0002 SOL."],
     ["it could not be sent", () => { fails = [new BotFailure("low_money", "The bot's wallet has too little. Nothing was sent.", "later")]; }, "The bot's wallet has too little. Nothing was sent."],
     ["it went through", () => {}, null],
   ])("that a call left on its way is followed by the word that %s", async (_, move, why) => {
@@ -161,7 +161,7 @@ let world: World;
 afterEach(async () => { await stopBots(); await world?.close(); decideInChat(false); }, 40_000);
 
 describe.skipIf(worldMissing)("a yes to money out", { timeout: 120_000 }, () => {
-  it("counts only from somebody who heard the figures: not unheard, not in another conversation, not in the same breath, not in a run, not after a restart", async () => {
+  it("counts only from somebody who heard the figures: not unheard, not in another conversation, not in the same breath, not in a run, and once, also after a restart", async () => {
     world = await startWorld();
     const { main: to } = await world.party("somebody", { sol: 1 });
     const { home, bot, talk } = await newBot(world, { sol: 0.2, usdc: 5 });
@@ -177,7 +177,6 @@ describe.skipIf(worldMissing)("a yes to money out", { timeout: 120_000 }, () => 
     expect(await talk("market_answer", { ask: "ask-0000000000", answer: "yes" })).toMatchObject({ ok: false, error: "gone", message: expect.stringContaining("market_status names what waits") });
     await bot.stop();
     const again = chatWith(world, await startBot(world, home, MODULES));
-    expect(await again.yes(ask)).toMatchObject({ ok: true, data: { state: "asked", figures: { Arrives: "2.00 USDC" } } });
     expect(await gone()).toBe(0n);
     expect(await again.yes(ask)).toMatchObject({ ok: true, data: { state: "done" } });
     expect(await again.yes(ask)).toMatchObject({ ok: true, data: { state: "done" } });

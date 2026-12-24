@@ -99,7 +99,7 @@ it("centres market checkboxes on their first line, takes a click on wrapped word
       root = createRoot(document.getElementById('root'));
       flushSync(() => root.render(<Page />));
       const choose = clickWords(labelNamed('narrow', 'Choose open jobs myself'));
-      const allow = labelNamed('narrow', 'Allow one supplier per job');
+      const allow = labelNamed('narrow', 'Let it buy one part of a job from another agent');
       const supplier = clickWords(allow);
       const clicked = { choose: { ...choose, calls: calls.slice() },
         supplier: { ...supplier, checked: allow.querySelector('input').checked, fieldset: !!allow.closest('section').querySelector('fieldset') } };
@@ -120,8 +120,8 @@ it("centres market checkboxes on their first line, takes a click on wrapped word
   `, { light: LOOK_THEMES.light, dark: LOOK_THEMES.dark });
   for (const [theme, m] of Object.entries(result)) {
     const names = m.labels.map((l) => `${l.where}: ${l.name}`);
-    expect(names, theme).toEqual(expect.arrayContaining(["narrow: Choose open jobs myself", "narrow: Allow one supplier per job",
-      "narrow: Allow files the buyer approves for this supplier", "wide: Choose open jobs myself", "wide: Allow one supplier per job", "locked: Choose open jobs myself"]));
+    expect(names, theme).toEqual(expect.arrayContaining(["narrow: Choose open jobs myself", "narrow: Let it buy one part of a job from another agent",
+      "narrow: Allow files the buyer approves for this supplier", "wide: Choose open jobs myself", "wide: Let it buy one part of a job from another agent", "locked: Choose open jobs myself"]));
     for (const row of m.labels) {
       const at = `${theme} ${row.where} ${row.name}`;
       // The box beside its words, centred on the first line box (not on the words' bounds), one gap away.
@@ -144,7 +144,7 @@ it("centres market checkboxes on their first line, takes a click on wrapped word
     expect(m.labels.find((l) => l.where === "narrow" && l.name === "Choose open jobs myself")?.disabled, theme).toBe(true);
     expect(m.labels.find((l) => l.where === "wide" && l.name === "Choose open jobs myself")?.disabled, theme).toBe(false);
     expect(m.labels.find((l) => l.where === "locked")?.disabled, theme).toBe(true);
-    // A click on the second line of "Allow one supplier per job" ticks it, and its settings open in the same commit.
+    // A click on the second line of the supplier's choice ticks it, and its settings open in the same commit.
     expect(m.supplier.lines, theme).toBeGreaterThanOrEqual(2);
     expect(m.supplier.hit, theme).toBe(true);
     expect(m.supplier.checked, theme).toBe(true);

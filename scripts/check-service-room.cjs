@@ -49,13 +49,13 @@ app.whenReady().then(async () => {
     await js('document.querySelectorAll("details").forEach(d => { d.open = true; })');
     for (const el of ["article", "section", "aside"]) {
       const body = await js(`document.querySelector("${el}").innerText`);
-      for (const label of ["Current agent balance", "Can be taken back now", "Claim deposits", "Registration rent", "Setup transaction fees"]) assert.ok(body.includes(label), label);
+      for (const label of ["Current agent balance", "Can be taken back now", "Claim deposits", "Registration rent", "Setup fees"]) assert.ok(body.includes(label), label);
       assert.ok(body.includes(" SOL)"));
     }
     await js('document.querySelector("section .market-button-primary").click()');
     await until(() => outcome?.id === data.quote.quoteId);
   } else {
-    await until(() => js('document.body.innerText.includes("Credit after model cost")'));
+    await until(() => js('document.body.innerText.includes("Left after that")'));
     const figures = await js('Array.from(document.querySelectorAll("dd"), e=>e.innerText)');
     assert.equal(figures[1], "$0.00");
     assert.equal(figures[2], data.expectedMargin);

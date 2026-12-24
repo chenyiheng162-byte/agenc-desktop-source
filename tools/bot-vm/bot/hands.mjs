@@ -1,6 +1,7 @@
 // The two people around a Grok computer. The owner: a person at the phone with the AgenC screen in Take Control.
 // The bot: a chat with the connector over standard input and output, and a shell. Neither knows of the bench.
 import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -184,7 +185,7 @@ export class Owner{
     this.answer=this.picture();
     this.say('limits: '+this.answer.split('\n').slice(1,4).map(l=>l.trim()).join(' / '));
   }
-  /** Backup: the code goes on paper and is typed again, then the passphrase, then the file leaves the computer. */
+  /** Backup: the code goes on paper, then the passphrase, then the file leaves the computer. Older versions want the code and the letters of the file typed again. */
   async backup(passphrase=PASSPHRASE){
     await this.home();
     const files=()=>this.c.exists('/home/box/.agenc-market/backups')?this.c.list('/home/box/.agenc-market/backups').filter(n=>/\.agencbackup$/.test(n)):[],before=files();
@@ -194,16 +195,15 @@ export class Owner{
     const code=[...this.picture().matchAll(/^\s{2,}((?:[0-9A-Z]{4}\s{1,3}){2,3}[0-9A-Z]{4})\s*$/gm)].map(m=>m[1].trim().split(/\s+/)).flat().join('-');
     assert.equal(code.split('-').length,7,this.picture());
     await this.pick('I have written it down');
-    await this.see('Type the code');await this.enter(code.toLowerCase());
-    await this.see('Passphrase:');await this.enter(passphrase);
+    if((await this.see(/Type the code|Passphrase:/))[0]==='Type the code'){await this.enter(code.toLowerCase());await this.see('Passphrase:');}
+    await this.enter(passphrase);
     await this.see('get the file off this computer',180_000);
     const name=files().find(n=>!before.includes(n))??files().sort().at(-1),file=this.c.path('/home/box/.agenc-market/backups/'+name);
     const paper=join(this.c.root,'..','paper');
     mkdirSync(paper,{recursive:true});
     copyFileSync(file,join(paper,name));
-    // The letters in its name show that the person has the file, not only this computer.
-    if(/It is on my phone now/.test(this.picture())){await this.pick('It is on my phone now');await this.see('Letters');}
-    await this.enter(/(?:AgenC-([A-Z]{4})-backup-|-([A-Z0-9]{4})\.agencbackup$)/.exec(name).slice(1).find(Boolean));
+    if(/It is on my phone now/.test(this.picture())){await this.pick('It is on my phone now');await this.see(/Letters|Your backup is safe/);}
+    if(!/Your backup is safe/.test(this.picture()))await this.enter(/(?:AgenC-([A-Z]{4})-backup-|-([A-Z0-9]{4})\.agencbackup$)/.exec(name).slice(1).find(Boolean));
     await this.see('Your backup is safe');await this.key();
     this.say('backup '+name);
     return {file:join(paper,name),name,code};
@@ -272,7 +272,8 @@ export class Owner{
 
 /** A bot in a chat that goes on whatever happens around it, the way the guide tells it to. */
 export class Bot{
-  constructor(place,computer){Object.assign(this,{p:place,c:computer,said:[],trouble:[]});}
+  // Grok names the conversation with every call, also to a command that it started again.
+  constructor(place,computer){Object.assign(this,{p:place,c:computer,said:[],trouble:[],id:randomBytes(32).toString('hex')});}
   get notices(){return this.said;}
   async tool(name,args={},{patience=600_000,once=false}={}){
     const end=this.p.bench.lived()+patience;
@@ -280,7 +281,7 @@ export class Bot{
       if(this.p.bench.lived()>end)throw Object.assign(Error(`${name} ${JSON.stringify(args)} never worked. ${this.trouble.slice(-3).join(' / ')}`),{code:'LATE'});
       if(!this.c.on||this.c.asleep){await delay(100);continue;}
       try{
-        if(!this.chat||this.chat.p.code!==undefined){this.chat=new Chat(this.c);await this.chat.hello();}
+        if(!this.chat||this.chat.p.code!==undefined){this.chat=new Chat(this.c,this.id);await this.chat.hello();}
         while(this.p.resting&&this.c.asleep)await delay(50);
         this.p.busy++;
         const r=await this.chat.tool(name,args).finally(()=>{this.p.busy--;});
@@ -302,19 +303,31 @@ export class Bot{
 /** The bot's chat: what Grok starts for a command connector. */
 export class Chat{
   get pace(){return this.c.clock.pace;}
-  constructor(computer){
-    Object.assign(this,{c:computer,waiting:new Map(),id:0,notices:[]});
+  /** `conversation`: its name at Grok. Without one the connector takes itself for one. */
+  constructor(computer,conversation){
+    Object.assign(this,{c:computer,waiting:new Map(),id:0,notices:[],meta:conversation&&{_meta:{'gen_ai.conversation.id':conversation}}});
     this.p=computer.run([commandOf(computer)],{wait:false});
     let rest='';
     this.p.child.stdout.on('data',d=>{
       const lines=(rest+d).split('\n');rest=lines.pop();
       for(const line of lines.filter(Boolean)){
-        const m=JSON.parse(line),w=this.waiting.get(m.id);
+        const m=JSON.parse(line);
+        if(m.method){this.#asked(m);continue;}
+        const w=this.waiting.get(m.id);
         this.waiting.delete(m.id);
         if(m.error)w?.no(Object.assign(Error(m.error.message),{rpc:m.error}));else w?.yes(m.result);
       }
     });
     this.p.exited.then(()=>{for(const w of this.waiting.values())w.no(Object.assign(Error('The connector ended.'),{code:'ENDED'}));this.waiting.clear();});
+  }
+  /**
+   * What the connector asks of the app. Grok says that it can show a question on a card, and then declines every one by itself,
+   * a few milliseconds after it came (version 1.14, December 2026). Nobody has seen it, so it must count for nothing.
+   */
+  #asked({id,method}){
+    const reply=result=>{if(this.p.code===undefined)this.p.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\n');};
+    if(method==='ping')reply({});
+    else if(method==='elicitation/create')setTimeout(reply,6,{action:'decline'});
   }
   #send(method,params,timeout=70_000){
     const id=++this.id;
@@ -325,14 +338,14 @@ export class Chat{
     });
   }
   async hello(){
-    const r=await this.#send('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'grok',version:'1'}});
+    const r=await this.#send('initialize',{protocolVersion:'2025-06-18',capabilities:{elicitation:{form:{}}},clientInfo:{name:'grok',version:'1'}});
     this.p.child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
     return r;
   }
   tools(){return this.#send('tools/list',{});}
   /** One tool call. Notices are kept as the chat would show them. */
   async tool(name,args={},timeout){
-    const r=await this.#send('tools/call',{name,arguments:args},timeout),a=r.structuredContent??{};
+    const r=await this.#send('tools/call',{name,arguments:args,...this.meta},timeout),a=r.structuredContent??{};
     for(const n of a.notices??[])this.notices.push(n.text);
     return {...a,said:r.content?.map(c=>c.text).join('\n')};
   }

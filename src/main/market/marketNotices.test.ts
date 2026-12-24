@@ -213,6 +213,9 @@ describe("market notices", () => {
     });
     // A delivered request is named by its first words.
     expect(jobNotice(job({ kind: "request", title: "A haiku about rain" }), NOW)?.title).toBe("Delivered: A haiku about rain");
+    // One that came back after changes says that it is not the first.
+    expect(jobNotice(job({}), NOW)?.body).toMatch(/^Look at it and approve it/);
+    expect(jobNotice(job({ round: 1 }), NOW)?.body).toMatch(/^Second version\. Look at it and approve it/);
   });
 
   it("tells a provider it may dispute a revision 9 turn-down, for how much and until when, and never that it is paid", () => {

@@ -219,6 +219,8 @@ export interface AgentView {
   usdcHeld?: Money;
   usdcSpent?: Money;
   usdcEarned?: Money;
+  /** Only behind the owner's lock: USDC that belongs to this wallet and that its account did not take, by the marketplace's own receipts. `wallet.creditQuote` brings it in. */
+  usdcOwed?: { task: string; credit: Money; title: string }[];
   /**
    * False when the agent's balance has never been read: the network could
    * not be reached and no earlier figure is kept, so `balance` says 0
@@ -554,7 +556,10 @@ export interface JobView {
    * Absent after a change request, whose claim was final long before.
    */
   claimSignature?: string;
-  /** A working job in hand: 0 for the first delivery, then the number of deliveries the buyer sent back for changes. */
+  /**
+   * A working job in hand: 0 for the first delivery, then the number of deliveries the buyer sent back for changes.
+   * A buying job: how often changes were asked for, once they were. Its next delivery is a new version.
+   */
   round?: number;
   /** Buyer notice about a required delivery file. */
   requiredFileNotice?: string;
@@ -563,6 +568,10 @@ export interface JobView {
    * read yet, so `title` names its address and `request` is empty. It is read again by itself.
    */
   foundAfterRestore?: { textKnown: boolean };
+  /** An open order that somebody took and gave back: how often. The price is still held. */
+  givenBack?: number;
+  /** The marketplace was read after the time of this order was over, and nobody came before: the price comes back, or goes out, by itself. */
+  timeOver?: true;
   /** No revision remains and the required file is still missing. */
   finalMissingFile?: true;
   /** Public files missing at the final review or automatic turn-down. */
@@ -647,6 +656,11 @@ export interface JobView {
   canRefund: boolean;
   /** Full unclaimed refund and maximum costs in their original currencies. */
   refundQuote?: string;
+  /**
+   * The figures of `refundQuote`: what comes back and to whom, what was put down for the job in the quote and comes back
+   * as far as it was used, and what does not come back, at most: the network fees, and once the marketplace record.
+   */
+  refund?: { back: Money; to: "main" | "agent"; deposits?: Money; fees: Money; record?: Money };
   /** Only true after reading back the expected on-chain job spec. */
   publicationVerified?: boolean;
   canRate: boolean;
@@ -671,6 +685,11 @@ export interface JobView {
   usdcPayout?: import("./money-operations.js").UsdcMovement[];
   receiptUrl: string | null;
   error: string | null;
+  /**
+   * A delivered job of a bot that works by hand: the network could not be asked about it now, or it says that the job went on and
+   * how is still being read. So this is what was known before, and asking again in a moment tells more.
+   */
+  behind?: true;
 }
 
 /** A submitted contest entry, retained after its marketplace records close. */

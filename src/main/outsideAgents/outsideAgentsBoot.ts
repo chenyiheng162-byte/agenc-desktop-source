@@ -312,7 +312,7 @@ export function createMarketConnections(parts: {
   const mark = bridgeMark({ packaged: app.isPackaged, platform: process.platform, copiedBy: inAppImage() ? app.getVersion() : null });
   const connections = new MarketConnections({
     revokePaired: async (id,network) => {
-      if (parts.marketHost.callScope() !== network) throw new Error("Switch to the wallet where this client was paired.");
+      if (parts.marketHost.callScope() !== network) throw new Error("Switch Market to the money this client was paired with.");
       const reply = await parts.marketHost.call("connections.revoke",{id});
       if (!reply.ok) throw new Error(reply.error.message);
     },

@@ -42,10 +42,10 @@ const env = {
   HOME: home, USER: process.env.USER, LOGNAME: process.env.USER, SHELL: "/bin/bash", LANG: "C.UTF-8", PATH: process.env.SLASH_PATH,
   XDG_RUNTIME_DIR: join(root, "xdg"), AGENC_HOME: join(root, "agenc-home"), AGENC_BIN: stub, DISABLE_AUTOUPDATER: "1",
   AGENC_DESKTOP_OUTSIDE_AGENTS: "1", AGENC_DESKTOP_TIMELINE: "1",
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
 };
 const electron = join(repo, "node_modules", "electron", "dist", "electron");
-const child = spawn(electron, [repo, "--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--disable-gpu",
+const child = spawn(electron, [repo, "--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--disable-gpu",
   `--user-data-dir=${join(root, "userdata")}`, `--remote-debugging-port=${port}`, "--window-size=1280,900"],
   { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
 note(`electron pid ${child.pid}, run ${root}`);

@@ -17,15 +17,15 @@ describe.skipIf(worldMissing)("money that came in", { timeout: 120_000 }, () => 
     await world.market.fundUsdc(bot, 5);
     await world.sleep(20_000);
     await world.market.calls();
-    expect(wordsOf(await talk("market_wallet", { action: "show" }))).toContain("It has 5.00 USDC and 0.1 SOL.");
+    expect(wordsOf(await talk("market_wallet", { action: "show" }))).toMatch(/^It has 5\.00 USDC and 0\.1 SOL(?: \(about \$\d+\.\d\d\))?\./);
     expect(wordsOf(await talk("market_status"))).toContain("has 5.00 USDC and 0.1 SOL.");
     await talk("market_status");
     expect((await world.market.calls()).find(([method]) => method === "readRawAccounts")?.[1]).toBe(1);
-    // A connection that does not answer costs seconds, not the answer. It says that the figures can be old.
+    // A connection that is slow costs seconds, not the answer. It says that the balance can be from before.
     await world.sleep(20_000);
     await world.market.pace(9_000);
     const begun = performance.now();
-    expect(wordsOf(await talk("market_status"))).toMatch(/^The marketplace cannot be reached right now\. These figures may be old\.\n(?:.*\n)*The bot's wallet has 5\.00 USDC and 0\.1 SOL\./);
+    expect(wordsOf(await talk("market_status"))).toMatch(/^The balance is still being read, so it may be from before\. .*\n(?:.*\n)*The bot's wallet has 5\.00 USDC and 0\.1 SOL(?: \(about \$\d+\.\d\d\))?\./);
     expect(performance.now() - begun).toBeLessThan(15_000);
     await world.market.pace(0);
   });

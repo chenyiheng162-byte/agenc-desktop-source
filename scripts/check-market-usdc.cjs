@@ -86,6 +86,8 @@ async function check() {
   assert.match(text.hire, /2\.000003 USDC/);
   assert.match(text.hire, /Network fees\s+[\d.]+ SOL/);
   assert.match(text.hire, /little SOL/);
+  // The total once, with who pays it.
+  assert.match(text.hire, /From your main balance\s+2\.000003 USDC \+ [\d.]+ SOL/);
   const approval = post.answer.result.approval;
   assert.equal(approval.price.units, "1000001");
   assert.equal(approval.networkFees.mint, null);
@@ -94,8 +96,9 @@ async function check() {
   assert.match(text.balance, /5 SOL.*12\.345678 USDC/);
   assert.match(text.post, /1\.000001 USDC/);
   assert.match(text.post, /Network fees\s+[\d.]+ SOL/);
-  assert.match(text.post, /Rent kept by the marketplace\s+[\d.]+ SOL/);
-  assert.match(text.post, /little SOL/);
+  assert.match(text.post, /Kept for the marketplace's records\s+[\d.]+ SOL/);
+  assert.match(text.post, /Fees and rent use SOL/);
+  assert.match(text.post, /From your main balance\s+1\.000001 USDC \+ [\d.]+ SOL/);
   assert.match(text.seller, /1\.000001 USDC/);
   assert.match(text.seller, /0\.30 USDC/);
   assert.match(text.seller, /little SOL/);

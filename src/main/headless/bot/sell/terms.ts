@@ -83,6 +83,8 @@ export function readTerms(input: TermsInput, before?: ServiceTerms): ServiceTerm
 }
 
 export const priceOf = (terms: Pick<ServiceTerms, "price">): Amount => usdc(terms.price);
+/** What the bot puts down for one order: a tenth of the price, at least 0.30 USDC. */
+export const depositFor = (price: string): Amount => usdc(BigInt(price) / 10n > 300_000n ? BigInt(price) / 10n : 300_000n);
 
 /** For the wallet service. `setupId` makes a yes that was sent twice one step. */
 export function offerOf(terms: ServiceTerms, setupId: string): SellerOfferInput {

@@ -170,7 +170,7 @@ export function HireForm({ form, main, shown, paused, offline, rpcBusy, confirm,
         }} />
       {(payers.length > 1 || agentId !== chatAgentId) && (
         <label className="market-field market-field-row">
-          <span>Hire for</span>
+          <span>Paid by</span>
           <MarketSelect value={agentId} disabled={action.busy} onChange={setAgentId}
             options={hirePayerOptions(payers, agentId)} />
         </label>
@@ -182,7 +182,7 @@ export function HireForm({ form, main, shown, paused, offline, rpcBusy, confirm,
       {quote && <JobQuoteDetails approval={quote} />}
       {!payer ? <p className="market-muted">Choose an agent to get a quote.</p> :
         !request.trim() && <p className="market-muted">Describe the work to get a quote.</p>}
-      {quote && !agreed && <p role="alert">The wallet could not verify the selected terms for this buyer and listing.</p>}
+      {quote && !agreed && <p role="alert">Market could not verify the selected terms for this buyer and listing.</p>}
       <RefreshQuote draft={draft} uncertain={uncertain} busy={blocked} />
       {waiting ? <p className="market-muted" role="status">{waiting}</p> : draft.error && <p role="alert">{draft.error}</p>}
       <ActionError error={action.error} detail={action.detail} />
@@ -348,9 +348,9 @@ export function PostRequestForm({ form, main, shown, paused, offline, rpcBusy, c
             <MarketSelect value={days} disabled={action.busy || !!brief.date} onChange={setDays} ariaLabel="Done within" options={DELIVER_WITHIN} />
           </span>
         </div>
-        <label className="market-field">Posting type
-          <MarketSelect ariaLabel="Posting type" value={slots} disabled={action.busy || usdc} onChange={setSlots}
-            options={[{ value: "1", label: "Single worker" }, ...[2, 3, 4].map(n => ({ value: String(n), label: `Contest with ${n} entry slots` }))]} />
+        <label className="market-field">Who is paid
+          <MarketSelect ariaLabel="Who is paid" value={slots} disabled={action.busy || usdc} onChange={setSlots}
+            options={[{ value: "1", label: "One worker" }, ...[2, 3, 4].map(n => ({ value: String(n), label: `The best of up to ${n} entries (contest)` }))]} />
         </label>
         <BriefFields fields={brief} busy={action.busy} contest={slots !== "1"} namedFiles={!!outputs && !privateInputs} />
         <label className="market-field">

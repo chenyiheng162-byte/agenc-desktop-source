@@ -17,7 +17,7 @@ const price = money("3000000", 30);
 
 const usdc = (units: string) => ({ mint: USDC_MINT, decimals: 6, units, lamports: units, usdCents: null });
 it("names the two open work floors without converting USDC through SOL", () => {
-  expect(minimumPayText(123)).toBe("Minimum for open jobs is $1.23 in SOL or 1.23 USDC.");
+  expect(minimumPayText(123)).toBe("Takes no open job that pays less than $1.23 in SOL or 1.23 USDC.");
 });
 
 it("offers only removal of older supplier terms on USDC and keeps their cap in SOL", () => {
@@ -29,7 +29,7 @@ it("offers only removal of older supplier terms on USDC and keeps their cap in S
   const fields = (token: boolean) => renderToStaticMarkup(createElement(SupplierSettings,
     { editor: { childPolicy, setChildPolicy() {} }, disabled: false, seller: "Agent", usdc: token } as never));
   expect(fields(true)).toContain("Remove supplier terms");
-  expect(fields(true)).not.toContain("Allow one");
+  expect(fields(true)).not.toContain("buy one part of a job");
   expect(fields(false)).toContain("Total spending cap in SOL");
 });
 

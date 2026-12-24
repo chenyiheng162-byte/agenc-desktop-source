@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { WithheldProviderKey } from "../../../shared/withheldProviderKey.js";
 
 /** One short line for the card, and the reason and the fix in full. */
-function describe(entry: WithheldProviderKey): { readonly line: string; readonly detail: string } {
+export function withheldKeyWords(entry: WithheldProviderKey): { readonly line: string; readonly detail: string } {
   const { key, variable, partnerKey, ownUrl } = entry;
   switch (entry.reason) {
     case "saved":
@@ -34,7 +34,7 @@ function describe(entry: WithheldProviderKey): { readonly line: string; readonly
  * does not belong to. Main decides this and sends only variable names.
  */
 export function ProviderKeyNotice({ entry }: { readonly entry: WithheldProviderKey }): ReactNode {
-  const { line, detail } = describe(entry);
+  const { line, detail } = withheldKeyWords(entry);
   return (
     <div className="prov-line prov-error prov-key-notice" role="status" title={detail} aria-label={detail}>
       {line}

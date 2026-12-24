@@ -21,8 +21,12 @@ const approval: ApprovalView = { kind: "hire", agentName: "Buyer", id: "quote1",
 
 it.each([false, true])("shows the exact hire and both possible payouts with compact=%s", compact => {
   const html = renderToStaticMarkup(createElement(ApprovalCard, { approval, compact, onDecide: async () => {} }));
-  for (const value of ["Listing version", "14", "data-lamports=\"3000999\"", operator, "1.23%", "0.000036912 SOL",
-    "Maximum marketplace fee (5%)", "0.000150049 SOL", "0.002814038 SOL", "0.00285095 SOL", "The operator receives zero"]) expect(html).toContain(value);
+  for (const value of ["Listing version 14", "data-lamports=\"3000999\"", operator, "1.23%", "0.000036912 SOL",
+    "Marketplace share, at most (5%)", "0.000150049 SOL", "0.002814038 SOL", "0.00285095 SOL", "If the operator cannot be paid, the seller keeps at least"]) expect(html).toContain(value);
+  // In the open: the operator's part of the price. The rest stands behind Details.
+  const open = html.replace(/<details[\s\S]*?<\/details>/g, "");
+  expect(open).toContain("Operator share, 1.23% of the price</dt>");
+  expect(open).not.toMatch(/Listing version|Seller keeps|7woYe/i);
 });
 
 it("reserves file terms for agreed files and keeps the floating card to one short warning", () => {

@@ -45,7 +45,7 @@ export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly Age
   return (
     <div className="market-room-pair">
       {noLocalRoom && !open && (
-        <p className="market-muted">You can still hire here. To run paid services, pair a job room on a Mac or Linux computer.</p>
+        <p className="market-muted">You can still hire here. To do paid work, connect a Mac or Linux computer of yours.</p>
       )}
       <button
         type="button"
@@ -60,7 +60,7 @@ export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly Age
           setOpen(!open);
         }}
       >
-        Paired job room
+        Do paid work on another computer
       </button>
       {open && (
         <div>
@@ -69,7 +69,7 @@ export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly Age
               ? "Paired with " +
                 status.host +
                 ". Market checks this room before taking a job."
-              : "Choose a seller and paste the private invitation from a service you have tested on a Mac or Linux computer."}
+              : "Choose which of your agents sells, and paste the invitation your other computer gave you."}
           </p>
           <p className="market-muted">Only pair a computer you trust. It will receive this seller’s job requests. Keep the invitation private.</p>
           <label>
@@ -130,11 +130,11 @@ export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly Age
             </button>
           )}
           <details>
-            <summary>Serve a rehearsed service from this computer</summary>
+            <summary>Let this computer do the work for another one</summary>
 
             <p>
-              Pairing shares the rehearsed service files with the selected
-              seller’s wallet computer.
+              Pairing shares the rehearsed service files with the computer that
+              runs the selected seller’s Market.
             </p>
             <label>
               Rehearsed service digest
@@ -160,7 +160,7 @@ export function RoomPeer({ agents, noLocalRoom = false }: { agents: readonly Age
                   });
                   setShare(JSON.stringify(room));
                   setMessage(
-                    "Give this private invitation to your wallet computer.",
+                    "Give this private invitation to the computer that runs your Market.",
                   );
                 })
               }

@@ -45,6 +45,21 @@ export async function hasSavedPurchase(jobId: string | undefined) {
   return (await savedPurchase(jobId)) !== null;
 }
 
+/**
+ * What became of a purchase, read again from the wallet. It asks and never decides. An answer that does not fit what was
+ * bought is no answer, and neither is an ended quote whose job still waits for a yes.
+ */
+export async function purchaseOutcome(id: string, jobId?: string): Promise<MethodResult<"approvals.outcome">> {
+  const value = await marketCall("approvals.outcome", { approvalId: id });
+  const q = value.approval, ended = value.status === "expired" || value.status === "declined";
+  if (((value.status === "pending" || q) && q?.id !== id) || (jobId && value.job?.id !== jobId) || (q?.jobId && value.job?.id !== q.jobId) ||
+      (ended && !postedAfterRefresh(value) && !["declined", "needs_approval"].includes(value.job?.status)))
+    throw new Error("The quote does not match your previous purchase.");
+  if (ended && value.job.status === "needs_approval" && await hasSavedPurchase(value.job.id))
+    throw new Error("This job still needs approval. Check Notifications.");
+  return value;
+}
+
 /** The pending ID is never timed out. Until recovery finishes, no window can use its form. */
 export function purchaseJournal(scope: string) {
   const legacy = "market.purchase.v1:" + scope;
@@ -90,7 +105,7 @@ export function purchaseJournal(scope: string) {
       const saved = await update(book => {
         if (book.pending?.id !== id) throw new Error(STALE);
         const { slot, refusal } = book.pending;
-        (book.checks ??= []).push({ id, slot, ...(refusal && { refusal }), draft: book.drafts[slot] });
+        (book.checks ??= []).push({ id, slot, at: Date.now(), ...(refusal && { refusal }), draft: book.drafts[slot] });
         delete book.drafts[slot];
         book.pending = null;
       });

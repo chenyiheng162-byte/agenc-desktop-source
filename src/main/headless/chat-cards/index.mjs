@@ -177,13 +177,16 @@ function service(s){
 const chargeLabels=new Map([
   ['SOL costs and deposits','SOL costs and deposits'],
   ['Marketplace share of the price','Included market share'],
+  ['Comes back when the job is over','Returned after cleanup'],
   ['Deposit returned after cleanup','Returned after cleanup'],
   ['Returns after cleanup','Returned after cleanup'],
   ['Fees, not returned','Nonrefundable fees'],
   ['Network fees','Network fees'],
+  ["Kept for the marketplace's records",'Rent kept by the marketplace'],
   ['Rent kept by the marketplace','Rent kept by the marketplace'],
   ['Creator registration rent, kept','Creator registration rent retained'],
   ['Creator stake, held until retirement','Stake held until retirement'],
+  ['Only if you cancel or turn it down, the first time','Extra only if needed for a first cancellation or rejection'],
   ['First cancellation or turn-down, paid only if needed','Extra only if needed for a first cancellation or rejection']
 ]);
 function purchase(v,opts,heading){

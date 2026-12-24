@@ -14,11 +14,13 @@ import { botPaths } from "../paths.js";
 import { decidedInChat } from "../store/key.js";
 import { readWhole } from "../store/lines.js";
 import { LEFT_OUT, plain, when } from "../words.js";
-import { BWRAP, roomArguments } from "../work/room.js";
+import { BWRAP, jobPlace, runInRoom } from "../work/room.js";
 import { lockHeld } from "./background.js";
 import type { Places } from "./places.js";
 
 export const NEEDED_NODE = [24, 24] as const;
+/** Every older Node.js of this line can be broken by a text from outside (CVE-2026-143945), and AgenC reads texts of strangers. */
+const REPAIRED_NODE = [26, 15, 1] as const;
 const NEEDED_DISK = 300 * 1024 * 1024;
 /** A price is only good for a minute, so a clock that is further off makes AgenC refuse work. */
 const CLOCK_LIMIT_MS = 45_000;
@@ -69,7 +71,9 @@ const works = (id: Finding["id"], line: string): Finding => ({ id, works: true, 
 const fails = (id: Finding["id"], line: string, ...help: string[]): Finding => ({ id, works: false, line, help });
 
 function node({ nodeVersion }: Computer): Finding {
-  const [major = 0, minor = 0] = nodeVersion.split(".").map(Number);
+  const [major = 0, minor = 0, patch = 0] = nodeVersion.split(".").map(Number);
+  if (major === REPAIRED_NODE[0] && (minor < REPAIRED_NODE[1] || (minor === REPAIRED_NODE[1] && patch < REPAIRED_NODE[2])))
+    return fails("node", `Node.js ${nodeVersion} lacks a security repair`, `AgenC needs Node.js ${REPAIRED_NODE.join(".")} or newer. Install it, then run the AgenC installer again.`);
   if (major > NEEDED_NODE[0] || (major === NEEDED_NODE[0] && minor >= NEEDED_NODE[1])) return works("node", `Node.js ${nodeVersion}`);
   return fails("node", `Node.js ${nodeVersion} is too old`,
     `AgenC needs Node.js ${NEEDED_NODE.join(".")} or newer. Install it, then run the AgenC installer again.`);
@@ -161,8 +165,9 @@ async function room({ bwrap }: Computer): Promise<Finding> {
   const job = mkdtempSync(join(tmpdir(), "agenc-room-"));
   try {
     writeFileSync(join(job, "JOB.md"), "");
-    for (const name of ["in", "out"]) mkdirSync(join(job, name));
-    if ((await run(bwrap, roomArguments(job, ["/usr/bin/true"]))).code === 0) return works("room", "Closed room for programs (bubblewrap)");
+    mkdirSync(join(job, "in"));
+    const { code, why } = await runInRoom(jobPlace(job), ["/usr/bin/true"], { bwrap, limitMs: 5_000 });
+    if (why === "ended" && code === 0) return works("room", "Closed room for programs (bubblewrap)");
   } finally { rmSync(job, { recursive: true, force: true }); }
   return fails("room", "Closed room for programs: bubblewrap does not start", cannot,
     "This computer does not allow it. Ask whoever runs this computer to allow user namespaces.");

@@ -63,7 +63,7 @@ test("starts without a display and ignores an unpinned catalog and ambient walle
   });
   const find = command("--find", "example");
   assert.equal(find.status, 1);
-  assert.equal(JSON.parse(find.stdout).ok, false);
+  assert.deepEqual(JSON.parse(find.stdout), { ok: false, error: "The pinned public catalog is unavailable." });
   const bot = launch();
   assert.deepEqual(await bot.list(), ["market_open_tasks"]);
   const blocked = await bot.rpc("tools/call", { name: "market_hire", arguments: {} });
@@ -71,6 +71,15 @@ test("starts without a display and ignores an unpinned catalog and ambient walle
   bot.child.stdin.end();
   assert.deepEqual(await bot.done, [0, null]);
   assert.deepEqual(readdirSync(home), []);
+});
+
+test("says where to search instead when it comes without the wallet part", t => {
+  const { command } = fixture(t);
+  const find = command("--find", "example");
+  assert.equal(find.status, 1);
+  assert.deepEqual(JSON.parse(find.stdout), { ok: false,
+    error: "This version without a window cannot search services, so look for them in the AgenC Desktop app, in Market under Hire." });
+  assert.equal(JSON.parse(command("--check").stdout).publicCatalog, false);
 });
 
 test("rejects missing, oversized and malformed agent grants without echoing input", async t => {

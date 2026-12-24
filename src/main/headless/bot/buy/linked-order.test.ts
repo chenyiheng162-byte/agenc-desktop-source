@@ -4,6 +4,7 @@ import { MODULES } from "../registry.js";
 import { startBot, stopBots } from "../testing/bot.js";
 import { eventually, startWorld, worldMissing, type World } from "../testing/world.js";
 import { said, shown, until, waiting } from "./testing.js";
+import { firstLine } from "../testing/words.js";
 
 let world: World;
 afterEach(async () => { await stopBots(); await world?.close(); }, 30_000);
@@ -70,7 +71,7 @@ it.skipIf(worldMissing)("keeps a named job and worker together through payment a
   await eventually(() => buyer.ctx.events.last("spent").length === 1, "buyer receipt", 30_000);
   const notices = () => {
     expect(said(buyer).filter(t => t.startsWith("Payment sent"))).toHaveLength(1);
-    expect(said(agent).filter(t => t.startsWith("Payment received"))).toEqual([
+    expect(said(agent).filter(t => t.startsWith("Payment received")).map(firstLine)).toEqual([
       'Payment received: 0.95 USDC for "Three local subjects". It is final.',
     ]);
   };

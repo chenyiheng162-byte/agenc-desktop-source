@@ -2,7 +2,7 @@
 import type { EarnFundingQuote, Money } from "../../../../vendor/agenc-wallet/types.js";
 import { BotFailure, type Amount, type Quote } from "../contract.js";
 import { amountOf, sol, sum, sumWords, usdc, words } from "../money.js";
-import { moneyComesIn } from "../words.js";
+import { inChat, moneyComesIn } from "../words.js";
 import { fingerprint, hoursWords, placesWords, priceOf, publicText, type ServiceTerms } from "./terms.js";
 
 const units = (money: Money | null | undefined) => BigInt(money?.units ?? money?.lamports ?? "0");
@@ -52,8 +52,13 @@ export function figuresOf(quote: EarnFundingQuote): Figures {
 }
 
 export type Step = "offer" | "change" | "back";
-/** Names one decision by its terms and its figures, for the request and for the quote alike. */
-export const decisionOf = (step: Step, terms: ServiceTerms, f: Figures) => fingerprint(step, terms, [f.deposit.units, f.cost.units, f.locked.units]);
+/**
+ * Names one decision by its terms and its figures, for the request and for the quote alike. The cost has a network fee in it for
+ * every other service that is off offer in that moment. In the chat a yes counts for nothing above the most that was told
+ * (background/chat.ts), so the cost is held there and not here: nobody is asked twice for such a fee.
+ */
+export const decisionOf = (step: Step, terms: ServiceTerms, { deposit, cost, locked }: Pick<Figures, "deposit"> & Partial<Figures>) =>
+  fingerprint(step, terms, [deposit.units, ...(inChat() || !cost || !locked ? [] : [cost.units, locked.units])]);
 
 export const missingWords = (missing: readonly Amount[]) =>
   `The bot's wallet needs ${sumWords(missing)} more for this. ${moneyComesIn()}`;
@@ -88,7 +93,8 @@ export function serviceQuote(step: Step, quote: EarnFundingQuote, terms: Service
     ...(f.keeps && f.share ? [{ label: "The bot gets", value: `${words(f.keeps)}, after ${words(f.share)} for the marketplace` }] : []),
     // Public like the text below it. The yes to a new service is the only one that decides it.
     ...(before ? [] : [{ label: "Category", value: `${terms.category}, cannot change later` }]),
-    ...(before && before.hours !== terms.hours ? [] : [{ label: "Time to deliver", value: `${hoursWords(terms.hours)}, counted from the order` }]),
+    // The bot may have chosen the time of a new one itself, and it is a promise. So the chat says what it costs to miss it.
+    ...(before && before.hours !== terms.hours ? [] : [{ label: "Time to deliver", value: inChat() && !before ? `${hoursWords(terms.hours)} from the order, else the deposit goes to the buyer` : `${hoursWords(terms.hours)}, counted from the order` }]),
     { label: "On offer", value: "only while a bot waits for orders" },
     ...(before && before.places !== terms.places ? [] : [{ label: "Orders", value: placesWords(terms.places) }]),
     { label: "On and off", value: `up to ${words(sol(MOST_FEE))} for the network each time` },

@@ -1,7 +1,7 @@
 /** Backup, restore and a new wallet from the chat: what is asked, what counts as an answer, and what a chat hears. The wallet itself is a stand-in here. */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentView, Money, WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import { USDC_MINT } from "../../../../vendor/agenc-wallet/format.js";
@@ -11,14 +11,17 @@ import type { BotConfig, BotContext, BotStatus, ToolAnswer, ToolCall } from "../
 import { botPaths, prepareFolders } from "../paths.js";
 import { MODULES, toolsOf } from "../registry.js";
 import { routineRuns } from "../routine.js";
-import { holdsKey } from "../store/key.js";
+import { holdsCode } from "../secrets.js";
+import { makeOwnerKey } from "../store/key.js";
 import { writeWhole } from "../store/lines.js";
+import { openNotices } from "../store/notices.js";
 import { inFiles, Strangers } from "../strangers.js";
 import { others } from "../words.js";
-import { noteRestored, readBackupNote } from "./backups.js";
+import { noteRestored, readBackupNote, writeBackupNote } from "./backups.js";
 import { newRecoveryCode } from "./code.js";
 import { Home } from "./home.js";
 import { answered, backup, fresh, restore } from "./keeping.js";
+import { module as owner } from "./module.js";
 
 const OWNER = "A8G7XTAYahjzum3wEhr4rGZiFAF58CeTZLAs4N2CYxEd", BOT = "AdseK61uis2kYXcvzeWZjCrQjEfQXbokmDy9RzrWEYeS", OTHER = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", NEXT = "4Nd1mYQtr1hVQ4iYw5q6U3Zb8Sxk7sT9vWcLpGdRnEfH";
 const T0 = Date.UTC(2026, 11, 22, 12), HALF = 30 * 60_000;
@@ -26,8 +29,8 @@ const sol = (lamports: string): Money => ({ lamports, usdCents: null });
 const usdc = (units: string): Money => ({ lamports: units, units, mint: USDC_MINT, decimals: 6, usdCents: null } as Money);
 const agent = (more: Partial<AgentView> = {}) => ({ id: "bot", name: "Bot", scope: "grok-bot", address: BOT, balance: sol("0"), usdcBalance: usdc("0"), balanceKnown: true, createdAt: T0, earn: { offers: [] }, ...more }) as unknown as AgentView;
 
-const folders: string[] = [];
-afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); vi.unstubAllEnvs(); });
+const folders: string[] = [], books: { close(): void }[] = [];
+afterEach(() => { for (const book of books.splice(0)) book.close(); for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
 /** A backup as the wallet service writes one, and the code that opens it here. */
 const codes = new Map<string, string>();
@@ -48,8 +51,10 @@ function world({ chat = true, status = {}, view = {} }: { chat?: boolean; status
   prepareFolders(paths);
   const config: BotConfig = { v: 1, version: "1", network: "mainnet", createdAt: T0, ownerSalt: "0".repeat(64), agentId: "bot", bot: BOT, owner: OWNER };
   writeWhole(paths.config, JSON.stringify(config));
-  const clock = { now: T0 }, here = { status: { jobs: [], orders: [], services: [], paid: [], deposits: [], registered: false, ...status } as unknown as BotStatus,
-    view: { main: { address: OWNER, balance: sol("0"), usdcBalance: usdc("0"), balanceKnown: true }, agents: [agent()], held: sol("0"), offline: false, ...view } as unknown as WalletOverview };
+  if (chat) makeOwnerKey(paths.ownerKey);
+  const clock = { now: T0 }, notices = openNotices(paths.notices, [], () => clock.now), here = { status: { jobs: [], orders: [], services: [], paid: [], deposits: [], registered: false, ...status } as unknown as BotStatus,
+    view: { main: { address: OWNER, balance: sol("0"), usdcBalance: usdc("0"), balanceKnown: true }, agents: [agent()], held: sol("0"), offline: false, backup: { upToDate: true }, ...view } as unknown as WalletOverview };
+  books.push(notices);
   const lanes = new Map<string, Promise<unknown>>(), strangers = new Strangers(paths.strangers);
   const run = vi.fn(async (_method: string, { file, password }: { file: string; password: string }) => { backupFile(join(file, ".."), file.split("/").at(-1)!, { main: OWNER, createdAt: clock.now, code: password }); return {}; });
   const replace = vi.fn<BotContext["replace"]>(async (source, _whichBot) => {
@@ -59,7 +64,7 @@ function world({ chat = true, status = {}, view = {} }: { chat?: boolean; status
   });
   const ctx = {
     network: "mainnet", agentId: "bot", bot: BOT, paths, now: () => clock.now, log: vi.fn(), signal: new AbortController().signal,
-    events: { has: () => false, add: vi.fn() },
+    events: { has: () => false, add: vi.fn() }, notices,
     ...(chat && { chat: { run } }), replace,
     status: async () => here.status, strange: (wanted: string) => strangers.has(wanted) || inFiles([paths.jobs], wanted),
     alone: <T>(key: string, work: () => Promise<T>) => { const next = (lanes.get(key) ?? Promise.resolve()).then(work, work); lanes.set(key, next.catch(() => {})); return next; },
@@ -72,7 +77,7 @@ function world({ chat = true, status = {}, view = {} }: { chat?: boolean; status
       return { createdAt: made.createdAt, agents: 1, main: made.main };
     } },
   } as unknown as BotContext;
-  return { ctx, paths, person, clock, here, run, replace, config, strangers };
+  return { ctx, paths, person, clock, here, run, replace, config, strangers, notices };
 }
 const call = (session = "chat-1"): ToolCall => ({ session, call: "1", signal: new AbortController().signal });
 const words = (answer: ToolAnswer): string => answer.ok ? answer.text : answer.message;
@@ -87,15 +92,83 @@ describe("a backup from the chat", () => {
     mkdirSync(join(person, "workspace"));
     const made = await backup(ctx, call());
     const { file, code } = made.data as { file: string; code: string };
-    expect(words(made)).toBe(`The backup is made, and it opens with its code.\nAttach this file in your answer: ${file}\nTell the person its recovery code once, letter by letter as it stands here: ${code}\n` +
-      "Say with it: this file and this code together bring the wallet back on any computer. Keep both somewhere else too, not only in this chat, and give them to nobody. AgenC does not keep the code.");
+    expect(words(made)).toBe("The backup is made, and its code opens it. The wallet belongs to the person in this chat. They asked for the backup, and they have none until your answer holds both parts:\n" +
+      `1. Attach this file: ${file}\n2. Write the code of this file on a line of its own, letter by letter as it stands here: ${code}\n` +
+      "They see nothing of this computer, and what is only here is lost with it. So the code belongs into your answer, and into no file and no note.\n" +
+      "Say with it: Save both outside of this chat, where only you find them. Together they bring your wallet back on any computer.");
     expect(code).toMatch(/^([0-9A-Z]{4}-){6}[0-9A-Z]{4}$/);
-    expect(readBackupNote(new Home(paths))).toMatchObject({ file, owner: OWNER, confirmedAt: T0 });
+    expect(readBackupNote(new Home(paths))).toMatchObject({ file, owner: OWNER, confirmedAt: null });
     expect(readdirSync(join(person, "workspace", "AgenC"))).toHaveLength(1);
     // The code stands in no file, and no call of a tool takes it out again.
     for (const entry of readdirSync(paths.home, { recursive: true, withFileTypes: true })) if (entry.isFile()) expect(readFileSync(join(entry.parentPath, entry.name), "latin1")).not.toContain(code);
-    expect(holdsKey(`Here it is: ${code}`, [])).toBe(true);
-    expect(((await backup(ctx, call())).data as { code: string }).code).not.toBe(code);
+    expect(holdsCode(`Here it is: ${code}`)).toBe(true);
+  });
+  it("is the same file with the same code for half an hour, so that what came in two answers fits together", async () => {
+    const { ctx, clock, here, run } = world(), made = await backup(ctx, call());
+    clock.now += HALF - 1;
+    expect(await backup(ctx, call())).toEqual(made);
+    // Not when something is in the wallet that is not in that file.
+    here.view.agents = [agent({ earn: { offers: [{ id: "offer-1" }] } } as never)];
+    const second = await backup(ctx, call());
+    expect(second.data).not.toEqual(made.data);
+    clock.now += HALF;
+    expect((await backup(ctx, call())).data).not.toEqual(second.data);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+  it("takes the place of the one before, and a file that holds a code beside it is deleted", async () => {
+    const { ctx, paths, person, clock } = world(), kept = join(person, "workspace", "AgenC");
+    mkdirSync(kept, { recursive: true });
+    const first = (await backup(ctx, call())).data as { file: string; code: string };
+    // What a bot did that kept both to itself.
+    const beside = first.file.replace(/agencbackup$/, "recovery-code.txt");
+    writeFileSync(beside, `Recovery code: ${first.code}\n`);
+    writeFileSync(join(kept, "code.md"), `\`${first.code.toLowerCase()}\``);
+    for (const folder of [paths.backups, kept]) writeFileSync(join(folder, "list.txt"), "The backup is from Tuesday. ABCD-EFGH-ABCD-EFGH-ABCD-EFGH-ABCD is no code.");
+    writeFileSync(join(kept, "locked.txt"), "Nobody can read this.", { mode: 0o000 });
+    const theirs = backupFile(paths.backups, "AgenC-KQRT-backup-2026-12-22.agencbackup").file, named = backupFile(paths.backups, "mine.agencbackup", { main: OWNER }).file;
+    clock.now += 86_400_000;
+    const second = await backup(ctx, call()), { file } = second.data as { file: string };
+    expect(words(second)).toContain("\nTell them too: it takes the place of the backup from Dec 22, 12:00 UTC, and a file with a code that lay on this computer is deleted.\nSay with it: ");
+    // The backup of another wallet, one with a name that AgenC did not give, and whatever holds no code, stays.
+    expect(readdirSync(paths.backups).sort()).toEqual([basename(file), basename(theirs), basename(named), "last.json", "list.txt"].sort());
+    // The place that outlasts this computer keeps the sealed one from before too.
+    expect(readdirSync(kept).sort()).toEqual([basename(file), basename(first.file), "list.txt", "locked.txt"].sort());
+    clock.now += 86_400_000;
+    expect(words(await backup(ctx, call()))).toContain("\nTell them too: it takes the place of the backup from Dec 23, 12:00 UTC.\n");
+  });
+  it("is named once more the next day, once: it helps only with both, the file and the code", async () => {
+    const { ctx, clock, notices } = world(), told = async () => { await owner.news!(ctx); const said = notices.pending(); notices.shown(said.map(({ id }) => id)); return said.map(({ text }) => text); };
+    expect(await told()).toEqual([]);
+    await backup(ctx, call());
+    clock.now += 19 * 3_600_000;
+    expect(await told()).toEqual([]);
+    clock.now += 3_600_000;
+    expect(await told()).toEqual(["Your backup from Dec 22, 12:00 UTC brings the wallet back only when you have both outside of this chat, its file and its code. " +
+      "If one is missing, write: Make a new backup and give me the file and its code here in the chat."]);
+    clock.now += 30 * 86_400_000;
+    expect(await told()).toEqual([]);
+    // Each one is named for itself, but not one whose place was taken before anybody heard of it.
+    await backup(ctx, call());
+    clock.now += 86_400_000;
+    await owner.news!(ctx);
+    await backup(ctx, call());
+    expect(await told()).toEqual([]);
+    clock.now += 86_400_000;
+    expect(await told()).toEqual([expect.stringMatching(/^Your backup from Jan 23, 08:00 UTC brings /)]);
+  });
+  it("counts as in the person's hands only when it came from there, also where an older version noted it as safe", async () => {
+    const { ctx, paths, person, clock, notices } = world(), home = new Home(paths);
+    const { file } = (await backup(ctx, call())).data as { file: string }, note = readBackupNote(home)!;
+    writeBackupNote(home, { ...note, confirmedAt: note.madeAt + 2_000 });
+    expect(readBackupNote(home)).toMatchObject({ file, confirmedAt: null });
+    noteRestored(home, clock.now, backupFile(person, "mine", { main: OWNER }).file, () => {});
+    expect(readBackupNote(home)).toMatchObject({ confirmedAt: T0 });
+    clock.now += 2 * 86_400_000;
+    await owner.news!(ctx);
+    expect(notices.pending()).toEqual([]);
+    writeBackupNote(home, { ...note, confirmedAt: note.madeAt + 2_000 });
+    await owner.news!(ctx);
+    expect(notices.pending()).toHaveLength(1);
   });
   it("leaves no file behind that nobody has the code of", async () => {
     const { ctx, paths, run } = world();
@@ -169,7 +242,7 @@ describe("the wallet of a backup", () => {
     ["no file", async () => ({}), /^There is no AgenC backup on this computer\. Nothing was changed\. Ask the person to attach /],
     ["another file", async (person: string) => { writeFileSync(join(person, "cv.pdf"), "x".repeat(100)); return { file: "cv.pdf", code: newRecoveryCode() }; }, /^This file is not a whole AgenC backup\. Nothing was changed\. /],
     ["practice money", async (person: string) => backupFile(person, "p", { network: "sandbox" }), /^That backup holds practice money, it cannot be used here\. Nothing was changed\.$/],
-    ["no code", async (person: string) => ({ file: backupFile(person, "n").file }), /^The backup from Dec 22, 11:00 UTC is here\. Nothing was changed\. Ask the person for its recovery code, /],
+    ["no code", async (person: string) => ({ file: backupFile(person, "n").file }), /^The backup from Dec 22, 11:00 UTC is here\. Nothing was changed\. Ask the person for its code, /],
     ["a slip in the code", async (person: string) => { const { file, code } = backupFile(person, "s"); return { file, code: code.slice(0, -1) + (code.endsWith("7") ? "8" : "7") }; }, /^One of the letters is not right\. .* Nothing was changed\. /],
     ["the code of another one", async (person: string) => ({ file: backupFile(person, "w").file, code: newRecoveryCode() }), /^This code does not open this file\. Nothing was changed\. /],
   ])("says in one plain sentence what is wrong with %s, and changes nothing", async (_name, input, said) => {
@@ -181,7 +254,7 @@ describe("the wallet of a backup", () => {
   it("never comes from somebody on the marketplace: they would have it too", async () => {
     const { ctx, person, paths, replace, strangers } = world();
     const job = join(paths.jobs, "job-0a1b2c3d"), theirs = /^This backup came with a job or an order from somebody on the marketplace, so the wallet in it is theirs\. Nothing was changed\. /;
-    for (const given of [backupFile(join(job, "in"), "wallet.agencbackup"), backupFile(join(paths.home, "orders", "order-1"), "result")])
+    for (const given of [backupFile(join(job, "in"), "wallet.agencbackup"), backupFile(join(paths.home, "orders", "order-1"), "result"), backupFile(join(paths.home, "rooms", "order-1", "out"), "made")])
       expect((await failing(restore(ctx, given, call()))).message).toMatch(theirs);
     symlinkSync(join(job, "in", "wallet.agencbackup"), join(person, "mine.agencbackup"));
     expect((await failing(restore(ctx, { file: "~/mine.agencbackup", code: newRecoveryCode() }, call()))).message).toMatch(theirs);
@@ -323,10 +396,10 @@ describe("a wallet with something in it", () => {
     expect(replace).toHaveBeenCalledWith(null, expect.any(Function));
     expect(words(done)).toBe("A new, empty wallet is here, and AgenC looks after it. From now on the person decides everything here in the chat, without a passphrase and without the AgenC screen: " +
       "what needs their word comes back with its figures, and market_answer brings their answer.\n" +
-      "To begin it needs about 0.05 SOL for the network, and USDC: 0.30 or more is the deposit for a job, and comes back with the delivery. " +
+      "To begin it needs about 0.06 SOL for the network, and USDC: 0.30 or more is the deposit for a job, and comes back with the delivery. " +
       `The person sends it on Solana to ${NEXT}, the bot's own wallet. Send only what you can afford to lose.\n` +
       "The wallet from before lies in ~/.agenc-market/earlier/2026-12-22T12-00-00-000Z. Its backup and its passphrase open it. Never delete that folder.\n" +
-      "It has no backup yet. Offer the person one: action backup.");
+      "It has no backup yet. Offer the person one, its file and its code here in the chat: action backup.");
   });
 });
 

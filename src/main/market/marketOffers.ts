@@ -379,7 +379,7 @@ const UNKNOWN = "Market did not say whether this went through. Call market_offer
 /** Another change to the agent's services is still being saved: nothing more is sent until Market answered it. */
 const SAVING = "A previous change to this agent's services is still being saved, so nothing was sent. Try again in a moment, or restart Market.";
 /** The same hold, when it is a service funding whose answer was lost: only the wallet's receipt ends it, a restart does not. */
-const FUNDING_HELD = "This agent's last service funding is still being saved: the wallet has not confirmed it yet. Its services stay as they are, and nothing is paid twice. Check that Market is online, wait a minute and try again.";
+const FUNDING_HELD = "This agent's last service funding is still being saved: Market has not confirmed it yet. Its services stay as they are, and nothing is paid twice. Check that Market is online, wait a minute and try again.";
 const REUSED = "Another change in this chat already used this call's id, so nothing was sent. Make it in Market, or in a new chat.";
 const ANSWER_GONE = "This call was answered before, and its answer is no longer kept, so nothing was sent again. Call market_offer with action list to see the service as it is.";
 const NO_QUOTE = "Market could not say what this would move from the user's balance, so nothing was asked. Try again in a moment.";
@@ -1432,7 +1432,7 @@ export class MarketOffers implements MarketOffersApi {
     // The service that took it still runs: it may still make it.
     const current = this.#deps.instance?.()?.id;
     if (record.instance !== undefined && current !== undefined && record.instance === current) {
-      return unknownResult("Market shows no sign of this change yet, and the wallet that took it may still make it. Call market_offer with action list in a while before you ask again.");
+      return unknownResult("Market shows no sign of this change yet, and it may still be made. Call market_offer with action list in a while before you ask again.");
     }
     // Another service answers now, or no service was named and long enough went by: not known, settled.
     if ((record.instance !== undefined && current !== undefined) || this.#now() - (record.sentAt ?? record.updatedAt) >= UNKNOWN_SETTLE_MS) {
@@ -1500,7 +1500,7 @@ export class MarketOffers implements MarketOffersApi {
       if (term !== undefined && term !== period) return refuse("Give one delivery time: delivery_seconds and delivery_secs differ.");
     } else if (period !== undefined) {
       if (action !== "change" || !offer?.listed) return refuse("Set a delivery period with change on an existing listing.");
-      if (offer.deliverySecs === undefined) return refuse("Update the wallet to set a delivery period.");
+      if (offer.deliverySecs === undefined) return refuse("Update Market to set a delivery period.");
       if (!validListingPeriod(period)) return refuse("Set a delivery period from 1 second to 365 days.");
     }
     if (draft !== undefined) return this.#onDraft(context, action, draft, args);
@@ -1842,7 +1842,7 @@ export class MarketOffers implements MarketOffersApi {
         amount.mint === expected.mint && amount.decimals === expected.decimals;
       if (!matches(quote.offerPrice) || !matches(quote.sellerFunding?.price) || quote.sellerTerms?.childPolicy) return NO_QUOTE;
     } else if (quote.offerPrice?.mint != null || quote.sellerFunding?.price?.mint != null) return NO_QUOTE;
-    if (intent.terms && !quote.sellerTerms) return "This wallet cannot quote the service terms. Update Market and try again.";
+    if (intent.terms && !quote.sellerTerms) return "This version of Market cannot quote the service terms. Update Market and try again.";
     if (quote.shortfall && quote.shortfall.lamports !== "0")
       return `Add ${exactAmount(quote.shortfall)} to the main balance. Then request a new quote.`;
     return completeOfferFunding(fundingOf(quote)) ? quote : NO_QUOTE;

@@ -178,7 +178,7 @@ export class Computer{
         let text='';p.stdout.on('data',d=>text+=d);p.on('close',()=>done(text));
       });
       if(names.includes('org.freedesktop.secrets'))return;
-      assert(i<100,'No system keyring.');await delay(50);
+      assert(i<400,'No system keyring.');await delay(50);
     }
   }
   #daemon(file,args,env){

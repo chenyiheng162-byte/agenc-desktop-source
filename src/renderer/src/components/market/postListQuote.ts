@@ -11,7 +11,7 @@ import type { PublicFields } from "./marketDraftStore.js";
 export const BAD_QUOTE = "The quote does not match this request. Edit it and check the details.";
 export const EXPIRED = "The quote expired. Check the list again.";
 export const DEADLINE_PASSED = "The deadline has passed. Edit the request.";
-const BAD_BALANCE = "Market could not check this wallet's balance.";
+const BAD_BALANCE = "Market could not check your balance.";
 
 /** Exact wallet units and the quoted dollar cost. The database holds no reusable quote. */
 export interface PostCost {
@@ -20,6 +20,8 @@ export interface PostCost {
   usdc: string;
   reward: string;
   back: string;
+  /** Part of `sol` until this person has posted once: their record on the marketplace. Only the first request pays it. */
+  record?: string;
 }
 
 export function totals(rows: readonly { cost: PostCost }[]) {
@@ -33,6 +35,11 @@ export function totals(rows: readonly { cost: PostCost }[]) {
     back += BigInt(cost.back);
   }
   return { sol, usdc, back, usdCents };
+}
+
+/** What each price counts for the person's record, although only the first request pays it. */
+export function recordOnce(rows: readonly { cost: PostCost }[]) {
+  return rows.reduce((most, { cost }) => BigInt(cost.record ?? 0) > most ? BigInt(cost.record!) : most, 0n);
 }
 
 export const solText = (value: string | bigint) => exactAmount({ lamports: String(value), usdCents: null });
@@ -65,7 +72,7 @@ export function sameReward(price: Money, cost: PostCost) {
 
 export function validCost(cost: PostCost, token: boolean) {
   return !!cost && units(cost.sol) && units(cost.usdc) && units(cost.reward) && units(cost.back) &&
-    cost.reward !== "0" && cost.sol !== "0" && (token ? cost.usdc === cost.reward : cost.usdc === "0") &&
+    (cost.record === undefined || units(cost.record)) && cost.reward !== "0" && cost.sol !== "0" && (token ? cost.usdc === cost.reward : cost.usdc === "0") &&
     BigInt(cost.back) + (token ? 0n : BigInt(cost.reward)) <= BigInt(cost.sol);
 }
 
@@ -143,7 +150,8 @@ export function checkedCost(f: PublicFields, q: ApprovalView | null): PostCost {
   const usdCents = f.usdc || moves.usdCents == null ? null : centsOf(moves);
   if (!f.usdc && (usdCents === null || usdCents <= 0)) throw new Error(BAD_QUOTE);
   const back = q.refundableDeposit ? amount(q.refundableDeposit) : deposits - fees;
-  const cost = { sol: String(sol), ...(usdCents !== null && { usdCents }), usdc: f.usdc ? String(reward) : "0", reward: String(reward), back: String(back) };
+  const record = q.firstRecordRent ? amount(q.firstRecordRent) : 0n;
+  const cost = { sol: String(sol), ...(usdCents !== null && { usdCents }), usdc: f.usdc ? String(reward) : "0", reward: String(reward), back: String(back), ...(record > 0n && { record: String(record) }) };
   if (back !== deposits - fees || !validCost(cost, !!f.usdc)) throw new Error(BAD_QUOTE);
   return cost;
 }
@@ -151,7 +159,7 @@ export function checkedCost(f: PublicFields, q: ApprovalView | null): PostCost {
 export function balanceProblem(scope: string, overview: WalletOverview, need: ReturnType<typeof totals>) {
   const { network, main } = overview;
   if (!main) return BAD_BALANCE;
-  if (scope !== network + ":" + main.address) return "The wallet changed. Open the list again.";
+  if (scope !== network + ":" + main.address) return "Another balance is in use now. Open the list again.";
   if (balancesBusy(overview)) return "The connection is busy. Check the balance again in a moment.";
   if (overview.offline || !main.balanceKnown) return BAD_BALANCE;
   if (need.usdc && (main.usdcFrozen || !overview.usdcEnabled || !main.usdcBalance)) return "The USDC balance is unavailable.";

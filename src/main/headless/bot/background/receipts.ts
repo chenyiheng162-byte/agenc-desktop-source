@@ -3,18 +3,16 @@
  * settlement is finalized on the chain. Never a balance, never a delivery.
  */
 import type { ActivityView, JobView } from "../../../../vendor/agenc-wallet/types.js";
-import type { Amount, BotContext, BotEvent } from "../contract.js";
+import type { Amount, BotContext, BotEvent, BotModule } from "../contract.js";
 import { shortId } from "../ids.js";
-import { amountOf } from "../money.js";
+import { amountOf, words } from "../money.js";
+import { paidBy, receiptOf, rowsOf } from "../receipt.js";
 import { noticeOf } from "../store/notices.js";
 
 /** The settlement of a job, from what the wallet service has: its activity, the job's own receipts, then the money history. */
 async function signatureOf(ctx: BotContext, row: ActivityView, job: JobView | null): Promise<string | null> {
-  if (row.signature) return row.signature;
-  const leg = job?.usdcReceipts?.find(receipt => receipt.usdcMovements?.some(move => move.kind === "reward"));
-  if (leg) return leg.signature;
-  const paid = /\/receipt\/([1-9A-HJ-NP-Za-km-z]{80,90})$/.exec(job?.receiptUrl ?? "")?.[1];
-  if (paid) return paid;
+  const known = row.signature ?? paidBy(job);
+  if (known) return known;
   const { rows } = await ctx.reader.call("wallet.moneyHistory", { jobId: row.jobId!, limit: 20 });
   return rows.find(change => change.kind === "settlement" && !change.failed)?.signature ?? null;
 }
@@ -45,7 +43,7 @@ const BEGUN = "receipts:begun";
  * What was told stands in this computer's notes, and a backup holds none of them. So on a new computer, or with notes that
  * are gone, every payment that was final when the notes began counts as told. One that became final later is told once.
  */
-export function watchReceipts(known: readonly BotEvent[]): Receipts {
+export function watchReceipts(known: readonly BotEvent[], whyPaid: NonNullable<BotModule["whyPaid"]> = () => undefined, depositBack: NonNullable<BotModule["depositBack"]> = () => undefined): Receipts {
   /** Notes from before this was written down began with their first line. */
   const earlier = known.find(event => event.key === BEGUN)?.at ?? known[0]?.at;
   // By job, because one job is settled once. The event's key holds the signature.
@@ -107,12 +105,15 @@ export function watchReceipts(known: readonly BotEvent[]): Receipts {
         later.delete(row.jobId);
         if ((finality.at ?? row.ts) < begun - FINAL_BY_THEN_MS) { done.add(id); continue; }
         const amount: Amount = amountOf(row.amount);
-        const common = { signature, slot: finality.slot, paidAt: finality.at, title: job?.title ?? "", amount };
+        const title = job?.title ?? "", shared = (job?.contestEntries?.filter(({ status }) => status === "released").length ?? 0) > 1;
+        // A contest that nobody decided pays several, each in a transaction of its own. No single one of them is the receipt of it.
+        const receipt = shared ? undefined : receiptOf({ way: earned ? "Received" : "Paid", title, amount: words(amount), signature, at: finality.at, final: true, rows: await rowsOf(ctx, job), deposit: earned ? depositBack(ctx, id) : undefined, bot: ctx.bot });
+        const common = { signature, slot: finality.slot, paidAt: finality.at, title, amount, ...(receipt && { receipt }) };
         const { event } = earned
           ? ctx.events.add("paid:" + signature, { type: "paid", ...common, job: id, task: job?.task ?? "", from: job?.listing ? "service" : "open", fee: null })
           : ctx.events.add("spent:" + signature, { type: "spent", ...common, order: id, ...(job?.task && { task: job.task }) });
-        const notice = noticeOf(event);
-        if (notice) ctx.notices.add(notice);
+        // Whoever heard before that it is paid by itself gets its receipt now, and the reason not once more.
+        ctx.notices.add(noticeOf(event, paid ? whyPaid(ctx, row.jobId) : null)!);
         done.add(id);
       }
       missing = retry;

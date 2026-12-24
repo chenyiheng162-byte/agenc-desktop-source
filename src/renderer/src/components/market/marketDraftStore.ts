@@ -24,6 +24,8 @@ export interface SavedForm {
 /** Read-only purchases set aside by the person after an inconclusive answer. */
 export interface PurchaseCheck {
   id: string;
+  /** When it was set aside. One of an earlier version does not say. */
+  at?: number;
   refusal?: string;
   jobId?: string;
   slot: string;

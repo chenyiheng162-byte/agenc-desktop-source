@@ -46,11 +46,11 @@ const env = {
   AGENC_HOME: join(root, "agenc-home"), AGENC_BIN: stub, AGENC_DESKTOP_OUTSIDE_AGENTS: process.env.E2E_SWITCH ?? "1",
   ...(process.env.E2E_WALLET_SERVICE ? { AGENC_WALLET_SERVICE: process.env.E2E_WALLET_SERVICE } : {}),
   CLAUDE_CONFIG_DIR: claudeConfig, CODEX_HOME: codexHome,
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
 };
 const electron = join(repo, "node_modules", "electron", "dist", "electron");
 const port = 9400 + Math.floor(Math.random() * 400);
-const child = spawn(electron, [repo, `--user-data-dir=${userData}`, `--remote-debugging-port=${port}`, "--window-size=1440,960", "--use-mock-keychain"],
+const child = spawn(electron, [repo, `--user-data-dir=${userData}`, `--remote-debugging-port=${port}`, "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1440,960", "--use-mock-keychain"],
   { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
 let mainLog = "";
 child.stdout.on("data", d => { mainLog += d; });

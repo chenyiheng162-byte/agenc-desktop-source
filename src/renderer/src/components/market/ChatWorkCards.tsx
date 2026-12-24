@@ -8,12 +8,13 @@
  * lines in cents, everything else behind Details, and the end in place.
  */
 
-import { shownWords } from "../../../../shared/strangersWords.js";
+import { askedChecks } from "./askedChecks.js";
 import { beginDecisionWatch } from "../../readGate.js";
 import { useState, type ReactNode } from "react";
 import type { Money, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 import { jobRoomSize, paidSetupSteps, paysFirstOnly, setupCardId, type WorkerSetupCard } from "../../../../shared/market.js";
 import { usdcWork, workAmount } from "../../../../shared/usdcWork.js";
+import { AGENT_RECORD, HELD_UNTIL_OVER, transferLabel } from "../../../../shared/workLabels.js";
 import { SetupSignIn } from "./WorkerSetup.js";
 import { businessCall, marketCall, selectMarketJob, useNow } from "../../market.js";
 import { CardReadyNote, LapsedPrice, useCardGuard } from "./parts.js";
@@ -56,11 +57,11 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
       const parties = flow && !flow.amount.mint ? `. ${partyWords(flow.from, job)} to ${partyWords(flow.to, job)}.` : "";
       details.push({ label, value: workAmount(amount) + parties });
     }
-    details.push({ label: "Left of today's amount", value: workAmount(quote.dailyRemaining) });
+    details.push({ label: "It may still spend today", value: workAmount(quote.dailyRemaining) });
   } else {
     const flows = quote.flows ?? [];
     for (const flow of flows) details.push({
-      label: flow.label,
+      label: transferLabel(flow.label),
       value: `${detailMoneyText(flow.amount)}. From ${flow.from} to ${flow.to}.`,
     });
     // Use the transfer itself when the same figure also has a summary label.
@@ -69,13 +70,13 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
       if (positive(money)) details.push({ label, value: detailMoneyText(money) });
     };
     if (quote.action === "claim") {
-      if (!flowLabels.has("claim rent")) add("Claim rent", job.rent);
-      if (!flowLabels.has("worker record rent") && !flowLabels.has("first worker record cost")) add("First worker record cost", job.recordRent);
+      if (!flowLabels.has("claim rent")) add(HELD_UNTIL_OVER, job.rent);
+      if (!flowLabels.has("worker record rent") && !flowLabels.has("first worker record cost")) add(AGENT_RECORD, job.recordRent);
       add("Set aside for delivery rent", job.futureRent);
-      add("Balance kept for network fees", job.feeReserve);
+      add("Stays with the agent for network fees", job.feeReserve);
     }
     if (!flowLabels.has("network fee") && !flowLabels.has("estimated network fee")) add("Estimated network fee", job.networkFee);
-    add("Left of today's amount", quote.dailyRemaining);
+    add("It may still spend today", quote.dailyRemaining);
   }
   if (job.deadline > 0) details.push({ label: "Deliver by", value: whenWords(job.deadline * 1000) });
   if (job.selectionDeadline) details.push({ label: "Winner selection ends", value: whenWords(job.selectionDeadline * 1000) });
@@ -88,8 +89,8 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
     quote.action === "claim" ? lineOf(job.contest ? "Prize after fees if selected" : paysFirstOnly(job) ? "Your agent gets after fees if it delivers first" : "Your agent gets after fees", job.payout) : null,
     quote.action === "claim" ? lineOf(job.contest ? "Entry deposit, returned at settlement" : "Deposit, back on delivery", job.deposit) : null,
     // rt12-a 3: the rent beside the deposit, so the open lines add up to what comes out ($1.00 + $0.23 = $1.23).
-    quote.action === "claim" ? lineOf("Claim rent", job.rent) : null,
-    quote.action === "claim" ? lineOf("First worker record cost", job.recordRent) : null,
+    quote.action === "claim" ? lineOf(HELD_UNTIL_OVER, job.rent) : null,
+    quote.action === "claim" ? lineOf(AGENT_RECORD, job.recordRent) : null,
     lineOf("From your agent's own money", quote.charge),
   ].filter((line): line is ShortLine => line !== null);
   const note = quote.action === "release" ? releaseNoticeWords(job)?.text ?? null
@@ -145,7 +146,7 @@ export function ChatWorkCard({ quote, name, waiting, onOpenMarket, job: worked }
   const { card: element, expired, live } = useWorkQuote(quote, waiting && phase.kind !== "working" && phase.kind !== "done");
   const now = useNow(15_000);
   const { job } = quote;
-  const title = job.cleanup && quote.action === "release" ? "Close expired claim" : WORK_TITLES[quote.action];
+  const title = job.cleanup && quote.action === "release" ? "Close overdue job" : WORK_TITLES[quote.action];
   const card = shortWorkCard(quote);
   const preview = quote.action === "submit" ? submitPreview(job) : null;
   const cut = quote.action === "submit" && (!preview || previewIsCut(job));
@@ -173,6 +174,7 @@ export function ChatWorkCard({ quote, name, waiting, onOpenMarket, job: worked }
       guard.answered();
     }
   };
+  const checks = askedChecks(job.criteria);
   const lastTry = lastTryWords(quote.lastTry);
   // rt15-c 4: the job went on since this card's yes (submitted, paid): say what became of it.
   const later = waiting ? null : workLaterWords(quote.action, worked, now);
@@ -196,7 +198,7 @@ export function ChatWorkCard({ quote, name, waiting, onOpenMarket, job: worked }
       {job.reward.mint && <p>USDC jobs need a little SOL for fees and rent.</p>}
       {overDaily && phase.kind === "asking" && <p className="market-warn">{dailyAmountYesWords("your agent", quote.charge, quote.dailyRemaining)}</p>}
       <DetailRows rows={card.details}>
-        {job.criteria.length > 0 && <ul className="market-acceptance">{job.criteria.map((line, i) => <li key={i}>{shownWords(line)}</li>)}</ul>}
+        {checks.length > 0 && <ul className="market-acceptance">{checks.map((line, i) => <li key={i}>{line}</li>)}</ul>}
         {preview !== null && preview.links.map(link => <p key={link} className="market-delivery-address" style={{ overflowWrap: "anywhere" }}>Result file {link}</p>)}
       </DetailRows>
       {/* The step's own words while it goes through, as the job's row says them: never "taken" before the wallet's yes (0.1.23). */}

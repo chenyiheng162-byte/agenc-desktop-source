@@ -25,6 +25,14 @@ export const KEY_PROBLEM_SENTENCES: readonly string[] = [
 /** The general line, for a check that kept no sentence of the room's. */
 export const ROOM_CHECK_UNKNOWN = "The job room did not pass its check, so no paid job was taken. Open Settings > Market and try again, or restart AgenC.";
 
+/** What a check says, and a choice in Settings, where Market is too old for the agent chosen for paid jobs. */
+export const ROOM_NEEDS_UPDATE = "This agent's room needs a Market update. Market updates itself when paid jobs are idle.";
+/** The same reason as earlier versions wrote it: a check they kept can still be read after an update. */
+const EARLIER_SENTENCES: ReadonlyMap<string, string> = new Map([
+  ["Update the wallet before using this room agent.", ROOM_NEEDS_UPDATE],
+  ["Update Market before using this room agent.", ROOM_NEEDS_UPDATE],
+].map(([earlier, now]) => [roomCheckText(earlier!), roomCheckText(now!)]));
+
 /** The room check's own fixed sentences for people (`jobRoom/main.ts`), as Market says them (`roomCheckText`). */
 const ROOM_SENTENCES: ReadonlySet<string> = new Set([
   "The job room could not reach Desktop.",
@@ -34,7 +42,7 @@ const ROOM_SENTENCES: ReadonlySet<string> = new Set([
   "This job needs Core's service or private file tools.",
   "The selected agent needs its job room login.",
   "Codex could not verify this login.",
-  "Update the wallet before using this room agent.",
+  ROOM_NEEDS_UPDATE,
   "This model exceeds the claim token limit.",
   "The provider could not verify this login and model.",
   ...CODEX_CHECK_SENTENCES,
@@ -46,7 +54,7 @@ export function roomCheckWords(kept: string): string {
   const login = readRoomLoginRecord(kept);
   // A wait whose renewal time has passed is said without its time: the next check gets the renewed login.
   if (login !== null) return roomLoginWords(login.at !== undefined && login.at <= Date.now() ? { code: login.code, agent: login.agent } : login);
-  const text = roomCheckText(kept);
+  const text = EARLIER_SENTENCES.get(roomCheckText(kept)) ?? roomCheckText(kept);
   return ROOM_SENTENCES.has(text) || text === roomCheckText(managedSettingsLine(managedSettingsRoot())) ? text : ROOM_CHECK_UNKNOWN;
 }
 

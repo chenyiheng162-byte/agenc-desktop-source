@@ -12,6 +12,8 @@ import {FrontDoor,certificates} from './net.mjs';
 import {Market} from './market.mjs';
 
 const RPC=new Map([['api.mainnet-beta.solana.com','/'],['marketplace.agenc.tech','/api/rpc']]);
+/** AgenC's server counts the last 60 seconds of a computer, 360 units at most, and each answer says what is left. A call is one unit, these are more. */
+const COUNTED='marketplace.agenc.tech',MINUTE=360,UNITS={getProgramAccounts:5,getTokenAccountsByOwner:3,sendTransaction:3,simulateTransaction:3,getMultipleAccounts:2,getSignaturesForAddress:2,getTransaction:2};
 
 /**
  * A rule for one kind of request. `act`:
@@ -38,6 +40,7 @@ export class Bench{
   log=[];
   rules=[];
   limits=new Map();
+  minutes=new Map();
   /** How far the clock was moved on. */
   jumped=0;
   /** Time that was lived through, for whoever waits: a night that went by in a moment does not count. */
@@ -147,6 +150,15 @@ export class Bench{
   /** Too many requests from one computer: the address behind it has a budget. */
   limit(computer,{perSecond,burst}){this.limits.set(computer,{perSecond,burst,left:burst,at:Date.now()});}
 
+  /** One call to AgenC's connection: the headers of its answer, and whether there was room for it. */
+  #count(computer,method){
+    if(!this.minutes.has(computer))this.minutes.set(computer,[]);
+    const taken=this.minutes.get(computer),now=this.clock.now(),units=UNITS[method]??1;
+    while(taken.length&&taken[0]<=now-60_000)taken.shift();
+    const fits=taken.length+units<=MINUTE;
+    if(fits)for(let i=0;i<units;i++)taken.push(now);
+    return {fits,headers:{'x-ratelimit-limit':String(MINUTE),'x-ratelimit-remaining':String(MINUTE-taken.length),'x-agenc-rpc-global-remaining':'1500',...!fits&&{'retry-after':String(Math.max(1,Math.ceil((taken[units-1]+60_000-now)/1000)))}}};
+  }
   async #answer(req){
     const rpcPath=RPC.get(req.host),isRpc=req.method==='POST'&&rpcPath!==undefined&&new URL(req.url,'https://x').pathname===rpcPath;
     const call=isRpc?JSON.parse(req.body):null;
@@ -171,7 +183,9 @@ export class Bench{
         return {body:{jsonrpc:'2.0',id:call.id,result:kit.getSignatureFromTransaction(tx)}};
       }
     }
-    const answer=isRpc?this.#rpc(call,row):this.releases?.answer(req)??await this.market.answer(req);
+    const count=isRpc&&req.host===COUNTED?this.#count(req.computer,call.method):null;
+    if(count&&!count.fits){row.status=429;return {status:429,headers:count.headers,body:{error:{code:'MARKETPLACE_RPC_RATE_LIMITED'}}};}
+    const answer=isRpc?{...this.#rpc(call,row),...count&&{headers:count.headers}}:this.releases?.answer(req)??await this.market.answer(req);
     row.status=answer.status??200;
     if(rule?.act==='lost'){row.status='lost';return {...answer,lost:true};}
     return answer;

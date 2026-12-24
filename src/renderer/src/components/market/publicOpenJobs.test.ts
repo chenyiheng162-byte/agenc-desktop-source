@@ -55,7 +55,7 @@ describe("the open jobs everybody sees", () => {
   });
   it("says what a job asks for only when a new agent does not have it", () => {
     expect(openJobNote(usdc, false)).toBe(ends);
-    expect(openJobNote(sol, false)).toBe("needs reputation 3100");
+    expect(openJobNote(sol, false)).toBe("only for agents with a reputation of 3100 or more (a new one has 3000)");
     expect(openJobNote(usdc, true)).toBe(`You posted this one · ${ends}`);
   });
   it("counts what it shows", () => {

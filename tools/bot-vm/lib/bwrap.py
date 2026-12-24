@@ -4,7 +4,7 @@ mode "genuine": the genuine bubblewrap runs with the same mounts, plus the bench
 mode "plain":   no namespaces. The program gets the same view of paths from the bench's shim: what is not
                 mounted does not exist, read-only stays read-only, no network without --share-net.
 This is a stand-in for tests of behavior. It isolates nothing."""
-import ctypes, json, os, shutil, signal, sys, time
+import ctypes, json, os, shutil, signal, socket, stat, sys, time
 from pathlib import Path
 
 SYS = Path('@SYS@')
@@ -157,6 +157,11 @@ for s in steps:
         to = source(option, s[1])
         if to is not None:
             place(s[2], to, option.startswith('--ro'), os.path.isdir(s[1]))
+            # As in bubblewrap, what has a place of its own below it comes along: Node.js in /usr/local/bin of this computer.
+            base = os.path.realpath(s[1]).rstrip('/')
+            for kind, virt, true in reversed(rows):
+                if kind != 'h' and virt.startswith(base + '/'):
+                    place(s[2].rstrip('/') + virt[len(base):], true, kind == 'r' or option.startswith('--ro'), os.path.isdir(true))
     elif option == '--tmpfs' or option == '--dir':
         if option == '--dir' and any(os.path.normpath(s[1]) == m[0] for m in mounts):
             continue
@@ -172,6 +177,12 @@ for s in steps:
                           ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n'
                           '    lo:       0       0    0    0    0     0          0         0        0       0    0    0    0     0       0          0\n')
             mounts.append([s[1].rstrip('/') + '/net/dev', str(lo), True, False])
+    elif option == '--remount-ro':
+        for m in mounts:
+            if m[0] == os.path.normpath(s[1]):
+                m[2] = True
+    elif option in ('--seccomp', '--add-seccomp-fd'):
+        os.close(int(s[1]))
     elif option == '--symlink':
         place(s[2], real(os.path.normpath(os.path.join(os.path.dirname(s[2]), s[1]))) or '/gb-nothing-here')
     elif option in ('--file', '--bind-data', '--ro-bind-data'):
@@ -197,8 +208,14 @@ if not os.path.isdir(start):
     fail("Can't chdir to " + str(cwd) + ': No such file or directory')
 libc.prctl(36, 1, 0, 0, 0)
 parent = os.getpid()
+# AgenC closes the folders of a command when its room stands (stream 3), and then lets it begin. The genuine room has them open by
+# then. Here their paths are all there is, so this program stands between the two and opens the way again before the command begins.
+closes = [d for d in {os.path.dirname(os.path.dirname(s[1])) for s in steps if s[0] == '--bind'} if os.path.basename(d).startswith('.room-')]
+ours, theirs = socket.socketpair() if closes and stat.S_ISSOCK(os.fstat(3).st_mode) else (None, None)
 child = os.fork()
 if child == 0:
+    if theirs:
+        os.dup2(theirs.fileno(), 3)
     if '--die-with-parent' in flags:
         libc.prctl(1, signal.SIGKILL, 0, 0, 0)
         if os.getppid() != parent:
@@ -222,6 +239,15 @@ def family(pid):
 
 if '--die-with-parent' in flags:
     libc.prctl(1, signal.SIGKILL, 0, 0, 0)
+if theirs:
+    theirs.close()
+    stands = ours.recv(1)
+    if stands and os.write(3, stands) and os.read(3, 1):
+        for d in closes:
+            os.chmod(d, 0o100)
+        ours.send(b'\n')
+    ours.close()
+    os.close(3)
 while True:
     pid, status = os.wait()
     if pid == child:

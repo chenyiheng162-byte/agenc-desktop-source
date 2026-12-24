@@ -45,9 +45,9 @@ describe.skipIf(worldMissing)("a wallet that is looked after in the chat", { tim
     await talk("market_work", { action: "next" });
     await world.market.fundUsdc(address, 3);
     // They ask right after they sent it, and again after the rest.
-    expect(words(await talk("market_wallet", { action: "show" }))).toMatch(/^It has 3\.00 USDC and 0 SOL\. Before it can work it needs about 0\.05 SOL for the network\. /);
+    expect(words(await talk("market_wallet", { action: "show" }))).toMatch(/^It has 3\.00 USDC and 0 SOL\. Before it can work it needs about 0\.06 SOL for the network\. /);
     await world.market.fund(address, 0.1);
-    expect(words(await talk("market_wallet", { action: "show" }))).toMatch(/^It has 3\.00 USDC and 0\.1 SOL\. Name its address only when they want to send money to it\. That goes in on Solana, /);
+    expect(words(await talk("market_wallet", { action: "show" }))).toMatch(/^It has 3\.00 USDC and 0\.1 SOL(?: \(about \$\d+\.\d\d\))?\. Name its address only when they want to send money to it\. That goes in on Solana, /);
     const job = await buyer.post({ request: "List three open mails.\nOne line each.", usdc: "1.00" });
     const asked = await talk("market_work", { action: "next", wait_seconds: 20 });
     expect(asked).toMatchObject({ ok: true, data: { state: "asked", figures: { what: expect.any(String) } } });
@@ -79,7 +79,7 @@ describe.skipIf(worldMissing)("a wallet that is looked after in the chat", { tim
     // The model answers itself, in the same breath.
     expect(await talk("market_answer", { ask: hire.data.ask, answer: "yes" })).toMatchObject({ ok: false, error: "bad_input" });
     expect(await world.market.count("HireFromListingHumanless", "bot")).toBe(0);
-    expect(words(await yes(hire.data.ask))).toMatch(/^"Haiku Writer" is ordered for 0\.02 SOL\. .*\nAsk the person this in your answer, once in a chat: Shall I set up a routine that looks every 2 hours whether somebody delivered\? .* because I sleep when nobody writes\.$/s);
+    expect(words(await yes(hire.data.ask))).toMatch(/^"Haiku Writer" is ordered for 0\.02 SOL\. Tell the person so in one short sentence\. Then wait some minutes for it: call market_buy with action wait and order order-\w+ now\.$/);
     const delivered = await eventually(async () => { await world.market.workOnce(); const now = await talk("market_buy", { action: "read", order: hire.data.order }); return now.data?.delivery && now; }, "the delivery", 60_000);
     // What came and what it costs stand in one answer, so the person decides once.
     expect(words(delivered)).toMatch(/^"Haiku Writer" was delivered\. Without a decision 0\.02 SOL is paid by itself on [^\n]+\.\nPay for "Haiku Writer"\?\nTogether: 0\.02 SOL\nShow the person the delivery now, /);
@@ -116,7 +116,9 @@ describe.skipIf(worldMissing)("a wallet that is looked after in the chat", { tim
     const one = { action: "limits", job_deposit: "2", all_deposits: "2", order_price: "2", all_orders: "2", pay_alone: true, days: 7 };
     const asked = await talk("market_wallet", one);
     expect(asked.data.figures).toMatchObject({ Work: expect.stringContaining("at most 2.00 USDC for one and 2.00 USDC together"), Buying: "orders nothing" });
-    expect(words(asked)).toMatch(/It says how many jobs or orders you may do alone, the most they can cost or put down together, and until when, amounts exactly\./);
+    expect(words(asked)).toMatch(/It says what you may do alone: how many jobs, or how many orders when that is in it, the most that can be put down or spent together, and until when, amounts exactly\./);
+    // Not a word about orders where none are in it, and no sum that is nothing.
+    expect(words(asked)).toMatch(/\?\nWork: [^\n]+\nUntil: [^\n]+\nTogether: at most 2\.00 USDC and 0\.05 SOL at risk\n/);
     expect((await talk("market_wallet", { ...one, orders: 1 })).data.figures.Buying).toBe("up to 1 order, at most 2.00 USDC each and 2.00 USDC together. Pays for deliveries by itself");
     expect((await talk("market_wallet", { action: "limits", all_orders: "2" })).data.figures.Buying).toMatch(/^up to 2 orders, at most 2\.00 USDC each and 2\.00 USDC together\. /);
   });

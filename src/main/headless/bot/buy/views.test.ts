@@ -12,17 +12,20 @@ import { reviewAsk } from "./asks.js";
 import { Desk, FOR_AN_ORDER } from "./desk.js";
 import { shortId } from "../ids.js";
 import { openEvents } from "../store/events.js";
+import { openNotices } from "../store/notices.js";
+import { routineRuns } from "../routine.js";
 import { OrderBook, operationOf, wishDigest, type Order } from "./orders.js";
 import { checkPost } from "./wish.js";
 
 const folders: string[] = [];
-const stores: ReturnType<typeof openEvents>[] = [];
+const stores: { close(): void }[] = [];
 afterEach(() => {
   for (const store of stores.splice(0)) store.close();
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
 const NOW = 1_800_000_000_000, END = NOW + 86_400_000, MINUTE = 60_000;
+const CALL = { session: "chat", call: "c", signal: new AbortController().signal };
 const job = (status: string, autoApproveAt: number | null = null, more: Partial<JobView> = {}) =>
   ({ id: "job_1", status, autoApproveAt, terms: null, error: null, canAskChanges: true, result: null, ...more }) as unknown as JobView;
 const file = (name: string) => ({ name, type: "text/csv", bytes: 1, sha256: "" });
@@ -35,10 +38,11 @@ function desk(call: (desk: Desk, method: string) => Promise<unknown> = async () 
   const said: string[] = [], asks: Ask[] = [], clock = { now: NOW };
   const turns = new Map<string, Promise<unknown>>(), ids = new Set<string>();
   const events = openEvents(join(folder, "events.jsonl"), () => clock.now);
-  stores.push(events);
+  const book = openNotices(join(folder, "notices.jsonl"), [], () => clock.now);
+  stores.push(events, book);
   const ctx = {
     paths: { home: folder, asks: join(folder, "asks.json") }, agentId: "agent_1", now: () => clock.now, signal: new AbortController().signal, log: () => {},
-    events, notices: { add: ({ id, text }: { id: string; text: string }) => { if (!ids.has(id)) said.push(text); ids.add(id); } },
+    events, notices: { ...book, add: (notice: Parameters<typeof book.add>[0]) => { if (!ids.has(notice.id)) said.push(notice.text); ids.add(notice.id); book.add(notice); } },
     asks: { find: () => null, list: () => asks, close: () => {}, open: (input: AskInput<unknown>) => { const ask = { ...input, id: `ask-${asks.length}`, state: "open" } as unknown as Ask; asks.push(ask); return ask; } },
     limits: async () => ({ state: "off", limits: null }), onWallet: () => () => {}, bot: "BotsWallet", finality: async () => ({ state: "finalized" }),
     alone: (key: string, work: () => Promise<unknown>) => {
@@ -52,7 +56,9 @@ function desk(call: (desk: Desk, method: string) => Promise<unknown> = async () 
   made.book.save({ id: "order-1", operation: "one", digest: "d", state: "taken", since: NOW, createdAt: NOW, step: 3, sends: 1, by: "chat", calls: [], reason: "",
     tries: [{ key: "k", deadline: 0, at: NOW, job: "job_1" }],
     wish: { kind: "post", title: "Haiku", brief: "Haiku", price: { asset: "USDC", units: "1000000" }, deliverSecs: 86_400, reviewSecs: 86_400, checks: [], files } } as Order);
-  return { desk: made, said, asks, clock, see: (view: JobView) => made.see(made.order("order-1"), view) };
+  /** What the next answer brings, and nobody hears twice. */
+  const heard = () => { const next = book.pending(20); book.shown(next.map(({ id }) => id)); return next.map(({ text }) => text); };
+  return { desk: made, said, asks, clock, heard, see: (view: JobView) => made.see(made.order("order-1"), view) };
 }
 const settled = () => new Promise(resolve => { setTimeout(resolve, 5); });
 
@@ -83,7 +89,7 @@ describe("the files of a delivery", () => {
     : method === "jobs.delivery" ? { result: { verified: true, hash: "h", text: "Here.", files: [{ name: "names.csv", type: "text/csv", bytes: body.length, sha256 }] } }
     : method === "jobs.file" ? { file: { base64: Buffer.from(body).toString("base64") } } : { jobs: [] }).desk;
   const saved = async (d: Desk) => {
-    const read = await d.read("order-1");
+    const read = await d.read("order-1", undefined, CALL);
     return (read.data?.files as { name: string; path: string | null }[])[0];
   };
 
@@ -207,7 +213,7 @@ it("leaves one text for one text file to the owner, because it can be that file"
 it("says that it still looks for orders after a restore, never that there are none", async () => {
   let state = "looking";
   const { desk: d } = desk(async (_, method) => method === "overview" ? { restoredOrders: { state, found: 0 } } : { jobs: [] });
-  const say = async () => { const answer = await d.list(); return answer.ok && answer.text; };
+  const say = async () => { const answer = await d.list(CALL); return answer.ok && answer.text; };
   d.book.save({ ...d.order("order-1"), state: "paid", receipt: "done" });
   expect(await say()).toBe("AgenC still looks on the marketplace for orders its records do not have. Ask again in a few minutes.");
   state = "done";
@@ -237,12 +243,12 @@ it("counts a long delivery as read only from its first part to its last, before 
   const { desk: d, asks } = desk(async (_, method) => method === "jobs.get" ? { job: job("delivered", END) }
     : method === "jobs.delivery" ? { result: { verified: true, text, files: [], hash, textTruncated: false } } : method === "jobs.reviewRecord" ? { quote: null } : { jobs: [] });
   d.ctx = { ...d.ctx, limits: async () => ({ state: "on", limits: { buy: { payAlone: true } } }) as never };
-  const last = await d.read("order-1", 2);
+  const last = await d.read("order-1", 2, CALL);
   expect(last).toMatchObject({ ok: true, data: { delivery: { part: 2, parts: 2 } } });
   await expect(d.pay("order-1", "")).rejects.toMatchObject({ error: "bad_input", message: expect.stringContaining("Read the delivery first") });
-  await d.read("order-1", 1);
+  await d.read("order-1", 1, CALL);
   await expect(d.pay("order-1", "")).rejects.toMatchObject({ error: "bad_input" });
-  await d.read("order-1", 2);
+  await d.read("order-1", 2, CALL);
   // Now it gets as far as the wallet. That has no terms here, so the owner is asked.
   expect(await d.pay("order-1", "")).toMatchObject({ ok: true, data: { state: "asked" } });
   expect(asks.at(-1)).toMatchObject({ kind: "pay" });
@@ -308,7 +314,7 @@ it("does not say that money is in the wallet while the marketplace still holds i
   see(job("refunded"));
   clock.now += 11 * MINUTE;
   await d.follow(true);
-  expect(said).toEqual(["Money back: 1.00 USDC for \"Haiku\" belongs to the bot's wallet again, but the marketplace still holds it. This version of AgenC cannot collect it yet. It is not lost."]);
+  expect(said).toEqual(["Money back: 1.00 USDC for \"Haiku\" belongs to the bot's wallet again, but it could not be paid in. It waits at the marketplace, and one yes brings it in."]);
 });
 
 it("knows an order that was found on the marketplace when the same is asked for again", async () => {
@@ -351,6 +357,207 @@ it("takes a found order over once when two looks name it at the same moment", as
   await Promise.all([d.start(), d.follow(true)]);
   expect(looks).toBe(2);
   expect(theirs()).toMatchObject({ state: "placed", reminded: 1 });
+});
+
+describe("an order that ends by itself, because a time is over", () => {
+  const seconds = END / 1_000, BACK = "Your 1.00 USDC come back by themselves.", held = { marketplaceDeadline: seconds } as Partial<JobView>, frozen = { reviewEndsAt: END } as Partial<JobView>;
+  const cases: [string, JobView, string][] = [
+    ["nobody took it", job("waiting", null, held), `Nobody took "Haiku" in time. ${BACK}`],
+    ["nobody delivered", job("working", null, held), `"Haiku" was not delivered in time. ${BACK}`],
+    ["nobody decided", job("delivered", END), "The time to decide about \"Haiku\" is over, so 1.00 USDC are paid by themselves."],
+    ["nobody disputed", job("in_review", null, frozen), `Nobody disputed that "Haiku" was turned down. ${BACK}`],
+    ["the reviewers did not decide", job("in_review", null, { ...frozen, turnDown: { disputed: true } } as Partial<JobView>), `The marketplace's reviewers did not decide about "Haiku" in time. ${BACK}`],
+  ];
+  const money = { rows: [{ kind: "refund", signature: "back", account: "BotsWallet", delta: "1", payerFee: "0", at: null, failed: false, usdcMovements: [] }] };
+  const close = (d: Desk) => d.follow(true);
+
+  it.each(cases)("says so once: %s", async (_, view, words) => {
+    const { desk: d, clock, heard, see } = desk(async (_, method) => method === "wallet.moneyHistory" ? money : { jobs: [{ ...job("refunded"), error: "Why." }], receipt: { signatures: { settle: "back" } } });
+    see(view);
+    heard();
+    // This computer slept, and what the wallet service has of the order is from before that. Somebody can have come since.
+    clock.now = END + 60 * MINUTE;
+    see(view);
+    expect(heard()).toEqual([]);
+    see({ ...view, timeOver: true });
+    expect(d.say(d.order("order-1"))).toBe(words);
+    expect(d.standing(d.order("order-1"))).toMatch(/ by itself$/);
+    expect(heard()).toEqual([words]);
+    see({ ...view, timeOver: true });
+    // Why it ended was said with that already. The money itself comes with its receipt, once.
+    if (view.status === "delivered") return expect(d.whyPaid("job_1")).toBeNull();
+    await close(d);
+    expect(heard()).toEqual([expect.stringMatching(/^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\.\nReceipt for "Haiku"\nBack: 1\.00 USDC\nStatus: confirmed on Solana\n/)]);
+    await close(d);
+    expect(heard()).toEqual([]);
+  });
+
+  it.each(cases.filter(([, { status }]) => status !== "delivered"))("says once more when the money is not there ten minutes later, and then its end too: %s", async (_, view, words) => {
+    let now = view, looks = 0;
+    const { desk: d, clock, heard } = desk(async (_, method) => method === "wallet.moneyHistory" ? money : method === "jobs.get" ? (looks += 1, { job: now }) : method === "jobs.list" ? { jobs: [] } : { job: now, receipt: { signatures: { settle: "back" } } });
+    const asks = async (minutes: number) => { clock.now += minutes * MINUTE; looks = 0; await d.news(); return heard(); };
+    await asks(0);
+    clock.now = END + 60 * MINUTE;
+    now = { ...view, timeOver: true };
+    expect(await asks(0)).toEqual([words]);
+    // It is on its way, so nobody looks and nothing is said.
+    expect([await asks(9), looks]).toEqual([[], 0]);
+    const late = words.replace(BACK, "Your 1.00 USDC are not back yet. The marketplace still holds them. AgenC tries again by itself, and that takes a little SOL in the bot's wallet.");
+    expect(await asks(1)).toEqual([late]);
+    expect([d.say(d.order("order-1")), d.standing(d.order("order-1"))]).toEqual([late, "its time is over, the money is not back yet"]);
+    expect(await asks(60)).toEqual([]);
+    now = { ...view, status: "refunded", timeOver: undefined };
+    expect(await asks(60)).toEqual([expect.stringMatching(/^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\./)]);
+    await close(d);
+    expect(heard()).toEqual([]);
+  });
+
+  it("says only the end where that comes before anybody heard of the time", async () => {
+    const { desk: d, clock, heard, see } = desk(async (_, method) => method === "wallet.moneyHistory" ? money : { jobs: [{ ...job("refunded"), error: "Why." }], receipt: { signatures: { settle: "back" } } });
+    see(job("waiting", null, held));
+    clock.now = END + 1;
+    see(job("waiting", null, { ...held, timeOver: true }));
+    await close(d);
+    expect(heard()).toEqual([expect.stringMatching(/^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\. It is final\. Why\.\nReceipt for "Haiku"\nBack: 1\.00 USDC\nStatus: final on Solana\n/)]);
+  });
+
+  it("names the deposit of a worker who did not deliver, also after the person heard that the money comes back", async () => {
+    const award = { kind: "deposit award", recipient: "BotsWallet", amount: { lamports: "0", mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6, units: "300000" } };
+    const { desk: d, clock, heard, see } = desk(async (_, method) => method === "wallet.moneyHistory" ? { rows: [{ ...money.rows[0], usdcMovements: [award] }] } : { jobs: [job("refunded")], receipt: { signatures: { settle: "back" } } });
+    see(job("working", null, held));
+    clock.now = END + 3 * MINUTE;
+    see(job("working", null, { ...held, timeOver: true }));
+    heard();
+    await close(d);
+    expect(heard()).toEqual([expect.stringMatching(/^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\. The bot's wallet also got 0\.30 USDC, the deposit of the worker who did not deliver\.\nReceipt for "Haiku"\nBack: 1\.00 USDC\nDeposit of the worker: 0\.30 USDC\n/)]);
+  });
+
+  it("does not promise the money of an order whose refund waits for its fee", () => {
+    const { heard, see } = desk();
+    see(job("waiting", null, { ...held, timeOver: true, statusText: "Add 0.0021 SOL to Bot for the refund fee" } as Partial<JobView>));
+    expect(heard()).toEqual([expect.stringMatching(/^"Haiku": The money cannot come back yet\. The bot's wallet needs 0\.0021 SOL more for the network\. /)]);
+    see(job("waiting", null, { ...held, timeOver: true }));
+    expect(heard()).toEqual([]);
+  });
+
+  it("tells the end of money that waited for its fee, also when the person heard before that it comes back by itself", async () => {
+    const { desk: d, clock, heard, see } = desk(async (_, method) => method === "wallet.moneyHistory" ? money : { jobs: [], job: job("refunded"), receipt: { signatures: { settle: "back" } } });
+    const over = job("waiting", null, { ...held, timeOver: true });
+    clock.now = END + MINUTE;
+    see(over);
+    expect(heard()).toEqual([`Nobody took "Haiku" in time. ${BACK}`]);
+    see({ ...over, statusText: "Add 0.0021 SOL to Bot for the refund fee" });
+    expect(heard()).toEqual([expect.stringMatching(/ The bot's wallet needs 0\.0021 SOL more for the network\. .* Then the money comes back by itself\.$/)]);
+    see(over);
+    see(job("refunded"));
+    await close(d);
+    expect(heard()).toEqual([expect.stringMatching(/^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\./)]);
+  });
+
+  it("says why a payment went out that nobody said yes to", () => {
+    const paid = (minutes: number, ...views: JobView[]) => {
+      const made = desk();
+      for (const [at, view] of views.entries()) { if (at === views.length - 1) made.clock.now = END + minutes * MINUTE; made.see(view); }
+      return made.desk.whyPaid("job_1");
+    };
+    const LATE = "Nobody decided about the delivery in time.", disputed = job("in_review", null, { ...frozen, turnDown: { disputed: true } } as Partial<JobView>);
+    expect(paid(1, job("delivered", END), job("paid"))).toBe(LATE);
+    // The computer slept from the work to the payment.
+    expect(paid(1, job("working"), job("paid"))).toBe(LATE);
+    expect(paid(-60, job("delivered", END), disputed, job("paid"))).toBe("The marketplace's reviewers decided for the worker.");
+    // Somebody said yes to it on another computer with the same wallet.
+    expect(paid(-60, job("delivered", END), job("paid"))).toBeUndefined();
+    expect(desk().desk.whyPaid("another")).toBeUndefined();
+  });
+});
+
+describe("an order that was given back", () => {
+  const hired = (d: Desk) => d.book.save({ ...d.order("order-1"), state: "placed", wish: { ...d.order("order-1").wish, kind: "hire", service: "s", specHash: "h" } } as Order);
+
+  it("is told once for each time, with the one question that follows, also when nobody saw that it was taken", () => {
+    const { desk: d, heard, see } = desk();
+    hired(d);
+    see(job("waiting", null, { givenBack: 1 }));
+    const words = "The seller gave \"Haiku\" back. Your 1.00 USDC are still held.";
+    expect(heard()).toEqual([`${words} Ask the person: Shall I get them back? After a yes call market_buy with action cancel and order order-1 at once, without another question.`]);
+    see(job("waiting", null, { givenBack: 1 }));
+    expect(heard()).toEqual([]);
+    // Whoever asks later reads how it stands. The question was asked.
+    expect(d.say(d.order("order-1"))).toBe(words);
+    expect(d.standing(d.order("order-1"))).toBe("given back by the seller, the money is held until the order is cancelled");
+    see(job("working"));
+    expect(d.say(d.order("order-1"))).toMatch(/^Somebody works on "Haiku"\. /);
+    see(job("waiting", null, { givenBack: 2 }));
+    expect(heard()).toHaveLength(1);
+  });
+
+  it("asks nothing where others can still take it", () => {
+    const { desk: d, heard, see } = desk();
+    see(job("waiting", null, { givenBack: 1, marketplaceDeadline: END / 1_000 }));
+    expect(heard()).toEqual([expect.stringMatching(/^Whoever took "Haiku" gave it back\. It is open for everybody again, and your 1\.00 USDC are still held\. If nobody delivers until .+, they come back\.$/)]);
+    expect(d.standing(d.order("order-1"))).toBe("given back, open for everybody again");
+  });
+});
+
+it("waits for an order in calls of its own, five minutes at most, and then offers a routine, once for this bot", async () => {
+  let view = job("working", null, { marketplaceDeadline: END / 1_000 });
+  const { desk: d, clock } = desk(async (_, method) => method === "jobs.get" ? { job: view } : { jobs: [] });
+  // Such a call has no time to wait itself, so only the clock moves.
+  const wait = async (minutes = 0) => { clock.now += minutes * MINUTE; return (await d.wait("order-1", { session: "chat", call: "c", signal: new AbortController().signal, until: performance.now() + 5_020 }) as { text: string }).text; };
+  const MORE = "Nothing new yet. Call market_buy with action wait and order order-1 once more now.";
+  const over = /^Somebody works on "Haiku"\. 1\.00 USDC is held\. It is due .+\. Do not wait any longer\. Tell the person how it stands, and end your turn\./;
+  for (const minutes of [0, 1, 1, 1, 1]) expect(await wait(minutes)).toBe(MORE);
+  const last = await wait(1);
+  expect(last).toMatch(over);
+  expect(last).toMatch(/\nAsk the person this in your answer: .* shall I set up a routine that looks every 2 hours and tells you what is new\?$/);
+  // An hour later the person wants it to wait again.
+  for (const minutes of [60, 1, 1, 1, 1]) expect(await wait(minutes)).toBe(MORE);
+  expect(await wait(1)).toMatch(new RegExp(over.source + "$"));
+  // The bot stopped in the middle. What it waited then does not count for the next time.
+  expect(await wait()).toBe(MORE);
+  expect(await wait(6)).toBe(MORE);
+  view = job("waiting", null, { givenBack: 1 });
+  expect(await wait(1)).toMatch(/^Whoever took "Haiku" gave it back\. /);
+});
+
+it("does not wait for the wallet to bring money back: its list says before that how the order stands", async () => {
+  const row = { ...job("working", null, { timeOver: true }), id: "job_1" };
+  const { desk: d, heard } = desk((_, method) => method === "jobs.get" ? new Promise(() => {}) : Promise.resolve({ jobs: [row] }));
+  expect(await d.look("order-1")).toMatchObject({ state: "taken", over: true });
+  expect(heard()).toEqual(['"Haiku" was not delivered in time. Your 1.00 USDC come back by themselves.']);
+});
+
+it.each(["read", "list", "cancel"])("keeps for the next answer what this one brings along when nobody gets it any more: %s", async action => {
+  const money = { rows: [{ kind: "refund", signature: "back", account: "BotsWallet", delta: "1", payerFee: "0", at: null, failed: false, usdcMovements: [] }] }, back = job("waiting", null, { givenBack: 1 });
+  const words = action === "cancel" ? /^Money back: 1\.00 USDC for "Haiku" is in the bot's wallet again\./ : /^Whoever took "Haiku" gave it back\. /;
+  // The chat heard the answer, gave the call up, or the computer slept in the middle of it.
+  for (const lost of ["", "given up", "slept in"]) {
+    const { desk: d, heard, see } = desk(async (_, method) => method === "jobs.get" ? { job: back } : method === "jobs.refund" ? { job: job("refunded") } : method === "wallet.moneyHistory" ? money : { jobs: [], receipt: { signatures: { cancel: "back" } } });
+    see(job("working"));
+    see(back);
+    if (action === "cancel") heard();
+    const call = { ...CALL, signal: lost === "given up" ? AbortSignal.abort() : CALL.signal, begun: lost === "slept in" ? NOW - 15 * MINUTE : NOW - MINUTE };
+    const { text } = await (action === "read" ? d.read("order-1", undefined, call) : action === "list" ? d.list(call) : d.cancel("order-1", call)) as { text: string };
+    expect(heard()).toEqual(lost ? [expect.stringMatching(words)] : []);
+    if (!lost) expect(text.replace(/^(?:1 order is open|"Haiku" was cancelled)\. /, "")).toMatch(words);
+  }
+});
+
+it("does not wait in a run of a routine", async () => {
+  const { desk: d } = desk(async () => ({ job: job("working") }));
+  routineRuns(d.ctx, "run");
+  expect(await d.wait("order-1", { session: "run", call: "c", signal: new AbortController().signal, until: performance.now() + 50_000 })).toMatchObject({ text: expect.stringMatching(/ Do not wait any longer\. [^?]*$/) });
+});
+
+it("tells the newest of an order alone: what nobody heard before that is over", () => {
+  const { said, heard, see } = desk();
+  see(job("delivered", END));
+  see(job("changes_requested"));
+  see(job("delivered", END + 1));
+  see(job("in_review", null, { reviewEndsAt: END, turnDown: { disputed: true } } as Partial<JobView>));
+  expect(said).toHaveLength(3);
+  expect(said[1]).toMatch(/^The new version of "Haiku" was delivered\. /);
+  expect(heard()).toEqual([expect.stringMatching(/^The worker disputes that "Haiku" was turned down\. /)]);
 });
 
 describe("a delivery that is settled while something about it is on its way", () => {
@@ -398,7 +605,7 @@ describe("a delivery that is settled while something about it is on its way", ()
 
   it("pays nothing alone that nobody has read", async () => {
     const { desk: d, called } = delivered();
-    await d.read("order-1");
+    await d.read("order-1", undefined, CALL);
     // Another delivery takes the place of the one that was read.
     d.ctx = { ...d.ctx, limits: async () => {
       await d.turn("order-1", async order => d.see(order, job("delivered", END + 3_600_000)));

@@ -51,7 +51,7 @@ it("keeps the inquiry account, live provider times and replies together in the h
     const card = form.querySelector(".market-service-details")!;
     expect(document.querySelectorAll('[aria-label="Provider availability"]')).toHaveLength(1);
     expect(card.textContent).toContain("Provider available");
-    expect(card.textContent).not.toContain("Availability unknown");
+    expect(card.textContent).not.toContain("It has not said whether it takes jobs now");
     expect(card.textContent).toContain(`${OFF} ${STILL_HIRE}`);
     expect(card.textContent).not.toContain("not taking new inquiries");
     expect(card.querySelector(".market-provider-times")!.querySelectorAll("time")).toHaveLength(4);
@@ -186,7 +186,7 @@ it.each([true, false, null])("only a current heartbeat can open or close inquiri
     expect(document.body.textContent.includes(closed)).toBe(inquiries === false);
     expect(document.body.textContent.includes("Send public question")).toBe(inquiries === true);
     await act(async () => { await vi.advanceTimersByTimeAsync(148_000); });
-    expect(document.body.textContent).toContain("Availability unknown");
+    expect(document.body.textContent).toContain("It has not said whether it takes jobs now");
     if (inquiries !== null) expect(document.body.textContent).toContain("Heartbeat 148s ago");
     expect(document.body.textContent).not.toContain(closed);
     expect(document.body.textContent).not.toContain("Send public question");

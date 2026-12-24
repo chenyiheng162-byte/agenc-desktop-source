@@ -48,5 +48,7 @@ describe("what the wallet service says", () => {
     expect(ours(SAID[13]!)).toBe("The agreed outputs differ from the published job.");
     expect(ours("Nobody took this request in time, so it was cancelled and the reward came back.")).toBe("Nobody took this request in time, so it was cancelled and the reward came back.");
     expect(ours("In Market")).toBe("");
+    expect(ours("Something else answered in Market's place. Nothing was sent to it.")).toBe("Something else answered in AgenC's place. Nothing was sent to it.");
+    expect(ours("Market cannot ask for changes on this delivery. Review it in Jobs.")).toBe("AgenC cannot ask for changes on this delivery.");
   });
 });

@@ -19,6 +19,8 @@ const CHECK_MAX = 300;
 const CHECKS_MAX = 8;
 /** The wallet shortens a longer title, so the person would see another one than they gave. */
 export const TITLE_MAX = 60;
+/** The marketplace gives whoever holds a contest two days after the time to deliver to choose, always. */
+const CHOOSE_HOURS = 48;
 /** As Desktop: a request without a time gives whoever takes it a week, and a day to look at the delivery. */
 export const DEFAULT_DELIVER_HOURS = 7 * 24;
 export const DEFAULT_REVIEW_HOURS = 24;
@@ -37,6 +39,8 @@ export interface PostWish extends Terms {
   title: string;
   /** Exactly what is published. */
   brief: string;
+  /** A contest: so many can deliver, and one of them gets the price. */
+  entries?: number;
 }
 export interface HireWish extends Terms {
   kind: "hire";
@@ -63,6 +67,7 @@ export interface PostInput extends TermsInput {
   deliver?: string | undefined;
   reward_usdc?: string | number | undefined;
   reward_sol?: string | number | undefined;
+  entries?: number | undefined;
   days?: number | undefined;
   deliver_hours?: number | undefined;
 }
@@ -169,10 +174,14 @@ export function checkPost(input: PostInput): Checked<PostWish> {
     ?? DEFAULT_DELIVER_HOURS * HOUR;
   if (input.days === undefined && input.deliver_hours === undefined) notes.push("No time to deliver was given, so whoever takes it has 7 days.");
   if (deliver === "" && (input.files ?? []).length === 0) notes.push("The text does not say apart what to hand in. Workers do better when it does.");
-  const rest = terms(input, problems, notes);
+  const { entries } = input;
+  if (entries && price?.asset === "USDC") problems.push("The prize of a contest is paid in SOL. Ask the person how much SOL, and give reward_sol.");
+  // Without the file it was asked for, a delivery could neither win nor get its share.
+  if (entries && input.files?.some(name => name.trim())) problems.push("A contest cannot ask for files by name. Say in request what to hand in.");
+  const rest = terms(entries ? { checks: input.checks, review_hours: CHOOSE_HOURS } : input, problems, notes);
   hints(brief, [input.title, input.request, input.deliver].join(" "), notes);
   if (problems.length > 0 || !price) return { ok: false, problems };
-  return { ok: true, notes, wish: { kind: "post", title: title || titleOf(brief), brief, price, deliverSecs, ...rest } };
+  return { ok: true, notes, wish: { kind: "post", title: title || titleOf(brief), brief, price, deliverSecs, ...rest, ...(entries && { entries }) } };
 }
 
 const key = (name: string): string => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");

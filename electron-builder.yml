@@ -108,6 +108,8 @@ deb:
     - libdrm2
     - libatomic1
   # Desktop reads the Antigravity login with secret-tool (hostLogin/agy.ts); without it that row says to install it.
+  # No new recommended package here: the update helper of 0.1.41 and older lets apt fetch it, and without a network for
+  # that the whole update stops. Bubblewrap is one, so the install script on get.agenc.ag has to bring it.
   recommends:
     - libsecret-tools
 

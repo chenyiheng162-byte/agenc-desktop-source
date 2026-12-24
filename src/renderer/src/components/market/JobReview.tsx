@@ -283,7 +283,7 @@ export function ReviewHistory({ jobId, record, retry, showGaps = true, again = f
   return <>
     {showGaps && !record.termsAvailable && <p role="status">Current costs and deadlines are unavailable. <button className="market-link" onClick={retry}>Try again</button></p>}
     {showGaps && !record.historyAvailable && <p role="status">Some review history is unavailable. <button className="market-link" onClick={retry}>Try again</button></p>}
-    {uploading && <p role="status">The dispute was filed. The evidence upload is pending. The wallet will retry the upload.</p>}
+    {uploading && <p role="status">The dispute was filed. The evidence upload is pending. Market will retry the upload.</p>}
     {record.publication && !record.publication.confirmed && <section role="status">
       {record.publication.intendedDelivery && <p className="market-delivery-address">Reviewed delivery {record.publication.intendedDelivery.submissionCount} · {record.publication.intendedDelivery.deliveryHash}</p>}
       {unsent !== null
@@ -292,7 +292,7 @@ export function ReviewHistory({ jobId, record, retry, showGaps = true, again = f
         : record.publication.hashes.length > 0 && <p>{record.publication.published?.length ? "Evidence is public." : "Evidence may already be public."}
           {!record.publication.signature && " The decision has not been confirmed."}</p>}
       {record.publication.hashes.map(hash => <small className="market-delivery-address" key={hash}>{record.publication?.published?.includes(hash) ? "Published" : "Publication unconfirmed"} · {hash}</small>)}
-      {record.publication.signature && <p>Transaction awaiting confirmation · {record.publication.signature}</p>}
+      {record.publication.signature && <p>Waiting for the network to confirm · {record.publication.signature}</p>}
     </section>}
     {record.entries.map(entry => <section key={entry.hash + entry.signature}>
       <h4>{title[entry.action]}</h4>
@@ -321,7 +321,7 @@ export function ReviewHistory({ jobId, record, retry, showGaps = true, again = f
         </details>}
       <dl className="market-facts">
         <div><dt>Network fee paid</dt><dd>{reviewAmount(entry.fee)}</dd></div>
-        {(entry.action === "dispute" || entry.action === "reject") && <div><dt>{entry.action === "dispute" ? "Refundable seller deposit" : "Buyer’s record cost"}</dt><dd>{reviewAmount(entry.rent)}</dd></div>}
+        {(entry.action === "dispute" || entry.action === "reject") && <div><dt>{entry.action === "dispute" ? "Seller’s deposit, comes back" : "Buyer’s marketplace record"}</dt><dd>{reviewAmount(entry.rent)}</dd></div>}
         {entry.action === "dispute" && <div><dt>Seller’s bond</dt><dd>{reviewAmount(entry.bond)}</dd></div>}
       </dl>
       {entry.deadline !== null && <p>{entry.action === "change" ? "Revised delivery due" : entry.action === "dispute" ? "Ruling deadline" : "Dispute deadline"} · {date(entry.deadline)}</p>}
@@ -343,9 +343,9 @@ export function ReviewUpdate({ changes, action, quote, job, payers }: {
       <summary>Updated terms</summary>
       {quote.payer && <p>Paid from <code>{quote.payer}</code></p>}
       {quote.treasury && <p>Treasury <code>{quote.treasury}</code></p>}
-      <p>Held price {exactAmount(job.price)}. Network fee {exactAmount(quote.fee)}.</p>
+      <p>Put aside already: {exactAmount(job.price)}. Network fee: {exactAmount(quote.fee)}.</p>
       {action === "dispute" && <p>Bond {exactAmount(quote.bond)}. Deposit {exactAmount(quote.disputeRent)}.</p>}
-      {action === "reject" && <p>Record cost {exactAmount(quote.rejectionRent)}.</p>}
+      {action === "reject" && <p>Your marketplace record, once: {exactAmount(quote.rejectionRent)}.</p>}
       {quote.reviewWindowSeconds > 0 && <p>Review period {durationWords(quote.reviewWindowSeconds)}.</p>}
     </details>
   </>;
@@ -354,15 +354,17 @@ export function ReviewUpdate({ changes, action, quote, job, payers }: {
 export function ReviewTerms({ action, quote, job, payers = [] }: { action: ReviewAction; quote: ReviewQuote; job: JobView; payers?: readonly ReviewPayer[] }) {
   // The balance that pays is named on every form that takes money (rt16-b bug 1).
   const paidFrom = reviewPayerWords(quote, payers);
+  // Each sum says whose it is and when: a buyer read the seller's bond of $1.00 as part of their own $0.14.
+  const other = job.kind === "request" ? "The worker's" : "The provider's";
   const rows = [
-    ["Price held", reviewAmount(job.price)],
-    ["Estimated network fee", job.price.mint ? exactAmount(quote.fee) : reviewAmount(quote.fee)],
+    [job.kind === "request" ? "Reward put aside" : "Price put aside", reviewAmount(job.price)],
+    ["Network fee, about", job.price.mint ? exactAmount(quote.fee) : reviewAmount(quote.fee)],
     ...(action === "change" ? [] : [
-      ["Seller’s bond at risk", reviewAmount(quote.bond)],
-      ["Refundable seller deposit", quote.bond.mint ? exactAmount(quote.disputeRent) : reviewAmount(quote.disputeRent)],
-      ...(action === "reject" ? [["Buyer’s record cost", reviewAmount(quote.rejectionRent)]] : []),
+      [action === "reject" ? `${other} bond, if it disputes` : "Your agent's bond, at risk", reviewAmount(quote.bond)],
+      [action === "reject" ? `${other} deposit, if it disputes` : "Your agent's deposit, comes back", quote.bond.mint ? exactAmount(quote.disputeRent) : reviewAmount(quote.disputeRent)],
+      ...(action === "reject" ? [["Your marketplace record, once", reviewAmount(quote.rejectionRent)]] : []),
     ]),
-    ...(action !== "change" ? [["Total needed now", action === "dispute" && quote.bond.mint ? receiptAmount(quote.bond) + " + " + exactAmount(quote.disputeTotal) : reviewAmount(action === "dispute" ? quote.disputeTotal : quote.rejectionTotal)]] : []),
+    ...(action !== "change" ? [["Together now", action === "dispute" && quote.bond.mint ? receiptAmount(quote.bond) + " + " + exactAmount(quote.disputeTotal) : reviewAmount(action === "dispute" ? quote.disputeTotal : quote.rejectionTotal)]] : []),
     ...(paidFrom !== null ? [["Paid from", paidFrom]] : []),
     [action === "dispute" ? "Dispute by" : "Review by", date(quote.reviewEndsAt)],
     ...(action === "change" ? [["Estimated revised deadline", quote.estimatedResubmitBy === null ? "No fixed deadline" : date(quote.estimatedResubmitBy)]] : []),

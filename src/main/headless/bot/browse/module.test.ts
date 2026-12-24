@@ -5,6 +5,23 @@ import { browse } from "./module.js";
 
 afterEach(() => { vi.unstubAllGlobals(); decideInChat(false); });
 
+it("says of a job whether this bot can take it, and not what the marketplace asks of a worker", async () => {
+  const item = (pda: string, title: string, minReputation: number, requiredCapabilities: string) => ({ pda: pda.repeat(32), status: "open", title, verified: true, rewardLamports: "200000001", deadlineUnix: 2_000_000_000,
+    requiredCapabilities, minReputation, rewardMint: null, privateTask: false, providerAgent: null, actionability: { claimablePublicly: true } });
+  const items = [item("A", "Name one bird", 3_000, "1"), item("B", "Judge a dispute", 9_000, "1"), item("C", "Run a sensor", 0, "17")];
+  vi.stubGlobal("fetch", async () => Response.json({ page: 1, pageSize: 3, total: 3, items }));
+  const jobs = browse.tools.find(tool => tool.name === "market_open_tasks")!;
+  const said = await jobs.local!({} as never, { session: "chat", call: "1", signal: new AbortController().signal } as ToolCall);
+  if (!said.ok) throw new Error(said.message);
+  expect(said.data!.jobs).toEqual([
+    expect.objectContaining({ task: "A".repeat(32), title: "Name one bird", bot_can_take: true }),
+    expect.objectContaining({ task: "B".repeat(32), bot_can_take: false, why_not: "The buyer wants a worker with more reputation." }),
+    expect.objectContaining({ task: "C".repeat(32), bot_can_take: false, why_not: "The buyer wants a kind of worker this bot is not." })]);
+  for (const row of said.data!.jobs as object[]) for (const word of ["pda", "min_reputation", "required_capabilities", "known_capabilities", "verified"]) expect(row).not.toHaveProperty(word);
+  expect(said.text).toContain('\nThis bot cannot take "Judge a dispute". The buyer wants a worker with more reputation.\nThis bot cannot take "Run a sensor". The buyer wants a kind of worker this bot is not.');
+  expect(said.text).not.toMatch(/reputation of|3,?000|compute|verified/i);
+});
+
 it("says that a query stands in no title, and that all jobs come without one", async () => {
   const item = { pda: "A".repeat(32), status: "open", title: "Compare tea and coffee for a cafe menu", verified: true, rewardLamports: "200000001", deadlineUnix: 2_000_000_000,
     requiredCapabilities: "1", minReputation: 0, rewardMint: null, privateTask: false, providerAgent: null, actionability: { claimablePublicly: true } };

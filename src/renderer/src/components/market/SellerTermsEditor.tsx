@@ -11,6 +11,7 @@ import type { OfferView } from "../../../../vendor/agenc-wallet/types.js";
 import { ServiceRehearsal, type Rehearse } from "./ServiceRehearsal.js";
 import { SellerDetails } from "./SellerQuote.js";
 import { MarketSelect } from "./parts.js";
+import { AT_ONCE, DOLLARS, DOLLARS_OR_NONE, MINUTES, PERCENT, useTermField } from "./termFields.js";
 
 export function useSellerTerms(offer?: OfferView, usdc = !!offer?.price.mint) {
   const original = offer?.terms ?? DEFAULT_SELLER_TERMS;
@@ -18,12 +19,12 @@ export function useSellerTerms(offer?: OfferView, usdc = !!offer?.price.mint) {
   const [tags, setTags] = useState(original.tags.join(", "));
   const [inputs, setInputs] = useState(original.inputs.join("\n"));
   const [outputs, setOutputs] = useState(original.outputs.join("\n"));
-  const [capacity, setCapacity] = useState(String(original.maxOpenJobs));
-  const [delivery, setDelivery] = useState(String(original.deliverySecs));
+  const capacity = useTermField(AT_ONCE, original.maxOpenJobs);
+  const delivery = useTermField(MINUTES, original.deliverySecs);
   const [operator, setOperator] = useState(original.operator ?? "");
-  const [fee, setFee] = useState(String(original.operatorFeeBps));
-  const [minimumMargin, setMinimumMargin] = useState(String(original.minimumMarginCents ?? 0));
-  const [modelCap, setModelCap] = useState(original.modelCapCents?.toString() ?? "");
+  const fee = useTermField(PERCENT, original.operatorFeeBps);
+  const minimumMargin = useTermField(DOLLARS, original.minimumMarginCents ?? 0);
+  const modelCap = useTermField(DOLLARS_OR_NONE, original.modelCapCents);
   const [childPolicy, setChildPolicy] = useState(original.childPolicy);
   const [pin, setPin] = useState<ServicePin | null | undefined>(original.servicePin);
   const [sol, setSol] = useState("");
@@ -35,40 +36,39 @@ export function useSellerTerms(offer?: OfferView, usdc = !!offer?.price.mint) {
       .split(separator)
       .map((s) => s.trim())
       .filter(Boolean);
-  const integer = (s: string) => (/^\d+$/.test(s) ? Number(s) : NaN);
   const terms: SellerTerms = {
     ...(childPolicy !== undefined && { childPolicy }),
     ...(pin && { servicePin: pin }),
-    ...(minimumMargin !== "0" || original.minimumMarginCents !== undefined ? { minimumMarginCents: integer(minimumMargin) } : {}),
-    ...(modelCap && { modelCapCents: integer(modelCap) }),
+    ...(minimumMargin.value !== 0 || original.minimumMarginCents !== undefined ? { minimumMarginCents: minimumMargin.value! } : {}),
+    ...(modelCap.value !== null && { modelCapCents: modelCap.value }),
     category,
     tags: split(tags, ","),
     inputs: split(inputs, "\n"),
     outputs: split(outputs, "\n"),
-    maxOpenJobs: integer(capacity),
-    deliverySecs: integer(delivery),
+    maxOpenJobs: capacity.value!,
+    deliverySecs: delivery.value!,
     operator: operator.trim() || null,
-    operatorFeeBps: integer(fee),
+    operatorFeeBps: fee.value!,
   };
   const problem =
     (usdc && childPolicy ? "Remove supplier terms. Supplier hires require SOL." : null) ??
-    (pin === null ? "Rehearse the selected files before publication." : null) ?? sellerTermsProblem(terms) ??
+    (pin === null ? "Rehearse the selected files before publication." : null) ?? fieldProblem(terms) ?? sellerTermsProblem(terms) ??
     (sol && (!native || native === "0") ? "Enter a positive price with up to nine decimal places." : null);
   function reset() {
     setChildPolicy(undefined);
-    setMinimumMargin("0"); setModelCap(""); setPin(undefined);
+    minimumMargin.show(0); modelCap.show(null); setPin(undefined);
     setCategory(DEFAULT_SELLER_TERMS.category);
     setTags("");
     setInputs("");
     setOutputs("");
-    setCapacity(String(DEFAULT_SELLER_TERMS.maxOpenJobs));
-    setDelivery(String(DEFAULT_SELLER_TERMS.deliverySecs));
+    capacity.show(DEFAULT_SELLER_TERMS.maxOpenJobs);
+    delivery.show(DEFAULT_SELLER_TERMS.deliverySecs);
     setOperator("");
-    setFee("0");
+    fee.show(DEFAULT_SELLER_TERMS.operatorFeeBps);
     setSol("");
   }
   return {
-    terms, childPolicy, setChildPolicy, minimumMargin, setMinimumMargin, modelCap, setModelCap, pin, setPin,
+    terms, childPolicy, setChildPolicy, minimumMargin, modelCap, pin, setPin,
     problem,
     reset,
     changed: JSON.stringify(terms) !== JSON.stringify(original),
@@ -84,14 +84,22 @@ export function useSellerTerms(offer?: OfferView, usdc = !!offer?.price.mint) {
     outputs,
     setOutputs,
     capacity,
-    setCapacity,
     delivery,
-    setDelivery,
     operator,
     setOperator,
     fee,
-    setFee,
   };
+}
+
+/** The five fields in the units they are typed in. The wallet's own sentences name cents, seconds and basis points. */
+function fieldProblem(terms: SellerTerms): string | null {
+  const within = (value: number | undefined, least: number, most: number) => value === undefined || (Number.isSafeInteger(value) && value >= least && value <= most);
+  if (!within(terms.minimumMarginCents, 0, Number.MAX_SAFE_INTEGER)) return "Say what to keep per job in dollars, such as 0.50.";
+  if (!within(terms.modelCapCents, 1, Number.MAX_SAFE_INTEGER)) return "Say what AI may cost per job in dollars, 0.01 or more.";
+  if (!within(terms.maxOpenJobs, 0, 65_535)) return "Jobs at the same time are a number up to 65535.";
+  if (!within(terms.deliverySecs, 1, 31_536_000)) return "Say the time to deliver in whole minutes, up to one year.";
+  if (!within(terms.operatorFeeBps, 0, 2_000)) return "The operator's share is 0 to 20 percent, such as 2.5.";
+  return null;
 }
 
 export function SellerTermsEditor({
@@ -116,11 +124,11 @@ export function SellerTermsEditor({
       )}
       {rehearse && <ServiceRehearsal rehearse={rehearse} onChange={e.setPin} disabled={disabled} />}
       <fieldset disabled={disabled}>
-        <label>Minimum margin per hire in cents
-          <input type="number" min="0" value={e.minimumMargin} onChange={event => e.setMinimumMargin(event.target.value)} />
+        <label>Keep at least, per job, in dollars
+          <input className="market-text" inputMode="decimal" value={e.minimumMargin.text} onChange={event => e.minimumMargin.setText(event.target.value)} />
         </label>
-        <label>Maximum model cost per hire in cents
-          <input type="number" min="1" value={e.modelCap} placeholder="Available seller proceeds" onChange={event => e.setModelCap(event.target.value)} />
+        <label>Spend on AI at most, per job, in dollars
+          <input className="market-text" inputMode="decimal" value={e.modelCap.text} placeholder="What the price leaves" onChange={event => e.modelCap.setText(event.target.value)} />
         </label>
         <label>
           Category{" "}
@@ -153,22 +161,22 @@ export function SellerTermsEditor({
           />
         </label>
         <label>
-          Concurrent hires (0 selects five)
+          Jobs at the same time (empty: 5)
           <input
             className="market-text"
             inputMode="numeric"
-            value={e.capacity}
-            onChange={(event) => e.setCapacity(event.target.value)}
+            value={e.capacity.text}
+            onChange={(event) => e.capacity.setText(event.target.value)}
           />
         </label>
         <label>
-          Delivery time in seconds
+          Time to deliver, in minutes
           <input
             className="market-text"
             inputMode="numeric"
-            aria-label={offer ? `Delivery period in seconds for ${offer.name}` : "Delivery time in seconds"}
-            value={e.delivery}
-            onChange={(event) => e.setDelivery(event.target.value)}
+            aria-label={offer ? `Time to deliver in minutes for ${offer.name}` : "Time to deliver, in minutes"}
+            value={e.delivery.text}
+            onChange={(event) => e.delivery.setText(event.target.value)}
           />
         </label>
         {!usdc && <label className="market-seller-native">
@@ -190,12 +198,12 @@ export function SellerTermsEditor({
           />
         </label>
         <label>
-          Operator fee in basis points (100 = 1%)
+          Operator&apos;s share, in percent
           <input
             className="market-text"
-            inputMode="numeric"
-            value={e.fee}
-            onChange={(event) => e.setFee(event.target.value)}
+            inputMode="decimal"
+            value={e.fee.text}
+            onChange={(event) => e.fee.setText(event.target.value)}
           />
         </label>
       </fieldset>

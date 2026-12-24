@@ -27,6 +27,8 @@ If your shell does not find the name, type ~/.local/bin/agenc-market
   agenc-market update --back   use the version before
   agenc-market remove          remove the program, the wallet stays
   agenc-market room <job> -- <command>   run a command that sees only that job's folder
+  agenc-market room <job> --packages -- <command>   the same with npm, PyPI, GitHub
+                               and other package sites
   agenc-market owner --open    the AgenC screen in a window. Only for a wallet with a
                                passphrase of your own, all others are for the chat
 

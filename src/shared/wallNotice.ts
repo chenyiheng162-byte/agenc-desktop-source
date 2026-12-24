@@ -9,7 +9,7 @@
 
 export const WALL_STOPPED_WINDOW =
   "Desktop stopped a window this agent tried to open. Agents in Desktop cannot open windows or dialogs, so nothing " +
-  "in a chat can ask for your password. To unlock the wallet or answer a password prompt, run that command in your own Terminal.";
+  "in a chat can ask for your password. To unlock a wallet or answer a password prompt, run that command in your own Terminal.";
 
 export const WALL_STOPPED_APP =
   "Desktop stopped this agent from starting another app. Agents in Desktop cannot open apps or web pages outside the " +

@@ -25,7 +25,7 @@ const quiet: BotModule = { name: "quiet", tools: MODULES.find(module => module.n
 describe.skipIf(worldMissing)("a bot with the genuine wallet service", () => {
   it("tells a payment once, only when it is final, also after a restart", async () => {
     world = await startWorld();
-    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 1, usdc: 5 })]);
+    const [buyer, home] = await Promise.all([world.party("buyer", { sol: 2, usdc: 20 }), world.enrolledHome({ sol: 0.4, usdc: 5 })]);
     let bot = await startBot(world, home, [quiet]);
     await bot.mayWork(sampleLimits(world.now()));
     const job = await buyer.post({ request: "Write one friendly sentence about a harbour.", usdc: "1.00" });

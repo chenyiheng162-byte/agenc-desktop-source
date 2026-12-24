@@ -28,7 +28,7 @@ export async function brokerCall(profile, method, params) {
     const line = await lines.next();
     if (line.done)
       throw new Error(
-        "The wallet closed this connection. Check the original operation in Market.",
+        "Market closed this connection. Check the original operation in Market.",
       );
     return JSON.parse(line.value);
   };

@@ -24,7 +24,7 @@ export interface Scene {
   close(): Promise<void>;
 }
 
-export async function scene({ slow = false, mainUsdc = 0, mainSol, limits = {}, money = { sol: 1, usdc: 5 }, mayWork = true, hours = 24, modules = [module] }: { /** The wallet service looks as seldom as in production. */ slow?: boolean; mainUsdc?: number; mainSol?: number; modules?: readonly BotModule[]; hours?: number; limits?: Partial<LimitsInput>; money?: { sol: number; usdc?: number }; mayWork?: boolean } = {}): Promise<Scene> {
+export async function scene({ slow = false, mainUsdc = 0, mainSol, limits = {}, money = { sol: 0.4, usdc: 5 }, mayWork = true, hours = 24, modules = [module] }: { /** The wallet service looks as seldom as in production. */ slow?: boolean; mainUsdc?: number; mainSol?: number; modules?: readonly BotModule[]; hours?: number; limits?: Partial<LimitsInput>; money?: { sol: number; usdc?: number }; mayWork?: boolean } = {}): Promise<Scene> {
   const world = await startWorld({ keepLogs: log, ...(slow && { pollMs: 60_000, tickMs: 60_000, stepMs: 15_000 }) });
   const [buyer, home] = await Promise.all([world.party("buyer", { sol: 3, usdc: 50 }), world.enrolledHome({ ...money, mainUsdc, ...(mainSol !== undefined && { mainSol }) })]);
   // The buyer's agent may pay for its own decisions.

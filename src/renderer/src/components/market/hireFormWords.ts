@@ -1,7 +1,7 @@
 /**
  * The Hire tab's payer and button (rt16-b 5). The button said "Hire for $0.20" while $1.73 left the
- * main balance (the price, the deposit and the rent): it names what moves now, the form's Together
- * line. And "Hire for" took Claude Code by itself when the chats' own agent was the seller, so Lately
+ * main balance (the price, the deposit and the rent): it names what moves now, the total in the
+ * form. And "Hire for" (now "Paid by") took Claude Code by itself when the chats' own agent was the seller, so Lately
  * read "Claude Code hired Bay haiku." for a hire the person made: an agent the person did not pick is
  * never chosen for them; the form asks which agent hires.
  */
@@ -17,7 +17,7 @@ export function defaultHirePayer(payers: readonly Pick<AgentView, "id">[], chatA
   return payers.find((agent) => agent.id === chatAgentId)?.id ?? "";
 }
 
-/** The "Hire for" choices, with a first "Choose an agent" while none is picked. */
+/** The "Paid by" choices, with a first "Choose an agent" while none is picked. */
 export function hirePayerOptions(payers: readonly Pick<AgentView, "id" | "name">[], agentId: string): { value: string; label: string }[] {
   return [...(agentId === "" ? [{ value: "", label: "Choose an agent" }] : []), ...payers.map((agent) => ({ value: agent.id, label: agent.name }))];
 }
@@ -36,7 +36,7 @@ export function hireButtonLabel(quote: Parameters<typeof hireMovesNow>[0] | unde
 
 /**
  * rt17-a 5, rt17-b 1: "Post for $0.15" while $1.47 left the main balance. The post button names what
- * leaves in all, the form's Together line, as the Hire button does.
+ * leaves in all, the total in the form, as the Hire button does.
  */
 export function postButtonLabel(quote: Parameters<typeof hireMovesNow>[0] | undefined, busy: boolean): string {
   if (busy) return "Posting…";

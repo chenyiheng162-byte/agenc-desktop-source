@@ -81,7 +81,7 @@ export async function findServices(client: WalletClient, agentId: string, args: 
     return page;
   };
   const answer = await runMarketTool({ ...client, call: read as WalletClient["call"] }, agentId, "market_find", { ...args, limit: args.limit ?? 20 }, { signal, shown });
-  if (legacyLimit && answer.ok) return findForAgent({ ...answer, message: answer.message + " The 0.1.15 wallet reads at most 300 listings. More services may exist." }, rows);
+  if (legacyLimit && answer.ok) return findForAgent({ ...answer, message: answer.message + " Market from AgenC 0.1.15 reads at most 300 listings. More services may exist." }, rows);
   return findForAgent(answer, rows);
 }
 

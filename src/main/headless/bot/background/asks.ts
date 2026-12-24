@@ -150,6 +150,8 @@ export function askDesk(modules: readonly BotModule[], book: AskFile, runAs: Run
     said(ask: Ask): string | null {
       const words: Partial<Record<Ask["state"], string>> = { done: "You said yes", declined: "You said no", expired: "You did not answer in time",
         gone: "No longer possible", failed: "You said yes, but it did not go through" };
+      // The time to decide about a delivery is over: what follows from that is said with the order (buy/desk.ts).
+      if (ask.state === "expired" && ["pay", "changes", "turn_down"].includes(ask.kind)) return null;
       return words[ask.state] ? `${words[ask.state]}: ${quoted(ask.title, 60)}. ${ask.outcome ?? ""}`.trim() : null;
     },
   };

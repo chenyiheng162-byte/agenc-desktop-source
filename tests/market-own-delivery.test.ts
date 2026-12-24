@@ -60,7 +60,7 @@ it("keeps the person's text in the wallet, then opens the submission card", asyn
     expect(view.box.textContent).toContain("Waiting for the room result.");
     expect(view.box.querySelector("textarea")).toBeNull();
     await view.press("Write the delivery myself");
-    expect(view.box.textContent).toContain("Nothing is sent until you approve the submission.");
+    expect(view.box.textContent).toContain("Nothing is sent before your yes.");
     expect(buttonNamed(dom, "Review submission")?.getAttribute("disabled")).not.toBeNull();
     await view.type(PULL);
     await view.press("Review submission");

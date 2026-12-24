@@ -346,7 +346,7 @@ async function main(argv: readonly string[]): Promise<number> {
                 throw new RoomUnavailable(problem);
               }
             } else if (keys.roomAgent.id !== "claude-code" && !isCodexChoice(keys.roomAgent.id)) {
-              if (!acpWallet) throw new RoomUnavailable("Update the wallet before using this room agent.");
+              if (!acpWallet) throw new RoomUnavailable("This agent's room needs a Market update. Market updates itself when paid jobs are idle.");
               if (!fitsClaimTokenLimit(keys.roomAgent.id)) throw new RoomUnavailable("This model exceeds the claim token limit.");
               if (!version) {
                 readinessLease = await checkLease(scratchDir, keys.roomAgent.version, ROOM_CHANGED);

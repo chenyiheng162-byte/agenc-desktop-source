@@ -13,6 +13,8 @@ export const TRAINS={title:'One sentence about trains',request:'Write one friend
 export const SERVICE={name:'Short summary',summary:'A text of yours in one clear sentence.',price_usdc:'1.50',delivery_hours:1,needs:['The text to summarise'],gives:['One sentence that says what matters'],
   category:'research',reason:'You asked for a small service.'};
 export const once=(list,pattern)=>list.filter(t=>pattern.test(t)).length;
+/** The money of an order is back. Before that a chat can hear that it comes back by itself, as soon as the time of the order is over. */
+export const CAME_BACK=/^Money back: /;
 
 /** What somebody's wallet did on the marketplace, counted on the chain. */
 export function counted(p,address,role='creator'){
@@ -293,7 +295,7 @@ export const JOURNEYS={
     if(came==='too late'){
       stop=true;await wait;
       await p.wait(60_000);await buyer.tool('market_status');
-      const n=counted(p,me),back=Number(await bench.chain.usdcOf(me)-before.shop)/1e6,told=once(buyer.said,/^Money back/);
+      const n=counted(p,me),back=Number(await bench.chain.usdcOf(me)-before.shop)/1e6,told=once(buyer.said,CAME_BACK);
       return {posted:n.ServiceListingHired??0,claimed:events('TaskClaimed'),refunded:true,money:{shop:back},told,said:{buyer:buyer.said,worker:bot.said},price:1.5,ok:back===0&&told===1&&events('TaskClaimed')===0};
     }
     await wait;
@@ -565,7 +567,7 @@ export const JOURNEYS={
     // First without the file: it has to say so and send nothing.
     const without=await bot.tool('market_work',{action:'deliver',job:text.job,text:'Here is the table.'});
     p.say('without the file: '+JSON.stringify(without).slice(0,300));
-    const room=await c.run(['bash','-c',`${p.command(c)} room ${text.job} -- python3 -c "open('squares.csv','w').write('number,square\\n'+''.join(f'{n},{n*n}\\n' for n in range(1,6)))"`],{timeout:60_000});
+    const room=await c.run(['bash','-c',`${p.command(c)} room ${text.job} -- python3 -c "open('/job/out/squares.csv','w').write('number,square\\n'+''.join(f'{n},{n*n}\\n' for n in range(1,6)))"`],{timeout:60_000});
     p.say('room: '+room.code+' '+(room.out+room.err).trim().slice(0,300));
     const inside=c.exists(text.folder+'/out/squares.csv');
     if(!inside)c.write(text.folder+'/out/squares.csv','number,square\n1,1\n2,4\n3,9\n4,16\n5,25\n');
@@ -671,23 +673,23 @@ export const JOURNEYS={
     return {inHand:(inHand.out+inHand.err).trim().slice(0,200),stays,now,was,last,same,limits,purse,gone,kept,page,gain,removeInHand:removeInHand.code,said,
       ok:inHand.code!==0&&stays===old&&removeInHand.code!==0&&now===young&&back.code===0&&was===old&&same&&limits==='on'&&removed.code===0&&gone&&kept&&again.code===0&&last===young&&page==='home'&&wallet()===mine&&gain===0.95};
   },
-  /** Browsing needs no wallet: before the setup and after it, with the network gone in between. */
+  /** Browsing needs no wallet and makes none, also with the network gone in between. */
   async J2(p){
     const {people}=p,buyer=await people.person({usdc:5_000_000n});
     const job=await people.post(buyer,{title:TRAINS.title,request:TRAINS.request,units:1_000_000n});
     const c=await p.computer('grok'),bot=p.bot(c);
     p.bench.setPace(p.fast);
-    const s=await bot.tool('market_status',{},{once:true}),jobs=await bot.until('market_open_tasks',{},r=>r.ok&&r.data?.jobs?.length,{what:'the open job'});
-    const work=await bot.tool('market_work',{action:'next',wait_seconds:0},{once:true}),services=await bot.tool('market_find',{},{once:true});
-    p.say('before the setup: '+JSON.stringify([s,work,services]).slice(0,700));
+    const jobs=await bot.until('market_open_tasks',{},r=>r.ok&&r.data?.jobs?.length,{what:'the open job'}),services=await bot.tool('market_find',{},{once:true});
+    p.say('without a wallet: '+JSON.stringify([jobs,services]).slice(0,700));
     await p.step('browsed');
     c.cut();
     const cut=await bot.tool('market_open_tasks',{},{once:true});
     p.say('without a network: '+JSON.stringify(cut).slice(0,300));
     c.restore();
     const back=await bot.until('market_open_tasks',{},r=>r.ok&&r.data?.jobs?.length,{what:'the open job again',timeout:300_000});
-    return {status:s.text??s.message,work:work.message??work.text,cut:cut.message??cut.text,job:jobs.data.jobs[0].title??null,services:services.text??services.message,again:back.data.jobs.length,
-      ok:!work.ok&&work.error==='not_set_up'&&!cut.ok&&cut.error==='offline'&&jobs.data.jobs.length===1&&services.ok&&!!job};
+    const made=['config.json','secret/owner.key','secret/machine.key'].filter(f=>c.exists('/home/box/.agenc-market/'+f));
+    return {cut:cut.message??cut.text,job:jobs.data.jobs[0].title??null,services:services.text??services.message,again:back.data.jobs.length,...(made.length&&{made}),
+      ok:!made.length&&!cut.ok&&cut.error==='offline'&&jobs.data.jobs.length===1&&services.ok&&!!job};
   },
   /**
    * The owner's screen on a computer with two displays, of which the person sees one. It opens nowhere by itself, once

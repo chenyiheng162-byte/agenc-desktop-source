@@ -7,7 +7,8 @@ const DESKTOP = /\b(?:Market|Home|Jobs|Earns|Settings|Waiting for you|[Rr]efresh
 
 describe("what the wallet service says, in a chat", () => {
   it("lets the bot ask again after a fault that is no refusal", () => {
-    expect(answerOf(new WalletClientError("INTERNAL", "Something went wrong inside the wallet. Nothing was changed by this request."))).toMatchObject({ ok: false, error: "busy", again: "later" });
+    for (const inside of ["Market", "the wallet"])
+      expect(answerOf(new WalletClientError("INTERNAL", `Something went wrong inside ${inside}. Nothing was changed by this request.`))).toMatchObject({ ok: false, error: "busy", again: "later" });
     expect(answerOf(new WalletClientError("NOT_AVAILABLE", "The take did not reach the network. Nothing was sent and nothing was spent. Take it again.")))
       .toMatchObject({ ok: false, error: "busy", again: "now", message: "The take did not reach the network. Nothing was sent and nothing was spent. Take it again." });
   });
@@ -24,6 +25,11 @@ describe("what the wallet service says, in a chat", () => {
       ["Only the owner can do this in Market.", "Only the owner can do this."],
       ["Market could not reach the marketplace right now. Try again in a moment.", "AgenC could not reach the marketplace right now. Try again in a moment."],
       ["This job's agreed outputs are invalid. Review it in Market.", "This job's agreed outputs are invalid."],
+      ["Something else answered in Market's place. Nothing was sent to it.", "Something else answered in AgenC's place. Nothing was sent to it."],
+      ["Market did not answer.", "AgenC did not answer."],
+      ["This needs a Market update.", "This needs an AgenC update."],
+      ["The text of the delivery may be that file. Read it in Jobs, then pay or ask for changes.", "The text of the delivery may be that file. Read it, then pay or ask for changes."],
+      ["Market cannot ask for changes on this delivery. Review it in Jobs.", "AgenC cannot ask for changes on this delivery."],
     ] as const) expect(walletWords(said)).toBe(here);
   });
   it("speaks of a busy computer when the check whether the bot is there ran out of time", () => {

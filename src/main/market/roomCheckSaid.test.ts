@@ -23,7 +23,7 @@ import { checkClaudeAdmission } from "./verifyRoomProvider.js";
 import { checkLease, CODEX_LOGIN_CHANGED, codexCheckEnd, codexCheckHeld } from "./jobRoom/checkLease.js";
 import { RoomUnavailable } from "./jobRoom/room.js";
 import { MarketHost } from "./marketHost.js";
-import { CODEX_CHECK_SENTENCES, KEY_PROBLEM_SENTENCES, ROOM_CHECK_UNKNOWN, roomCheckWords } from "./roomCheckWords.js";
+import { CODEX_CHECK_SENTENCES, KEY_PROBLEM_SENTENCES, ROOM_CHECK_UNKNOWN, ROOM_NEEDS_UPDATE, roomCheckWords } from "./roomCheckWords.js";
 import { CODEX_CHECK_FAILURES } from "./jobRoom/connected/codex/responses.js";
 import { paidJobKeyProblem } from "./jobRoom/job.js";
 import { presentRoomStates, roomCheckText, roomPassedSince, WALLET_NOT_READY } from "./roomNotReady.js";
@@ -105,6 +105,15 @@ describe("the room's newest check, said in Settings and Home for a wallet of any
     expect(new Set(CODEX_CHECK_SENTENCES)).toEqual(CODEX_CHECK_FAILURES);
     expect(KEY_PROBLEM_SENTENCES).toEqual([paidJobKeyProblem(null, "external"), paidJobKeyProblem({ model: null }, "external")]);
     for (const sentence of [...CODEX_CHECK_SENTENCES, ...KEY_PROBLEM_SENTENCES]) expect(roomCheckWords(sentence)).toBe(roomCheckText(sentence));
+  });
+
+  it("says a check that an earlier version kept in today's words, and the room and Desktop say one sentence", () => {
+    for (const earlier of ["Update the wallet before using this room agent.", "Update Market before using this room agent."])
+      expect(roomCheckWords(earlier)).toBe(ROOM_NEEDS_UPDATE);
+    expect(roomCheckWords(ROOM_NEEDS_UPDATE)).toBe(ROOM_NEEDS_UPDATE);
+    expect(host({ latest: () => failed("Update the wallet before using this room agent.") }).host.earningState().jobFailure).toBe(ROOM_NEEDS_UPDATE);
+    // The room's program does not import Desktop's words: its copy is held to them here.
+    expect(readFileSync(new URL("./jobRoom/main.ts", import.meta.url), "utf8")).toContain(JSON.stringify(ROOM_NEEDS_UPDATE));
   });
 
   it("forgets the last check's words when an agent is chosen again", async () => {

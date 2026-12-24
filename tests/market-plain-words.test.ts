@@ -5,7 +5,7 @@ import type { JobTerms, WorkerQuote } from "../src/vendor/agenc-wallet/types.js"
 import { outputAgreementCriterion } from "../src/vendor/agenc-wallet/job-exchange.js";
 import { WorkApproval } from "../src/renderer/src/components/market/MarketWorkerJobs.js";
 import { TermsSummary } from "../src/renderer/src/components/market/JobTerms.js";
-import { approveAndPayLabel, dailyAmountShortWords, dailyAmountYesWords, durationWords, partyWords, workButtonLabel } from "../src/renderer/src/components/market/plainWords.js";
+import { approveAndPayLabel, limitWords, dailyAmountShortWords, dailyAmountYesWords, durationWords, partyWords, STARTING_REPUTATION, workApprovalLabel, workButtonLabel } from "../src/renderer/src/components/market/plainWords.js";
 
 const money = (lamports: string, usdCents: number | null) => ({ lamports, usdCents });
 const small = money("5000", 0.05);
@@ -36,9 +36,9 @@ it("names the parties of a worker's transfer", () => {
 it("lets the person take a job above the daily amount with one yes that names the amount", () => {
   const card = renderToStaticMarkup(createElement(WorkApproval, { quote, name: "Poet", refresh() {}, onNotice() {} }));
   expect(card).toContain("This needs $2.00 of Poet&#x27;s daily amount and $1.00 is left today. Your yes covers it for this job only.");
-  expect(card).toMatch(/<button class="market-button market-button-primary"[^>]*aria-label="Take job for \$2\.00 from Poet[^"]*0\.02 SOL[^"]*"[^>]*>Take job for \$2\.00<\/button>/);
-  expect(card).toContain("Left of today&#x27;s amount");
-  expect(card).toContain("Taken from today&#x27;s amount");
+  expect(card).toMatch(/<button class="market-button market-button-primary"[^>]*aria-label="Take job, put down \$2\.00 from Poet[^"]*0\.02 SOL[^"]*"[^>]*>Take job, put down \$2\.00<\/button>/);
+  expect(card).toContain("It may still spend today");
+  expect(card).toContain("Counts as spent today");
   expect(card).not.toContain("allowance");
   const enough = renderToStaticMarkup(createElement(WorkApproval, { quote: { ...quote, dailyRemaining: money("90000000", 900) }, name: "Poet", refresh() {}, onNotice() {} }));
   expect(enough).not.toContain("daily amount and");
@@ -52,8 +52,9 @@ it("shows a worker's job in dollars, plain time and named parties, with addresse
   expect(shown).toContain("24 hours");
   expect(shown).toContain("Your agent to Job account");
   expect(shown).toContain("Your agent to Network");
-  expect(shown).toContain("Net change for Your agent");
-  expect(card).toContain("<summary>Details</summary>");
+  // Which way it goes is said in words, so the figure has no sign. The raw one keeps it.
+  expect(shown).toMatch(/Leaves your agent now\s+(?!-)/);
+  expect(card).toContain("<summary>Addresses and exact sums</summary>");
   expect(card).toContain("worker-address to claim-address");
   expect(card).toContain('data-lamports="-5000"');
 });
@@ -73,26 +74,43 @@ it("says a job's terms in plain time and abilities", () => {
   const acceptance = [outputAgreementCriterion({ requiredFiles: ["notes.txt"], allowTextOnly: false })];
   const html = renderToStaticMarkup(createElement(TermsSummary, { terms, acceptance }));
   expect(html).toContain("more than 32 minutes");
-  expect(html).toContain("1 hour after the hire lands");
+  expect(html).toContain("<dt>Marketplace takes it until</dt><dd>1 hour after the order</dd>");
   expect(html).toContain("<dd>24 hours</dd>");
   expect(html).toContain("<dt>Change requests</dt><dd>Two at most, automatic ones included</dd>");
   expect(html).toMatch(/<\/dl><p[^>]*>Keep the app open[^<]+last 3 hours/);
-  expect(html).not.toContain("Without a decision");
-  expect(html).toContain("What the worker must be able to do");
-  expect(html).toContain("General computation");
+  expect(html).not.toContain("If you do nothing");
   expect(html).not.toMatch(/seconds|capability mask/);
+  // What every agent can do needs no line. Anything more is said, with its code behind Details.
+  for (const code of ["0", "1"]) expect(renderToStaticMarkup(createElement(TermsSummary, { terms: { ...terms, eligibility: { minReputation: 0, requiredCapabilities: code } } })))
+    .not.toMatch(/must be able to do|General computation|Mask/);
+  const more = renderToStaticMarkup(createElement(TermsSummary, { terms: { ...terms, eligibility: { minReputation: 0, requiredCapabilities: "5" } } }));
+  expect(more).toContain("What the worker must be able to do</dt><dd>General computation and file storage<details><summary>Details</summary>Mask 5</details>");
+});
+
+it("says a lowest reputation beside the one a new agent has", () => {
+  const terms = { deadline: 1800000000, listingDurationSecs: null, reviewWindowSecs: 86400, contest: null,
+    eligibility: { minReputation: 9500, requiredCapabilities: "1" } } as unknown as JobTerms;
+  const summary = (minReputation: number) => renderToStaticMarkup(createElement(TermsSummary, { terms: { ...terms, eligibility: { minReputation, requiredCapabilities: "1" } } }));
+  expect(summary(9500)).toContain(`<dt>Reputation</dt><dd>9500 or more (a new one has ${STARTING_REPUTATION})</dd>`);
+  expect(summary(0)).not.toMatch(/reputation/i);
 });
 
 it("puts the cost of chosen stars on the approve button", () => {
   expect(approveAndPayLabel("$0.40", { maximumDebit: money("200000", 2) })).toBe("Approve and pay $0.40 plus $0.02 for the stars");
   expect(approveAndPayLabel("$0.40", null)).toBe("Approve and pay $0.40");
   expect(approveAndPayLabel(null, null)).toBe("Approve and pay");
+  // "up to less than $0.01" named two limits.
+  expect(limitWords("$0.02")).toBe("up to $0.02");
+  expect(limitWords("less than $0.01")).toBe("less than $0.01");
 });
 
 // A tester's Mac, 0.1.16 real test 2: the Take job button was off and named no
 // amount for an agent that asks every time. The yes to the quote covers it.
 it("names the amount on a worker action's button and says the yes covers it", () => {
-  expect(workButtonLabel("Take job", money("7300000", 73))).toBe("Take job for $0.73");
+  expect(workButtonLabel("Submit result", money("7300000", 73))).toBe("Submit result for $0.73");
+  // Most of what taking a job moves comes back, so it is not named like a price.
+  expect(workApprovalLabel("Take job", { ...quote, charge: money("7300000", 73) })).toBe("Take job, put down $0.73");
+  expect(workApprovalLabel("Take job", { ...quote, charge: money("0", 0) })).toBe("Take job");
   expect(workButtonLabel("Take job", money("0", 0))).toBe("Take job");
   const words = dailyAmountYesWords("Claude Code", money("7300000", 73), money("0", 0));
   expect(words).toBe("This needs $0.73 of Claude Code's daily amount and $0.00 is left today. Your yes covers it for this job only.");

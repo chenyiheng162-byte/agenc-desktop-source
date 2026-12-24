@@ -37,7 +37,9 @@ describe("the give-money screen", () => {
     const text = open(html);
     expect(text).toMatch(/From\s+Your main balance/);
     expect(text).toMatch(/To\s+My assistant/);
-    expect(text).toMatch(/Balance after transfer\s+\$4\.07/);
+    expect(text).toMatch(/My assistant gets\s+\$0\.82/);
+    expect(text).toMatch(/Leaves your main balance, at most\s+\$0\.82/);
+    expect(text).toMatch(/Left in your main balance\s+\$4\.07/);
     expect(text).not.toContain("outside");
     noSolOrAddress(text);
     expect(html).toContain(MAIN);
@@ -47,12 +49,19 @@ describe("the give-money screen", () => {
   it("names an outside address only for money sent out, and the receipt only in Details", () => {
     const sent = renderToStaticMarkup(createElement(TransferQuote, { quote: { ...quote, kind: "withdraw" }, outcome: { id: "op_1", state: "confirmed", signature: RECEIPT } }));
     expect(open(sent)).toMatch(/To\s+An outside address/);
+    expect(open(sent)).toMatch(/The address gets\s+\$0\.82/);
+    expect(open(sent)).toMatch(/Leaves your main balance, at most/);
     expect(open(sent)).toContain("Transfer confirmed.");
     noSolOrAddress(open(sent));
     expect(sent).toContain(RECEIPT);
     const back = open(renderToStaticMarkup(createElement(TransferQuote, { quote: { ...quote, kind: "reclaim" }, agentName: "My assistant" })));
     expect(back).toMatch(/From\s+My assistant/);
     expect(back).toMatch(/To\s+Your main balance/);
+    // Back from an agent: the figures are named the other way round.
+    expect(back).toMatch(/Your main balance gets\s+\$0\.82/);
+    expect(back).toMatch(/Leaves My assistant, at most\s+\$0\.82/);
+    expect(back).toMatch(/Left with My assistant\s+\$4\.07/);
+    expect(back).not.toContain("your main balance, at most");
   });
 });
 

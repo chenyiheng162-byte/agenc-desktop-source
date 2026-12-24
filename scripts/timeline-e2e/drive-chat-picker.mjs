@@ -20,7 +20,7 @@ const bin = resolve(E2E_AGENC_BIN);
 const env = { HOME: process.env.HOME, USER: process.env.USER, LOGNAME: process.env.USER, SHELL: "/bin/bash", LANG: "en_US.UTF-8",
   PATH: bin.split("/node_modules/")[0] + "/node_modules/.agenc-node/bin:" + process.env.PATH,
   AGENC_HOME: home, AGENC_BIN: bin, DEEPSEEK_API_KEY: "via-recorder", DEEPSEEK_BASE_URL: E2E_PROXY_URL,
-  AGENC_DESKTOP_TIMELINE: "1", AGENC_DESKTOP_OUTSIDE_AGENTS: "1", ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless" };
+  AGENC_DESKTOP_TIMELINE: "1", AGENC_DESKTOP_OUTSIDE_AGENTS: "1", ELECTRON_DISABLE_SANDBOX: "1" };
 writeFileSync(join(home, "config.toml"), 'config_version = 2\nmodel = "deepseek-flash"\nmodel_provider = "deepseek"\nreasoning_effort = "low"\nmax_output_tokens = 512\n');
 writeFileSync(join(data, "first-run.json"), JSON.stringify({ schemaVersion: 1, status: "completed", completedAt: new Date().toISOString(), source: "onboarding" }));
 execFileSync("git", ["init", "-q", project]);
@@ -70,7 +70,7 @@ async function send(text) {
 }
 async function launch() {
   const port = 20000 + Math.floor(Math.random() * 25000);
-  app = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--no-sandbox", "--use-mock-keychain", "--window-size=1440,900", "--user-data-dir=" + data, "--remote-debugging-port=" + port], { env, stdio: "ignore" });
+  app = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1440,900", "--user-data-dir=" + data, "--remote-debugging-port=" + port], { env, stdio: "ignore" });
   c = await connect(port, { timeoutMs: 45000 });
   await wait('document.querySelector(".composer")', "composer", 45000);
 }

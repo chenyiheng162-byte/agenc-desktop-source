@@ -551,17 +551,14 @@ export function createMockMarket(): MarketApi {
     const paying = agent(payer);
     patchAgent(payer, { balance: usd(Math.max(0, (paying.balance.usdCents ?? 0) - RECORD_CENTS)) });
   };
-  /** A buying job as the wallet shows it: what its first cancel or turn-down would cost while one may still come. */
-  const shown = (entry: JobView): JobView =>
-    entry.role !== "buying"
-      ? entry
-      : {
-          ...entry,
-          firstRecordCost:
-            ["waiting", "working", "changes_requested", "delivered"].includes(entry.status) && !recorded.has(payerOf(entry))
-              ? usd(RECORD_CENTS)
-              : null,
-        };
+  /** A buying job as the wallet shows it: what its first cancel or turn-down would cost while one may still come, and what a cancel gives back. */
+  const shown = (entry: JobView): JobView => {
+    if (entry.role !== "buying") return entry;
+    const payer = payerOf(entry);
+    const record = ["waiting", "working", "changes_requested", "delivered"].includes(entry.status) && !recorded.has(payer) ? usd(RECORD_CENTS) : null;
+    return { ...entry, firstRecordCost: record, ...(entry.refundQuote && { refund: { back: entry.price, to: payer === "main" ? "main" as const : "agent" as const,
+      deposits: usd(entry.kind === "request" ? REQUEST_DEPOSIT_CENTS : DEPOSIT_CENTS), fees: { lamports: "10000", usdCents: 0.1 }, ...(record && { record }) } }) };
+  };
   /** The latest job under a turn-down, on either side, and whether it was disputed. */
   const heldJob = (disputed?: boolean): JobView | undefined =>
     [...jobs, ...work]
@@ -587,7 +584,7 @@ export function createMockMarket(): MarketApi {
     const request = job(jobId).kind === "request";
     /** What the wallet says of a job that is on the network and can still be cancelled. */
     const open = { task: jobId, publicationVerified: true,
-      refundQuote: `Cancelling refunds the full ${request ? "reward" : "price"} to the payer. Fees and permanent rent stay paid.` };
+      refundQuote: `The full ${request ? "reward" : "price"} comes back. What was put down for the job comes back when it is closed. The fees do not come back.` };
     setTimeout(() => {
       if (job(jobId).status !== "starting") return;
       const days = deliverWithin.get(jobId) ?? 7;
@@ -1273,7 +1270,7 @@ export function createMockMarket(): MarketApi {
       };
     },
     "jobs.askChanges": ({ jobId }) => {
-      const sent = patchJob(String(jobId), { status: "changes_requested", statusText: "Changes were asked for. The provider is working on them.", canApprove: false, canAskChanges: false, canRefund: false, autoApproveAt: null });
+      const sent = patchJob(String(jobId), { round: (job(String(jobId)).round ?? 0) + 1, status: "changes_requested", statusText: "Changes were asked for. The provider is working on them.", canApprove: false, canAskChanges: false, canRefund: false, autoApproveAt: null });
       setTimeout(() => {
         patchJob(sent.id, { status: "delivered", statusText: "Delivered. Approve it to pay the provider. If nobody reviews it, it is paid in 24 hours.", autoApproveAt: Date.now() + DAY_MS, canApprove: true, canAskChanges: true, canRefund: true });
       }, 4_000);

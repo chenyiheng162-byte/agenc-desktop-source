@@ -6,7 +6,7 @@ import { MarketSelect } from "./parts.js";
 
 const STAR_CHOICES = ["1", "2", "3", "4", "5"].map((n) => ({ value: n, label: n }));
 /** Said before the person publishes: a review is read by everyone, not only the seller. */
-export const PUBLIC_REVIEW_LINE = "Your review is public. It is signed with your wallet and published.";
+export const PUBLIC_REVIEW_LINE = "Your review is public. Market signs it with the address that paid and publishes it.";
 
 interface Props {
   quote?: RatingQuote;
@@ -66,8 +66,8 @@ export function JobRating({ quote, actualStars, reputation, onQuote, onRate, onR
       {/* Real test 10: the listing's and the payer's addresses wait behind Details, as everywhere else. */}
       <p>{approved.score} of 5 stars for this service.</p>
       <p>Permanent rating rent <Dollars amount={approved.rent}/> · Fee <Dollars amount={approved.fee}/>
-        {" · "}Maximum debit <Dollars amount={approved.maximumDebit}/></p>
-      <SolDetails rows={[["Permanent rating rent", approved.rent], ["Fee", approved.fee], ["Maximum debit", approved.maximumDebit]]}>
+        {" · "}In all, at most <Dollars amount={approved.maximumDebit}/></p>
+      <SolDetails rows={[["Permanent rating rent", approved.rent], ["Fee", approved.fee], ["In all, at most", approved.maximumDebit]]}>
         <p>Listing <code style={{ overflowWrap: "anywhere" }}>{approved.listing}</code></p>
         <p>Payer <code style={{ overflowWrap: "anywhere" }}>{approved.payer}</code></p>
       </SolDetails>

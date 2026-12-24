@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BotFailure, type BotStatus, type LimitsInput, type LimitsView } from "../contract.js";
 import { COMMAND } from "../words.js";
+import { makeBackup } from "./backup.js";
 import { backupNeed, type BackupNote } from "./backups.js";
 import { more } from "./more.js";
 import { Interrupted, Ui, type Status } from "./pages.js";
@@ -216,6 +217,29 @@ describe("the first page", () => {
     await pages;
   });
 
+  it("offers four kinds of work, and none that needs a login somewhere else", async () => {
+    const pages = start(app);
+    await seat.see("Limits: off");
+    await seat.choose("2");
+    await seat.see("You could allow this:");
+    await seat.choose("1");
+    await seat.see("Kinds: 2 of 4");
+    await seat.choose("5");
+    await seat.see("[x] answers in words");
+    expect(seat.prose).toMatch(/1 \[x\] answers in words 2 \[ \] answers with files 3 \[ \] contests, where only one is paid 4 \[x\] orders for its own services > B Back/);
+    expect(seat.prose).not.toMatch(/pull request/i);
+    await seat.choose("2");
+    await seat.see("[x] answers with files");
+    await seat.choose("b");
+    await seat.see("Kinds: 3 of 4");
+    await seat.choose("b");
+    await seat.see("Kinds: answers in words, answers with files, orders for its own services");
+    await seat.choose("b");
+    await seat.see("Limits: off");
+    await seat.choose("q");
+    await pages;
+  });
+
   it("shows new limits in the bar in the same moment as the word Saved, and none of them once they are off", async () => {
     /** Every page as it was drawn, from its first letter on. */
     const drawn: string[] = [];
@@ -364,6 +388,50 @@ describe("a backup", () => {
     expect(backupNeed({ ...note, confirmedAt: null }, seen(true, ["offer_1"]))).toBe("unconfirmed");
     expect(backupNeed(note, seen(true, ["offer_1", "offer_2"]))).toBe("older");
     expect(backupNeed(note, seen(false, ["offer_1"]))).toBe("older");
+  });
+});
+
+describe("a backup while AgenC does not answer", () => {
+  let away: boolean;
+  let asked: number;
+  let pages: Promise<unknown>;
+  beforeEach(async () => {
+    [away, asked] = [true, 0];
+    const talk = new Talk(async () => {
+      asked += 1;
+      if (away) throw new BotFailure("failed", "AgenC cannot start now. The disk is full.", "later");
+      return desk.client();
+    }, 1_500);
+    pages = makeBackup({ ...app, talk });
+    pages.catch(() => undefined);
+    await seat.see("Write this code on paper now.");
+    await seat.choose("1");
+    await seat.see("AgenC cannot start now. The disk is full.");
+  });
+
+  it("says so, waits for the person, and goes on once it answers", async () => {
+    const before = asked;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    // It used to ask itself again without an end, and no key and no closed window came through.
+    expect(asked).toBe(before);
+    away = false;
+    await seat.choose("a");
+    await seat.see("Type your passphrase to make the backup.");
+    expect(seat.prose).not.toContain("The disk is full.");
+    seat.hangUp();
+    await expect(pages).rejects.toMatchObject({ reason: "gone" });
+  });
+
+  it("goes back when the person wants to, and ends with its window", async () => {
+    await seat.choose("b");
+    await expect(pages).resolves.toBeNull();
+    pages = makeBackup({ ...app, talk: new Talk(async () => { throw new BotFailure("failed", "AgenC was removed from this computer."); }, 1_500) });
+    pages.catch(() => undefined);
+    await seat.see("Write this code on paper now.");
+    await seat.choose("1");
+    await seat.see("AgenC was removed from this computer.");
+    seat.hangUp();
+    await expect(pages).rejects.toMatchObject({ reason: "gone" });
   });
 });
 

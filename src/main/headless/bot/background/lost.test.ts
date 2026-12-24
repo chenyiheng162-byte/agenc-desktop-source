@@ -26,16 +26,21 @@ describe.skipIf(worldMissing)("a step whose answer is lost", { timeout: 240_000 
     // The network goes right after the send.
     const second = await send();
     await world.market.cutOnSend();
-    expect(wordsOf(await yes(second.data.ask))).toMatch(/Do not repeat it\. market_status says how it ended\.$/);
-    const status = await talk("market_status");
-    expect(wordsOf(status)).toMatch(/^(?:The marketplace cannot be reached right now\. .+\n)?On its way after a yes: Send 1\.00 USDC out\. The network has not said yet how it ended\./);
-    expect(wordsOf(status)).not.toContain("Nothing new.");
-    expect(status.data.pending).toEqual([{ id: second.data.ask, kind: "send", title: "Send 1.00 USDC out" }]);
-    expect(await send()).toMatchObject({ ok: false, error: "busy" });
+    const said = await yes(second.data.ask), known = said.data.state === "done";
+    // On a busy computer its end can be known before the network is gone. Then the answer has it, and nothing waits.
+    if (known) expect(wordsOf(said)).toMatch(/1\.00 USDC went out to /);
+    else {
+      expect(wordsOf(said)).toMatch(/Do not repeat it\. market_status says how it ended\.$/);
+      const status = await talk("market_status");
+      expect(wordsOf(status)).toMatch(/^(?:The marketplace cannot be reached right now\. .+\n)?On its way after a yes: Send 1\.00 USDC out\. The network has not said yet how it ended\./);
+      expect(wordsOf(status)).not.toContain("Nothing new.");
+      expect(status.data.pending).toEqual([{ id: second.data.ask, kind: "send", title: "Send 1.00 USDC out" }]);
+      expect(await send()).toMatchObject({ ok: false, error: "busy" });
+    }
     await world.market.cut(false);
     expect(await over(bot, second.data.ask)).toMatchObject({ state: "done" });
     const after = await talk("market_status");
-    expect(after.notices).toMatchObject([{ kind: "answered", text: expect.stringMatching(/^You said yes: "Send 1\.00 USDC out"\. 1\.00 USDC went out to /) }]);
+    if (!known) expect(after.notices).toMatchObject([{ kind: "spent", text: expect.stringMatching(/^Receipt for "Money out to .+"\nSent: 1\.00 USDC\n/) }, { kind: "answered", text: expect.stringMatching(/^You said yes: "Send 1\.00 USDC out"\. 1\.00 USDC went out to /) }]);
     expect(after.data.pending).toBeUndefined();
     expect(wordsOf(after).match(/Payment sent: 1\.00 USDC for "money out to /g)).toHaveLength(2);
     // It never reaches the network.
@@ -86,7 +91,7 @@ describe.skipIf(worldMissing)("a step whose answer is lost", { timeout: 240_000 
       await eventually(() => state() !== "open", "the yes to be written down", 30_000);
       await new Promise(resolve => setTimeout(resolve, after));
       if (who === "wallet") await world.killWallet(home.paths); else await bot.kill();
-      await yes;
+      const answer = await yes;
       if (who === "all") bot = await runBot(world, home);
       const ended = () => !["approved", "unknown"].includes(state());
       // Killed between the signature and the send: nobody knows its end before the network cannot take it any more, two minutes later.
@@ -94,7 +99,10 @@ describe.skipIf(worldMissing)("a step whose answer is lost", { timeout: 240_000 
       await eventually(ended, "its end", 60_000);
       const status = await talk("market_status"), now = await world.market.usdc(to), went = now > before;
       expect([state(), now - before], `${who} ${after}`).toEqual(went ? ["done", 2_000_000n] : ["failed", 0n]);
-      if (status.notices) expect(status.notices).toMatchObject([{ text: expect.stringMatching(went ? /^You said yes: .+ went out to / : /^You said yes, but it did not go through: .+ (?:Nothing was sent|The network did not take it\. The money is where it was)\.$/) }]);
+      const [receipts, ends] = [true, false].map(is => [...answer.notices ?? [], ...status.notices ?? []].filter(({ text }) => /^Receipt for "Money out to .+"\nSent: 2\.00 USDC\n/.test(text) === is));
+      // One receipt for what went, in whichever answer got through.
+      expect(receipts, `${who} ${after}`).toHaveLength(went ? 1 : 0);
+      if (ends!.length) expect(ends).toMatchObject([{ text: expect.stringMatching(went ? /^You said yes: .+ went out to / : /^You said yes, but it did not go through: .+ (?:Nothing was sent|The network did not take it\. The money is where it was)\.$/) }]);
       expect(status.data.pending).toBeUndefined();
       before = now;
     }

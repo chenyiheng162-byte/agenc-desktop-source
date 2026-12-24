@@ -1,8 +1,9 @@
 /** From "take it" to the claim, in the chat: others want the same job, so nothing is asked of the marketplace twice. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunningBot } from "../testing/bot.js";
-import { stopBots } from "../testing/bot.js";
-import { newBot, wordsOf, type Answer } from "../testing/chat.js";
+import { MODULES } from "../registry.js";
+import { startBot, stopBots } from "../testing/bot.js";
+import { chatWith, newBot, wordsOf, type Answer } from "../testing/chat.js";
 import { eventually, startWorld, worldMissing, type Party, type World } from "../testing/world.js";
 import { decideInChat } from "../words.js";
 
@@ -29,6 +30,15 @@ function quotes({ ctx: { wallet } }: RunningBot, slow = 0) {
     return said;
   }) as unknown as typeof wallet.call);
   return seen;
+}
+/** Another wallet takes this job. */
+async function rival(task: string) {
+  const { owner, agentId } = await world.party("rival", { sol: 1, usdc: 5 }, { executor: [process.execPath, "-e", "setTimeout(()=>{},60000)", "{prompt}"] });
+  await owner.call("work.choose", { agentId, manual: true });
+  await owner.call("work.startManual", { agentId, fundingQuoteId: (await owner.call("work.quoteManual", { agentId })).quoteId });
+  const { id } = await eventually(() => owner.call("work.quote", { agentId, task, action: "claim" }), "the rival's quote");
+  await owner.call("work.decide", { id, approve: true });
+  await eventually(async () => await world.market.count("ClaimTaskWithJobSpec", "rival") === 1, "the rival's claim");
 }
 const yours = async (take: (task: string) => Promise<Answer>, task: string) => {
   const said: Answer[] = [];
@@ -65,13 +75,7 @@ describe.skipIf(worldMissing)("taking a named job", { timeout: 240_000 }, () => 
   it("says that somebody was faster when that happens between the question and the yes, and sends nothing", async () => {
     const { bot, buyer, take, yes } = await scene(), task = await post(buyer, "12.00"), asked = await take(task);
     expect(asked).toMatchObject({ ok: true, data: { state: "asked" } });
-    const rival = await world.party("rival", { sol: 1, usdc: 5 }, { executor: [process.execPath, "-e", "setTimeout(()=>{},60000)", "{prompt}"] });
-    await rival.owner.call("work.choose", { agentId: rival.agentId, manual: true });
-    const { quoteId } = await rival.owner.call("work.quoteManual", { agentId: rival.agentId });
-    await rival.owner.call("work.startManual", { agentId: rival.agentId, fundingQuoteId: quoteId });
-    const claim = await eventually(() => rival.owner.call("work.quote", { agentId: rival.agentId, task, action: "claim" }), "the rival's quote");
-    await rival.owner.call("work.decide", { id: claim.id, approve: true });
-    await eventually(async () => await world.market.count("ClaimTaskWithJobSpec", "rival") === 1, "the rival's claim");
+    await rival(task);
     const late = await yes(asked.data.ask);
     expect(late, wordsOf(late)).toMatchObject({ ok: false, error: "gone", message: expect.stringContaining("Someone else took it. Nothing was sent.") });
     expect([await world.market.count("ClaimTaskWithJobSpec", "bot"), bot.ctx.asks.list("open")]).toEqual([0, []]);
@@ -98,19 +102,71 @@ describe.skipIf(worldMissing)("taking a named job", { timeout: 240_000 }, () => 
     expect(await world.market.count("ClaimTaskWithJobSpec", "bot")).toBe(1);
   });
 
-  it("pays for no registration when the service says with its figures that the job is gone", async () => {
-    const { bot, buyer, take } = await scene(), task = await post(buyer), { reader } = bot.ctx, call = reader.call.bind(reader) as (method: string, ...rest: unknown[]) => Promise<object>;
-    let named: unknown;
-    vi.spyOn(reader, "call").mockImplementation((async (method: string, params: { task?: string }, ...rest: unknown[]) => {
-      const said = await call(method, params, ...rest);
-      if (method !== "work.quoteManual") return said;
-      named = params.task;
-      return { ...said, closed: { task, code: "occupied", message: "Another agent took this job.", retryable: true } };
+  it("pays for no registration when somebody else has the job already, and none for an address where nothing is", async () => {
+    const { bot, home, buyer, take } = await scene(), task = await post(buyer), had = await world.market.balance(home.config.bot);
+    await rival(task);
+    const said = await take(task);
+    expect(said).toMatchObject({ ok: false, error: "gone" });
+    expect(wordsOf(said)).toMatch(/^This job cannot be taken any more\. .+ So the bot was not registered for it, and nothing was paid\.$/);
+    expect(bot.ctx.asks.list("open")).toEqual([]);
+    // One that was posted a moment ago may not be there yet, so that is no end.
+    const unread = await take("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+    expect(unread).toMatchObject({ ok: false, error: "gone", again: "later" });
+    expect(wordsOf(unread)).toMatch(/^This job cannot be read on the marketplace yet\. When it was posted a moment ago, try again in a minute\. /);
+    expect([await world.market.count("RegisterAgent", "bot"), await world.market.balance(home.config.bot)]).toEqual([0, had]);
+    // A job that is free is what the same bot is registered for.
+    await yours(take, await post(buyer));
+    expect(await world.market.count("RegisterAgent", "bot")).toBe(1);
+  });
+
+  it("keeps the job with the question, so a yes that comes after a restart registers for none that is gone", async () => {
+    const { bot, home, buyer, take, talk } = await scene(), task = await post(buyer), had = await world.market.balance(home.config.bot);
+    // In a run of a routine nobody is there to name a job, so the registration becomes a question.
+    await talk("market_status", { routine: true });
+    const { data: { ask } } = await take(task);
+    expect(bot.ctx.asks.get(ask)).toMatchObject({ kind: "register", state: "open", data: { task } });
+    await bot.stop();
+    await rival(task);
+    await world.sleep(60_000);
+    const again = await startBot(world, home, MODULES), chat = chatWith(world, again);
+    await eventually(() => again.background.context(), "the wallet service");
+    const said = await chat.yes(ask);
+    expect(said).toMatchObject({ ok: false, error: "gone" });
+    expect(wordsOf(said)).toMatch(/^This job cannot be taken any more\. .+ So the bot was not registered for it, and nothing was paid\.$/);
+    expect([await world.market.count("RegisterAgent", "bot"), await world.market.balance(home.config.bot), again.ctx.asks.list("open")]).toEqual([0, had, []]);
+  });
+
+  it("asks about the job that was named last, and a yes to the question before leads to that one", async () => {
+    const { bot, buyer, take, talk, yes } = await scene(), first = await post(buyer), second = await post(buyer);
+    await talk("market_status", { routine: true });
+    const { data: { ask: before } } = await take(first), { data: { ask } } = await take(second);
+    expect((await take(second)).data.ask).toBe(ask);
+    expect([bot.ctx.asks.get(before)!.state, bot.ctx.asks.get(ask)!.data]).toEqual(["replaced", { task: second }]);
+    await rival(first);
+    await world.sleep(60_000);
+    const led = await yes(before);
+    expect(led).toMatchObject({ ok: true, data: { state: "asked", ask } });
+    expect(await yes(ask)).toMatchObject({ ok: true, data: { state: "done" } });
+    await yours(take, second);
+    expect(await world.market.count("RegisterAgent", "bot")).toBe(1);
+  });
+
+  it("registers for no job that somebody takes between the figures and the start, nor while it cannot be read", async () => {
+    const { bot, home, buyer, take } = await scene(), task = await post(buyer), had = await world.market.balance(home.config.bot), { reader } = bot.ctx, call = reader.call.bind(reader) as (method: string, ...rest: unknown[]) => Promise<object>;
+    let after: ((figures: object) => Promise<object>)[] = [async figures => { await rival(task); return figures; }];
+    vi.spyOn(reader, "call").mockImplementation((async (method: string, ...rest: unknown[]) => {
+      const said = await call(method, ...rest);
+      return method === "work.quoteManual" ? (await after.shift()?.(said)) ?? said : said;
     }) as unknown as typeof reader.call);
     const said = await take(task);
     expect(said).toMatchObject({ ok: false, error: "gone" });
     expect(wordsOf(said)).toMatch(/^This job cannot be taken any more\. .+ So the bot was not registered for it, and nothing was paid\.$/);
-    expect(named).toBe(task);
-    expect([bot.ctx.asks.list("open"), await world.market.count("RegisterAgent", "bot")]).toEqual([[], 0]);
+    expect([await world.market.count("RegisterAgent", "bot"), await world.market.balance(home.config.bot), bot.ctx.asks.list("open")]).toEqual([0, had, []]);
+
+    const next = await post(buyer), registrations: number[] = [];
+    const unread = async (figures: object) => ({ ...figures, closed: { task: next, code: "unavailable", message: "Market could not verify this task or simulate the claim. Try again.", retryable: true } });
+    after = [unread, unread, async figures => { registrations.push(await world.market.count("RegisterAgent", "bot")); return figures; }];
+    await yours(take, next);
+    expect([registrations, await world.market.count("RegisterAgent", "bot")]).toEqual([[0], 1]);
   });
 });

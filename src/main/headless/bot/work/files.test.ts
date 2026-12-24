@@ -1,14 +1,28 @@
 /** Jobs that want files, and what the bot is told when something is missing. */
-import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { worldMissing } from "../testing/world.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { LimitsInput } from "../contract.js";
+import { MODULES } from "../registry.js";
+import { stopBots } from "../testing/bot.js";
+import { newBot, wordsOf } from "../testing/chat.js";
+import { eventually, startWorld, worldMissing } from "../testing/world.js";
 import { rememberBrief, type Row } from "./journal.js";
-import { room } from "./room.js";
 import { scene, type Scene } from "./testing/scene.js";
 
+vi.mock("./room.js", async original => ({ ...await original<object>(), runInRoom: (await import("./testing/open-room.js")).openRoom }));
+/** An earlier version took jobs that need a pull request, and one of them can still be in hand. */
+const earlier = vi.hoisted(() => ({ version: false }));
+vi.mock("./rules.js", async original => {
+  const rules = await original<typeof import("./rules.js")>();
+  return { ...rules, reasonsAgainst: (...asked: Parameters<typeof rules.reasonsAgainst>) => rules.reasonsAgainst(...asked).filter(({ code }) => !earlier.version || code !== "login") };
+});
+
 let at: Scene | undefined;
-afterEach(async () => { await at?.close(); at = undefined; }, 40_000);
+afterEach(async () => { earlier.version = false; await at?.close(); at = undefined; }, 40_000);
+/** Limits as somebody could save them before. The wallet service still counts by them. */
+const pulls = (jobs = 3, kinds: ("text" | "pull_request")[] = ["text", "pull_request"]) => ({ work: { kinds, jobs, perJobCents: 100, totalCents: 200, minPayCents: 50 } });
+const takenEarlier = async (work: Scene["work"], task: string) => { earlier.version = true; const got = await work("take", { task }); earlier.version = false; return got; };
 
 it("distinguishes a task address in the submitted text from one in a PR description", () => {
   const row: Pick<Row, "acceptance" | "taskInText"> = { acceptance: [] };
@@ -32,7 +46,7 @@ describe.skipIf(worldMissing)("a job with files", () => {
     const got = await work("next", { wait_seconds: 20 });
     expect(got.data).toMatchObject({ state: "yours", files: ["open.csv", "notes.md"], checks: ["One row per box"] });
     const out = join(got.data.folder, "out"), id = { job: got.data.job };
-    expect((got as unknown as { text: string }).text).toContain(`Put the files named in data.files into ${got.data.folder}/out.`);
+    expect((got as unknown as { text: string }).text).toContain("Make the files named in data.files with action run, in /job/out.");
     expect(readFileSync(join(got.data.folder, "JOB.md"), "utf8")).toContain("The buyer wants these files: open.csv, notes.md");
 
     const none = await work("deliver", { ...id, text: "Done." });
@@ -59,11 +73,46 @@ describe.skipIf(worldMissing)("a job with files", () => {
     await once(["SubmitTaskResult", 1]);
   }, 60_000);
 
-  it("asks for the link when the job is a pull request, and hands in one to the right repository only", async () => {
-    const work_ = { kinds: ["text" as const, "pull_request" as const], jobs: 3, perJobCents: 100, totalCents: 200, minPayCents: 50 };
-    const { buyer, work, once } = at = await scene({ limits: { work: work_ } });
+  it("is not taken when it needs a pull request, also not by its name, and the bot hears why", async () => {
+    const { buyer, work, once } = at = await scene({ limits: pulls() });
     const job = await buyer.post({ request: "Fix the typo in README.md of https://github.com/example/harbour and open a pull request there.", usdc: "1.00" });
-    const got = await work("next", { wait_seconds: 20 });
+    const WHY = "Needs a pull request on GitHub, and so a login. The bot takes no such jobs for now.";
+    const listed = await eventually(async () => { const said = await work("list"); return said.data.left_out?.length === 1 && said; });
+    expect(listed.data.left_out).toMatchObject([{ task: job.task, why: [WHY] }]);
+    expect(await work("next")).toMatchObject({ ok: true, data: { state: "nothing" }, text: expect.stringContaining(WHY) });
+    expect(await work("take", { task: job.task })).toMatchObject({ ok: false, error: "failed", again: "never", message: expect.stringMatching(/^The bot cannot do "Fix the typo in README\.md of.*"\. Needs a pull request on GitHub, and so a login\. The bot takes no such jobs for now\.$/) });
+    await once(["ClaimTaskWithJobSpec", 0]);
+  }, 60_000);
+
+  it("is not looked for where the limits were saved for pull requests alone, and one sentence says so", async () => {
+    const { bot, work, once } = at = await scene({ modules: MODULES, limits: { ...pulls(3, ["pull_request"]), buy: null } });
+    const WHY = "The limits allow only jobs that need a pull request on GitHub, and the bot takes no such jobs for now.";
+    expect(await bot.ask("limits.get")).toMatchObject({ state: "on", limits: { work: null, buy: null }, note: WHY });
+    expect(await work("next")).toMatchObject({ ok: false, error: "off", message: expect.stringContaining(`${WHY} The bot takes no job by itself.`) });
+    expect((await bot.tool("market_status")) as { text?: string }).toMatchObject({ text: expect.stringMatching(/The limits hold until .+: nothing\. The limits allow only jobs that need a pull request on GitHub, and the bot takes no such jobs for now\./) });
+    await once(["ClaimTaskWithJobSpec", 0]);
+  }, 60_000);
+
+  it("brings one question for other limits in the chat, where the old ones were for pull requests alone", async () => {
+    const world = await startWorld();
+    try {
+      const { bot, talk, yes } = await newBot(world, { sol: 0.4, usdc: 5 });
+      await yes((await talk("market_work", { action: "next" })).data.ask);
+      const { wallet } = bot.ctx, call = wallet.call.bind(wallet) as (method: string, params: object) => Promise<unknown>;
+      vi.spyOn(wallet, "call").mockImplementation((async (method: string, params: object) => method !== "limits.mine" ? call(method, params)
+        : { state: "on", endedBy: null, limits: { id: "l", setAt: 1, until: world.now() + 86_400_000, networkLamports: "50000000", buy: null, ...pulls(3, ["pull_request"]) },
+          left: { ms: 86_400_000, networkLamports: "50000000", jobs: 3, riskCents: 200, orders: 0, spendCents: 0 } }) as never);
+      const asked = await talk("market_work", { action: "next" });
+      expect(asked).toMatchObject({ ok: true, data: { state: "asked" } });
+      expect(wordsOf(asked)).toContain("The limits allow only jobs that need a pull request on GitHub, and the bot takes no such jobs for now. With these the bot finds jobs and does them without asking about each one.");
+      expect((bot.ctx.asks.get(asked.data.ask)!.data as LimitsInput).work).toMatchObject({ kinds: ["text", "files", "service"] });
+    } finally { await stopBots(); await world.close(); }
+  }, 90_000);
+
+  it("asks for the link when a job from before is a pull request, and hands in one to the right repository only", async () => {
+    const { buyer, work, once } = at = await scene({ limits: pulls() });
+    const job = await buyer.post({ request: "Fix the typo in README.md of https://github.com/example/harbour and open a pull request there.", usdc: "1.00" });
+    const got = await takenEarlier(work, job.task!);
     expect(got.data).toMatchObject({ state: "yours", title: expect.stringContaining("Fix the typo") });
     const none = await work("deliver", { text: "I fixed the typo." });
     expect(none).toMatchObject({ ok: false, error: "bad_input", again: "now", data: { problems: [expect.stringMatching(/pull request/)] } });
@@ -76,11 +125,10 @@ describe.skipIf(worldMissing)("a job with files", () => {
   }, 60_000);
 
   it("checks the exact task in a PR delivery when the brief asks for it in the text", async () => {
-    const limits = { work: { kinds: ["text" as const, "pull_request" as const], jobs: 1, perJobCents: 100, totalCents: 100, minPayCents: 50 } };
-    const { buyer, work, once } = at = await scene({ limits });
+    const { buyer, work, once } = at = await scene({ limits: pulls(1) });
     const job = await buyer.post({ request: "Fix the typo in README.md of https://github.com/example/harbour and open a pull request there. Put the full Market task address in the PR description. Deliver a readable public text result through AgenC Market with the PR URL, full task address, short summary, exact test commands and actual counts.", usdc: "1.00" });
     if (!job.task) throw new Error("The job was not posted.");
-    const got = await work("next", { wait_seconds: 20 });
+    const got = await takenEarlier(work, job.task);
     expect(got.data).toMatchObject({ state: "yours", task: job.task });
     const link = "Typo fixed. https://github.com/example/harbour/pull/12";
     for (const text of [link, link + " " + "A".repeat(44), link + " " + job.task + "A"]) {
@@ -151,14 +199,10 @@ describe.skipIf(worldMissing)("a job with files", () => {
   }, 60_000);
 
   it("hands in a file that was made in the closed room, after a restart", async () => {
-    const { world, buyer, home, work, once } = at = await scene();
+    const { world, buyer, work, once } = at = await scene();
     const job = await buyer.post({ request: "Sort these names: Bea, Ada.", usdc: "1.00", files: ["names.txt"] });
     const got = await work("next", { wait_seconds: 20 });
-    // The genuine wall is tried in room.test.ts wherever this computer allows it. Here only the way in and out counts.
-    const wall = join(world.dir, "wall");
-    writeFileSync(wall, `#!/bin/bash\nwhile [ "$1" != "--" ]; do shift; done; shift\ncd "${got.data.folder}/out" && exec env -i PATH=/usr/bin:/bin "$@"\n`);
-    chmodSync(wall, 0o700);
-    expect(await room(home.paths, [got.data.job, "--", "/bin/sh", "-c", "printf 'Bea\\nAda\\n' | sort > names.txt"], { bwrap: wall })).toBe(0);
+    expect(await work("run", { job: got.data.job, command: "printf 'Bea\\nAda\\n' | sort > ../out/names.txt" })).toMatchObject({ ok: true, data: { exit_code: 0 } });
     await at.restart();
     expect((await work("next")).data).toMatchObject({ state: "yours", job: got.data.job });
     expect(await work("deliver", { job: got.data.job, text: "Sorted." })).toMatchObject({ ok: true, data: { state: "sent" } });

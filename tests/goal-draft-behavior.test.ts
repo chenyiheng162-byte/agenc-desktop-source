@@ -142,7 +142,7 @@ it.each([['chat', true], ['classic', false]] as const)('empties the Goal chat bo
       }catch(e){result.error=String(e.message||e).slice(0,400);}finally{console.log('RESULT:'+JSON.stringify(result));win?.destroy();app.exit(0)}});
     `);
     const output=await new Promise<string>((done,fail)=>{
-      const child=spawn(electron,['--no-sandbox',join(dir,'main.cjs')],{env:{PATH:process.env.PATH,ELECTRON_OZONE_PLATFORM_HINT:process.env.ELECTRON_OZONE_PLATFORM_HINT,DISPLAY:process.env.DISPLAY,XAUTHORITY:process.env.XAUTHORITY,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS,HOME:join(dir,'home.noindex'),AGENC_HOME:join(dir,'agenc.noindex'),ELECTRON_RUN_AS_NODE:''},stdio:['ignore','pipe','pipe']});
+      const child=spawn(electron,['--no-sandbox',join(dir,'main.cjs')],{env:{PATH:process.env.PATH,DISPLAY:process.env.DISPLAY,XAUTHORITY:process.env.XAUTHORITY,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS,HOME:join(dir,'home.noindex'),AGENC_HOME:join(dir,'agenc.noindex'),ELECTRON_RUN_AS_NODE:''},stdio:['ignore','pipe','pipe']});
       let text='';const timer=setTimeout(()=>child.kill('SIGKILL'),45000);
       child.stdout.on('data',x=>text+=x);child.stderr.on('data',x=>text+=x);
       child.on('error',fail);child.on('close',code=>{clearTimeout(timer);code===0?done(text):fail(Error(text));});

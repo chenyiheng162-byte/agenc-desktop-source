@@ -8,7 +8,7 @@ export function ContestStake({ quote: q, onRetire, receipt }: { quote: ContestSt
     <p>Linked contests {q.sharedJobs.join(", ")}.</p>
     <dl className="market-costs"><div><dt>Reusable stake</dt><dd><ExactAmount amount={q.stake}/></dd></div>
       <div><dt>Permanent account rent</dt><dd><ExactAmount amount={q.retainedRent}/></dd></div>
-      <div><dt>Wallet receives</dt><dd><ExactAmount amount={q.credit}/></dd></div>
+      <div><dt>Your balance receives</dt><dd><ExactAmount amount={q.credit}/></dd></div>
       <div><dt>Network fee</dt><dd><ExactAmount amount={q.fee}/></dd></div>
       <div><dt>Net change</dt><dd><ExactAmount amount={q.netCredit}/></dd></div>
       <div><dt>Recipient</dt><dd style={{ overflowWrap: "anywhere" }}>{q.authority}</dd></div></dl>

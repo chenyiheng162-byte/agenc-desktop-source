@@ -5,7 +5,7 @@
  */
 import type { WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import { BotFailure, type Amount, type BotContext } from "../contract.js";
-import { amountOf, sumWords } from "../money.js";
+import { amountOf, shortSol, sumWords } from "../money.js";
 
 /** Less is worth no question. */
 const WORTH = { USDC: 10_000n, SOL: 5_000_000n };
@@ -20,7 +20,7 @@ export function beside({ offline, main }: WalletOverview): Amount[] | null {
 export function moneyBeside(ctx: BotContext, view: WalletOverview, by: string, again = false): string {
   const there = ctx.chat && beside(view), what = { kind: "gather", subject: "beside" } as const;
   if (!there || !there.length || (!again && ctx.asks.find(what.kind, what.subject)?.state === "declined")) return "";
-  const has = `In the wallet that was the person's own before the chat there is more: ${sumWords(there)}.`;
+  const has = `In the wallet that was the person's own before the chat there is more: ${shortSol(sumWords(there))}.`;
   try {
     const ask = ctx.asks.open({ ...what, title: `Bring over the person's ${sumWords(there)}`, reason: "Where the person decides in the chat, the bot's wallet is the only one.", by, data: null });
     return `${has} Whether it comes into the bot's wallet waits for their yes: market_answer, ask ${ask.id}, answer show.`;

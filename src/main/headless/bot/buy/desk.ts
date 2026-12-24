@@ -12,18 +12,22 @@ import { formatWait, USDC_MINT } from "../../../../vendor/agenc-wallet/format.js
 import { deliveryChunkAck } from "../../../../vendor/agenc-wallet/job-exchange.js";
 import type { SeenService } from "../../../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError } from "../../../../vendor/agenc-wallet/socket-client.js";
-import { DELIVERY_UNREAD_WORDS, type ApprovalView, type JobResult, type JobStatus, type JobView, type ServiceView } from "../../../../vendor/agenc-wallet/types.js";
-import { BotFailure, NoAnswer, TOOL_MS, type Amount, type Ask, type AskEnd, type AskKind, type BotContext, type OrderEvent, type Pace, type ToolAnswer, type ToolCall } from "../contract.js";
+import { DELIVERY_UNREAD_WORDS, type ApprovalView, type ContestEntry, type JobResult, type JobStatus, type JobView, type ServiceView } from "../../../../vendor/agenc-wallet/types.js";
+import { nothingSent } from "../background/asks.js";
+import { BotFailure, NoAnswer, sleptIn, TOOL_MS, type Amount, type Ask, type AskEnd, type AskKind, type BotContext, type OrderEvent, type OwnerRun, type Pace, type ToolAnswer, type ToolCall } from "../contract.js";
 import { shortId } from "../ids.js";
-import { amountOf, networkCost, sol, sum, sumWords, words as amountText } from "../money.js";
+import { amountOf, shortSol, networkCost, sol, sum, sumWords, words as amountText } from "../money.js";
 import { privateFolder } from "../paths.js";
-import { offerRoutine } from "../routine.js";
+import { AS_IT_STANDS, paidBy, receiptOf, rowsOf } from "../receipt.js";
+import { inRun, offerRoutine } from "../routine.js";
 import { noHolds } from "../store/asks.js";
 import { writeWhole } from "../store/lines.js";
-import { asked, howToAnswer, inChat, moneyComesIn, others, OTHERS_WORDS, plain, quoted, TO_DECIDE, when } from "../words.js";
-import { ENDED, OrderBook, OUT, operationOf, tryKey, wishDigest, type Order, type OrderState, type Step, type Try } from "./orders.js";
+import { asked, howToAnswer, inChat, moneyComesIn, others, OTHERS_WORDS, plain, quoted, RUN_ONLY_THERE, TO_DECIDE, waitFor, when } from "../words.js";
+import { runDelivery } from "../work/rooms.js";
+import { contestStep, deliveriesOf, leftToDo, waits } from "./contest.js";
+import { digestOf, ENDED, isContest, OrderBook, OUT, operationOf, tryKey, wishDigest, type Choice, type Order, type OrderState, type Step, type Try } from "./orders.js";
 import { ours } from "./said.js";
-import { allows, checkHire, checkPost, hireWords, type Checked, type HireInput, type HireWish, type PostInput, type Wish } from "./wish.js";
+import { allows, checkHire, checkPost, hireWords, type Checked, type HireInput, type HireWish, type PostInput, type PostWish, type Wish } from "./wish.js";
 
 export type OrderInput = ({ action: "post" } & PostInput | { action: "hire"; service?: string | undefined } & HireInput)
   & { operation_id?: string | undefined; reason?: string | undefined };
@@ -41,6 +45,9 @@ const SENDS_BACK = 5 * MINUTE;
 const STILL_PAID = 3 * HOUR;
 /** What the wallet service says while a refund waits for its fee. It has no field for it. */
 const REFUND_WAITS = /^Add (\d[\d.]* SOL) to .+ for the refund fee/;
+const NOT_YET_BACK = "The money cannot come back yet.";
+/** Money that comes back by itself is there within a minute or two of the look that says so. After this long the person hears that it is not. */
+const LATE_MS = 10 * MINUTE;
 /** A hire keeps its deposits an hour for a rating. A total that is not known after a day is not waited for any more. */
 const COUNTS_FOR = 24 * HOUR;
 /** The transaction that brought money back is looked for this long. When somebody else sent it, the network does not always name it. */
@@ -50,6 +57,8 @@ const UNPRICED = "No highest price was given, and market_find did not show this 
 const STILL_LOOKING = "AgenC still looks on the marketplace for orders its records do not have. Ask again in a few minutes.";
 /** One part of a long delivery: as much as a chat can take in at once. */
 const PART = 12_000;
+/** How long the bot waits for an order in its turn, in calls of this length, and how often each of them looks at the marketplace. */
+const WAIT_MS = 5 * MINUTE, WAIT_CALL_MS = 40_000, WAIT_LOOK_MS = 10_000;
 
 const FROM_JOB: Readonly<Record<JobStatus, OrderState>> = {
   needs_approval: "asked", declined: "declined", starting: "sending", waiting: "placed", working: "taken", delivered: "delivered",
@@ -59,6 +68,8 @@ const FROM_JOB: Readonly<Record<JobStatus, OrderState>> = {
 const UNSENT: ReadonlySet<OrderState> = new Set<OrderState>(["asked", "declined", "expired", "failed"]);
 /** The wallet refused before it signed anything. After any other error the step may still land. */
 const SURE: ReadonlySet<string> = new Set(["NOT_ALLOWED", "BAD_REQUEST", "NOT_FOUND", "NOT_ENOUGH_MONEY", "NOT_AVAILABLE", "PRICE_CHANGED", "APPROVAL_REQUIRED"]);
+/** Where a delivery to a contest stands. */
+const ENTRY_STATE: Readonly<Record<ContestEntry["status"], string>> = { submitted: "can be chosen", rejected: "turned down", winner: "has the prize", released: "got a share", closed: "over" };
 const SAID: ReadonlySet<OrderState> = new Set<OrderState>(["placed", "taken", "delivered", "paid", "changes", "turned_down", "disputed", "refunded", "cancelled", "failed"]);
 /** Asks that only make sense while a delivery waits for its buyer. */
 export const REVIEW_ASKS = ["pay", "changes", "turn_down"] as const satisfies readonly AskKind[];
@@ -71,7 +82,6 @@ type StepState = "begun" | "done" | "unknown" | "failed";
 /** The wallet has given no figures yet, so nobody knows whether it needs a yes. */
 const unread = (order: Order): boolean => order.state === "sending" && order.why === undefined && !order.tries.at(-1)?.job;
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
-export const digestOf = (...parts: unknown[]): string => sha256(JSON.stringify(parts));
 const code = (error: unknown): string | null => error instanceof WalletClientError ? error.code : null;
 const pause = (ms: number): Promise<void> => new Promise<void>(resolve => { setTimeout(resolve, ms).unref(); });
 /** "Dec 23, 14:05 UTC, in 23 hours". A time that is over stands alone. */
@@ -110,16 +120,25 @@ function changedSince(seen: SeenService | undefined, wish: HireWish): string | n
 const refused = (failed: BotFailure, data?: Record<string, unknown>): ToolAnswer =>
   ({ ok: false, error: failed.error, message: failed.message, again: failed.again, ...((data ?? failed.data) && { data: { ...failed.data, ...data } }) });
 
-/** Digest of what the owner decides on. Times and rates are left out, so the same thing looks the same tomorrow. */
-export const orderPrint = (order: Order, approval: ApprovalView): string =>
-  digestOf(order.digest, approval.price.units ?? approval.price.lamports, approval.service?.listingVersion ?? null, approval.marketFee?.bps ?? null,
-    approval.fees.lamports, approval.refundableDeposit?.lamports ?? null);
+/**
+ * Digest of what the owner decides on. Times and rates are left out, so the same thing looks the same tomorrow. In the chat what
+ * the network takes is compared as a sum (background/chat.ts), and a service that was off offer in the meantime is still the same
+ * one, although its listing has another version. What it says stands in the wish, and the wallet service orders no other.
+ */
+export const orderPrint = (order: Order, { price, service, terms, marketFee, fees, refundableDeposit }: ApprovalView): string => {
+  const units = price.units ?? price.lamports, share = marketFee?.bps ?? null;
+  return inChat() ? digestOf(order.digest, units, share, terms?.hire?.operatorFeeBps ?? null)
+    : digestOf(order.digest, units, service?.listingVersion ?? null, share, fees.lamports, refundableDeposit?.lamports ?? null);
+};
 /** `again` makes it another request than one with the same words that got a no before. */
 export const reviewPrint = (order: Order, kind: ReviewKind, reason: string, again = 0): string => digestOf(kind, order.id, order.payBy ?? null, reason, again);
 /** What the network wants every account to keep. It cannot be read here, so this is the most it can be today. On mainnet it is 329,600 now. */
 const STAYS = 890_880n;
 /** Beside its costs an order needs that and the 200,000 lamports the wallet service keeps aside for its fees. A decision needs only what stays. */
 export const FOR_AN_ORDER = 200_000n + STAYS, FOR_A_DECISION = STAYS;
+/** A person types it on a phone, and the network's costs move a little. A USDC stays exact. */
+export const moreSol = (missing: bigint): Amount => ({ asset: "SOL", units: ((missing + 999_999n) / 1_000_000n * 1_000_000n).toString() });
+export const needsMore = (amount: Amount): string => `We estimate the bot needs ${amountText(amount)} more.`;
 /** The most that leaves the bot's wallet. The wallet's total is in SOL and holds the price when that is in SOL too. */
 export function costsOf(approval: ApprovalView): Amount[] {
   const price = amountOf(approval.price), total = sol(approval.total?.lamports ?? approval.deposits.lamports);
@@ -134,8 +153,12 @@ function sentBack(notice: string): string {
 }
 /** What the owner can do with a delivery that is there. */
 const toDecide = ({ final }: Order): string => `Read it, then pay${final ? " or turn it down" : ", ask for changes or turn it down"}.`;
+/** After changes it is another version of the same order. */
+const named = ({ wish, again }: Order): string => again ? `The new version of ${quoted(wish.title)}` : quoted(wish.title);
+/** The one question that follows when a seller gave an order back. Nobody else can take that one. */
+const getBack = ({ id }: Order): string => `Ask the person: Shall I get them back? After a yes call market_buy with action cancel and order ${id} at once, without another question.`;
 /** The public page of a posted job. A hire has none. */
-const pageOf = (order: Order): string | null => order.task && order.wish.kind === "post" ? `https://agenc.ag/tasks/${order.task}` : null;
+export const pageOf = (order: Order): string | null => order.task && order.wish.kind === "post" ? `https://agenc.ag/tasks/${order.task}` : null;
 /** Where an order is on the marketplace, for whoever has to find it there. */
 export function placeOf(order: Order): { task?: string; link?: string; worker?: string } {
   const link = pageOf(order);
@@ -161,8 +184,12 @@ export class Desk {
   #stopListening: () => void = () => {};
   /** The wallet named a purchase this book does not know. */
   #stranger = false;
+  /** Contests as they were when they were read whole last, and which of their two ends was over then. The wallet's list has none of their deliveries. */
+  readonly #read = new Map<string, string>();
   /** Orders whose answer is being written: what becomes of them now stands in that answer. */
   readonly #answering = new Set<string>();
+  /** Orders the bot waits for in its turn: since when, and its last call. */
+  readonly #waited = new Map<string, { since: number; at: number }>();
 
   constructor(ctx: BotContext) {
     this.ctx = ctx;
@@ -218,6 +245,7 @@ export class Desk {
   async #went(order: Order, { what, at, payBy }: Step): Promise<boolean | null> {
     if (what === "hire" || what === "post") return !UNSENT.has(order.state);
     if (what === "cancel") return order.state === "cancelled" || order.state === "refunded" || (order.state === "placed" && this.ctx.now() - at < CANNOT_LAND ? null : false);
+    if (order.choosing) return null;
     if (order.state !== "delivered" || order.payBy !== payBy) return true;
     const seen = await this.reviewed(order, what).catch(error => code(error) === "NOT_FOUND" ? null : "open" as const);
     return seen === "open" ? null : seen !== null;
@@ -278,6 +306,8 @@ export class Desk {
     if (!checked) throw failed;
     if (!checked.ok) return { ok: false, error: "bad_input", message: checked.problems.join(" "), again: "now",
       data: { problems: checked.problems, ...(checked.missing && { missing: others({ fields: checked.missing }) }) } };
+    // Every step of it after the question is taken with the passphrase, so AgenC has to keep that itself.
+    if (checked.wish.kind === "post" && checked.wish.entries && !ctx.chat) throw new BotFailure("failed", "A contest needs a wallet that is decided about in the chat.", "never");
     const digest = wishDigest(checked.wish);
     const last = book.found(checked.wish) ?? book.same(digest);
     const again = named ? book.get(shortId("order", named)) : last && !ENDED.has(last.state) ? last : undefined;
@@ -306,7 +336,7 @@ export class Desk {
     // A quote waits for money too. Better to hear that now than when the owner has said yes.
     const lacks = made.state === "asked" ? await this.lacks(made.tries.at(-1)?.costs ?? [], FOR_AN_ORDER) : null;
     const answer = this.#answer(made, [...(lacks ? [`${lacks} ${moneyComesIn()}`] : []), ...(made.unpriced ? [UNPRICED] : []), ...checked.notes]);
-    return answer.ok && OUT.has(made.state) ? { ...answer, text: answer.text + offerRoutine(ctx, call.session, "whether somebody delivered") } : answer;
+    return answer.ok && OUT.has(made.state) && !inRun(ctx, call.session) ? { ...answer, text: `${answer.text} ${waitFor(made.id)}` } : answer;
   }
 
   async #service(id: string | undefined): Promise<ServiceView> {
@@ -341,8 +371,10 @@ export class Desk {
       agentId, request: wish.brief, reviewWindowSecs: wish.reviewSecs, acceptance: wish.checks, idempotencyKey: last.key,
       outputs: { requiredFiles: wish.files, allowTextOnly: wish.files.length === 0 }, ...(onlyQuote && { askOwner: true as const }),
     };
-    if (wish.kind === "post") return wallet.call("market.post", { ...shared, deadline: last.deadline,
-      reward: wish.price.asset === "USDC" ? { mint: USDC_MINT, decimals: 6, units: wish.price.units } : { lamports: wish.price.units } });
+    if (wish.kind === "post") {
+      const post = { ...shared, deadline: last.deadline, reward: wish.price.asset === "USDC" ? { mint: USDC_MINT, decimals: 6, units: wish.price.units } : { lamports: wish.price.units } };
+      return wish.entries ? wallet.call("market.postContest", { ...post, contestEntries: wish.entries }) : wallet.call("market.post", post);
+    }
     return wallet.call("market.hire", { ...shared, listing: wish.service, expectedPriceLamports: wish.price.units, expectedSpecHash: wish.specHash, seen: seenAs(wish),
       ...(wish.price.asset === "USDC" && { expectedMint: USDC_MINT }) });
   }
@@ -482,16 +514,25 @@ export class Desk {
     let state: OrderState = job.status === "in_review" && job.turnDown?.disputed ? "disputed"
       : job.status === "refunded" && order.cancelled ? "cancelled" : FROM_JOB[job.status];
     // Its first sign can come before the end of the review time is known. It is told once, with that time.
-    if (state === "delivered" && job.autoApproveAt == null && order.state !== "delivered") state = "taken";
+    const contest = isContest(order), before = order.deliveries?.length ?? 0;
+    if (state === "delivered" && !contest && job.autoApproveAt == null && order.state !== "delivered") state = "taken";
     // Only a request for changes brings a delivered job back to work. When its answer got lost, this is all the wallet says of it.
-    if (state === "taken" && (order.state === "delivered" || order.state === "changes")) state = "changes";
+    if (state === "taken" && !contest && (order.state === "delivered" || order.state === "changes")) state = "changes";
+    if (contest) {
+      const came = (job.contestEntries ?? []).filter(({ id }) => !order.deliveries?.includes(id)).sort((a, b) => a.submittedAt - b.submittedAt || (a.id < b.id ? -1 : 1));
+      order.deliveries = [...order.deliveries ?? [], ...came.map(({ id }) => id)];
+      order.there = job.contestEntries?.filter(waits).length ?? 0;
+    }
     if (job.marketplaceDeadline) order.due = job.marketplaceDeadline * 1_000;
     if (job.task) order.task = job.task;
     if (job.parties?.workerWallet) order.worker = job.parties.workerWallet;
     else if (state === "placed") delete order.worker;
+    const back = state === "placed" && (job.givenBack ?? 0) > (order.givenBack ?? 0);
+    if (back) order.givenBack = job.givenBack!;
     order.feeBps = job.terms?.hire?.marketplaceFeeBps ?? order.feeBps;
     order.ruleBy = job.reviewEndsAt ?? undefined;
-    const payBy = job.status === "delivered" ? job.autoApproveAt ?? (order.state === "delivered" ? order.payBy : undefined) : undefined;
+    const unasked = state === "paid" && order.state !== "paid" && !contest ? this.#unasked(order) : undefined;
+    const payBy = job.status !== "delivered" ? undefined : contest ? job.terms?.contest && job.terms.contest.releaseAt * 1_000 : job.autoApproveAt ?? (order.state === "delivered" ? order.payBy : undefined);
     // A second delivery after changes: the same state with another end of its review time.
     const another = state === "delivered" && order.state === "delivered" && payBy !== undefined && payBy !== order.payBy;
     if (payBy !== order.payBy) {
@@ -499,16 +540,23 @@ export class Desk {
       order.payBy = payBy;
       for (const name of ["reminded", "readFor", "readTo", "refused", "short", "final"] as const) delete order[name];
     }
-    if (state === "delivered" && !job.canAskChanges) order.final = true;
+    if (state === "delivered" && !contest && !job.canAskChanges) order.final = true;
     const moved = state !== order.state || another;
     if (moved) delete order.why;
+    if (unasked) order.why = unasked;
+    if (moved && !ENDED.has(state)) { delete order.ends; delete order.late; }
+    if (job.timeOver) order.over = true;
+    else delete order.over;
+    if (state === "changes") order.again = true;
     if (job.error && (ENDED.has(state) || state === "sending")) order.why = ours(job.error);
     if (state === "changes" && job.requiredFileNotice) order.why = sentBack(job.requiredFileNotice);
     const short = REFUND_WAITS.exec(job.statusText ?? "")?.[1];
     if (short && !ENDED.has(state)) {
-      order.why = `The money cannot come back yet. The bot's wallet needs ${short} more for the network.`;
-      this.ctx.notices.add({ id: `refund-waits:${order.id}`, kind: "attention", text: `${quoted(order.wish.title)}: ${order.why} ${moneyComesIn()} Then the money comes back by itself.` });
-    } else if (order.why?.startsWith("The money cannot come back yet")) delete order.why;
+      order.why = `${NOT_YET_BACK} The bot's wallet needs ${short} more for the network.`;
+      this.#news(order, `refund-waits:${order.id}`, `${quoted(order.wish.title)}: ${order.why} ${moneyComesIn()} Then the money comes back by itself.`);
+      order.late = true;
+      delete order.ends;
+    } else if (order.why?.startsWith(NOT_YET_BACK)) delete order.why;
     if (state === "turned_down" && job.deliveryRead?.turnedDown) order.why = "Nothing could be read in this delivery, so AgenC turned it down.";
     if (moved && state === "delivered") {
       const files = this.#lacking(order, job);
@@ -516,8 +564,71 @@ export class Desk {
       if (files) order.short = { at: this.ctx.now(), files, ...(!job.canAskChanges && { last: true as const }) };
     }
     if (moved) this.#move(order, state);
-    else book.save(order);
+    // Each delivery to a contest is told, the first one with the state.
+    if (!moved && order.state === "delivered" && order.deliveries && order.deliveries.length > before) this.#news(order, `deliveries:${order.id}:${order.deliveries.length}`, this.say(order));
+    const shares = moved && state === "paid" ? job.contestEntries?.filter(({ status }) => status === "released").length : 0;
+    if (shares) this.#news(order, `shares:${order.id}`,
+      `Nobody chose a delivery for ${quoted(order.wish.title)} in time, so ${amountText(order.wish.price)} went ${shares === 1 ? "to the one" : `in equal shares to the ${shares}`} who delivered.`);
+    if (back) this.#news(order, `given-back:${order.id}:${order.givenBack}`, `${this.#tell(order)}${order.wish.kind === "hire" ? ` ${getBack(order)}` : ""}`);
+    if (!order.ends && !order.late) {
+      const over = this.#ranOut(order);
+      if (over) { this.#news(order, order.ends = `over:${order.id}:${order.step}`, over); order.endsAt = this.ctx.now(); }
+    } else if (this.#isLate(order)) {
+      order.late = true;
+      delete order.ends;
+      this.#news(order, `late:${order.id}:${order.step}`, this.#ranOut(order)!);
+    }
+    book.save(order);
     return order;
+  }
+
+  /** What somebody else did to an order, or the time. Only the newest waits for the chat: what nobody heard before that is over. Whoever calls this saves the order. */
+  #news(order: Order, id: string, text: string): void {
+    if (order.news !== undefined && order.news !== id) this.ctx.notices.drop(order.news);
+    order.news = id;
+    this.ctx.notices.add({ id, kind: "attention", text });
+  }
+
+  /**
+   * A time that is over ends an order by itself, a minute or a day later: the money comes back, or the delivery is paid. Null while it
+   * runs, and as long as the wallet service did not read what others did until then.
+   */
+  #ranOut({ state, over, late, wish, why }: Order): string | null {
+    const title = quoted(wish.title), price = amountText(wish.price);
+    const back = late ? `Your ${price} are not back yet. The marketplace still holds them. AgenC tries again by itself, and that takes a little SOL in the bot's wallet.` : `Your ${price} come back by themselves.`;
+    if (!over || why?.startsWith(NOT_YET_BACK)) return null;
+    switch (state) {
+      case "placed": return `${wish.kind === "hire" ? `The seller did not do ${title}` : `Nobody took ${title}`} in time. ${back}`;
+      case "taken": case "changes": return `${title} was not delivered in time. ${back}`;
+      case "delivered": return `The time to decide about ${title} is over, so ${price} are paid by themselves.`;
+      case "turned_down": return `Nobody disputed that ${title} was turned down. ${back}`;
+      case "disputed": return `The marketplace's reviewers did not decide about ${title} in time. ${back}`;
+      default: return null;
+    }
+  }
+  /** Said to come back by itself, and it did not. A payment by itself is no money of this person any more. */
+  #isLate(order: Order): boolean {
+    return order.ends !== undefined && order.state !== "delivered" && this.ctx.now() - order.endsAt! >= LATE_MS && this.#ranOut(order) !== null;
+  }
+  /** The newest of an order, for the answer that says it itself. Nobody gets the answer of a call that was given up, or in which the computer slept. There it stays for the next one. */
+  #along({ news }: Order, call: ToolCall): string | null {
+    return news === undefined || call.signal.aborted || sleptIn(call, this.ctx.now()) ? null : this.ctx.notices.drop(news);
+  }
+  /** Whether the person heard already how it ends. If not, nobody tells that any more: the end itself is told. */
+  #heard({ ends }: Order): boolean { return ends !== undefined && this.ctx.notices.drop(ends) === null; }
+
+  /** Behind the usual words of a payment that nobody said yes to. Null: the person heard of it when the time was over. */
+  whyPaid(job: string): string | null | undefined {
+    const order = this.book.all().find(({ tries }) => tries.some(last => last.job === job));
+    if (!order || isContest(order)) return undefined;
+    return this.#heard(order) ? null : order.state === "paid" ? order.why : this.#unasked(order);
+  }
+  /** Why an order is paid without a yes of this person, as it stands before the payment. */
+  #unasked({ id, state, sends, op, payBy }: Order): string | undefined {
+    if (state === "turned_down" || state === "disputed") return "The marketplace's reviewers decided for the worker.";
+    const said = op?.what === "pay" || Array.from({ length: sends }, (_, n) => `step:buy:${id}:${n + 1}:pay:done`).some(key => this.ctx.events.has(key));
+    // Paid while there was still time: the yes came from another computer with this wallet.
+    return said || (payBy && this.ctx.now() < payBy) ? undefined : "Nobody decided about the delivery in time.";
   }
 
   /**
@@ -544,26 +655,26 @@ export class Desk {
       ctx.events.add(key, { type: "order", order: order.id, kind: wish.kind, state: state as OrderEvent["state"], amount: wish.price,
         ...(ENDED.has(state) && order.why && { reason: order.why }) });
       // An order without a key of ours was found, not placed. Its first word says so and what to do, whatever its state is.
-      if (order.step === 0 && order.tries.at(-1)?.key === "") ctx.notices.add({ id: `found:${order.id}`, kind: "attention", text: this.#found(order) });
+      if (order.step === 0 && order.tries.at(-1)?.key === "") this.#news(order, `found:${order.id}`, this.#found(order));
       else if (state === "disputed" || (state === "delivered" ? !order.short || order.short.last : (state === "changes" || state === "turned_down") && order.why))
-        ctx.notices.add({ id: key, kind: "attention", text: this.say(order) });
+        this.#news(order, key, this.#came(order));
       // The chat heard that it is on its way. An owner whose yes it was hears it as the end of that request.
       if (state === "failed" && !this.#answering.has(order.id) && this.#deciding === null && !["approved", "unknown"].includes(ctx.asks.find(wish.kind, order.id)?.state ?? ""))
-        ctx.notices.add({ id: key, kind: "attention", text: `${this.#tell(order)} Order it again if it is still wanted.` });
-      // The background part says a payment once it is final. What came back is said here, under the same rule.
+        this.#news(order, key, `${this.#tell(order)} Order it again if it is still wanted.`);
+      // The background part says a payment once it is final. What came back is said here.
       if (state === "paid" || state === "refunded" || state === "cancelled") order.receipt = "open";
     }
     order.step = step;
     book.save(order);
     if (state !== "asked") this.#closeAsk(order.wish.kind, order.id, "It does not wait any more.");
-    if (state === "delivered" && (!order.short || order.short.last)) this.#reviewWaits(order.id);
+    if (state === "delivered" && !isContest(order) && (!order.short || order.short.last)) this.#reviewWaits(order.id);
   }
 
   /** The wallet could not send it back after all: now it is up to the owner like every delivery. */
   #tooShort(order: Order): void {
     if (order.state !== "delivered" || !order.short || order.short.last || this.ctx.now() - order.short.at < SENDS_BACK) return;
-    this.ctx.notices.add({ id: `short:${order.id}:${order.payBy}`, kind: "attention",
-      text: `${quoted(order.wish.title)} was delivered without ${order.short.files}. AgenC could not send it back by itself yet. Turn it down, or ask for changes. ${this.payLine(order)}` });
+    this.#news(order, `short:${order.id}:${order.payBy}`,
+      `${quoted(order.wish.title)} was delivered without ${order.short.files}. AgenC could not send it back by itself yet. Turn it down, or ask for changes. ${this.payLine(order)}`);
     order.short.last = true;
     this.book.save(order);
     this.#reviewWaits(order.id);
@@ -673,15 +784,15 @@ export class Desk {
     const known = new Set(orders.flatMap(order => order.tries.map(last => last.job)));
     for (const job of jobs) {
       const state = FROM_JOB[job.status];
-      if (known.has(job.id) || job.terms?.contest || ENDED.has(state) || state === "asked" || state === "sending") continue;
+      if (known.has(job.id) || (job.terms?.contest && !ctx.chat) || ENDED.has(state) || state === "asked" || state === "sending") continue;
       const terms = { price: amountOf(job.price), deliverSecs: 0, reviewSecs: job.terms?.reviewWindowSecs ?? 86_400, checks: job.acceptance, files: [] };
       const title = job.title || (job.task ? `job ${brief(job.task)}` : "an order");
       const wish: Wish = job.kind === "hire" ? { kind: "hire", title, brief: job.request, service: job.listing ?? "", specHash: "", ...terms }
-        : { kind: "post", title, brief: job.request, ...terms };
+        : { kind: "post", title, brief: job.request, ...terms, ...(job.terms?.contest && { entries: job.terms.contest.maxEntries, reviewSecs: job.terms.contest.releaseAt - job.terms.deadline }) };
       const order: Order = { id: shortId("order", job.id), operation: job.id, digest: wishDigest(wish), by: "", calls: [], reason: "", createdAt: job.createdAt, wish,
         tries: [{ key: "", deadline: 0, at: job.createdAt, job: job.id }], sends: 0, step: 0, state: "sending", since: ctx.now() };
       // Two looks can find it at the same moment. The second one must not write over what became of it since the first.
-      await ctx.alone(`order:${order.id}`, async () => { if (!book.get(order.id)) this.see(order, job); });
+      await ctx.alone(`order:${order.id}`, async () => { if (!book.get(order.id)) this.see(order, isContest(order) ? await this.job(order) : job); });
     }
   }
 
@@ -691,26 +802,56 @@ export class Desk {
     const now = ({ placed: "Nobody took it yet. Wait for somebody, or cancel it and the money comes back.", taken: `Somebody works on it.${due} Nothing to do now.`,
       delivered: `It was delivered. ${toDecide(order)} ${this.payLine(order)}`, changes: `Changes were asked for.${due} Nothing to do now.`,
       turned_down: "It was turned down. The money comes back if the worker does not dispute it.", disputed: "The worker disputes that it was turned down. The marketplace's reviewers decide." } as Partial<Record<OrderState, string>>)[order.state];
-    return `Found an order of this wallet on the marketplace: ${quoted(order.wish.title)}, ${amountText(order.wish.price)} held. ${now ?? this.#tell(order)}`;
+    return `Found an order of this wallet on the marketplace: ${quoted(order.wish.title)}, ${amountText(order.wish.price)} held. ${isContest(order) ? this.#tell(order) : now ?? this.#tell(order)}`;
   }
 
   /** One order, looked at now. */
-  look(id: string): Promise<Order> {
+  async look(id: string): Promise<Order> { return (await this.lookAt(id)).order; }
+  /** `job`: what the wallet service said of it in this very look. Left out where nothing was asked, and where a step of its own ends with it: that step is not in it. */
+  lookAt(id: string): Promise<{ order: Order; job?: JobView }> {
     return this.turn(id, async order => {
-      const job = order.tries.at(-1)?.job;
+      let job: JobView | undefined;
       if (order.state === "sending") order = await this.#recover(order);
-      else if (!ENDED.has(order.state) && job) order = this.see(order, await this.job(order));
+      else if (!ENDED.has(order.state) && order.tries.at(-1)?.job) order = this.see(order, job = await this.#jobNow(order));
+      if (order.op) job = undefined;
       order = await this.#endStep(order);
       if (order.state === "asked") await this.#waiting(order);
       if (order.receipt === "open") await this.#close(order);
-      return this.order(id);
+      return { order: this.order(id), ...(job && { job }) };
     });
   }
 
   /** Those that somebody has in work first. The marketplace may be asked about three orders for one answer, not about twenty. */
-  async news(): Promise<void> {
-    const out = this.book.open().filter(order => OUT.has(order.state)).sort((a, b) => Number(a.state === "placed") - Number(b.state === "placed"));
-    await Promise.all(out.slice(0, 3).map(order => this.look(order.id).catch(error => this.ctx.log(`order ${order.id}: ${error instanceof Error ? error.message : "look failed"}`))));
+  async news(): Promise<boolean> {
+    // To a contest others can still deliver while the first ones wait there. A turn-down can be disputed, and the time to decide can be over.
+    // How it ends when a time is over was told, and the rest comes by itself, as long as it does.
+    const theirs = (order: Order) => {
+      const { state, there, payBy, ends } = order;
+      return !(ends && !this.ctx.notices.unsaid(ends) && !this.#isLate(order)) &&
+        (OUT.has(state) || state === "turned_down" || state === "disputed" || (state === "delivered" && (!!there || this.ctx.now() > payBy!)));
+    };
+    const out = this.book.open().filter(theirs).sort((a, b) => Number(a.state === "placed") - Number(b.state === "placed"));
+    const unread = (await Promise.all(out.slice(0, 3).map(order => this.look(order.id).then(() => false, error => { this.ctx.log(`order ${order.id}: ${error instanceof Error ? error.message : "look failed"}`); return true; })))).includes(true);
+    if (unread) throw new NoAnswer("What became of an order is not read yet.");
+    return out.length > 0;
+  }
+
+  /**
+   * The same for a look. When the time of an order is over the wallet service brings the money back by itself, and a look at that order
+   * would wait for the whole of it. Its list says before that how it stands.
+   */
+  #jobNow(order: Order): Promise<JobView> {
+    const { wallet, agentId, onWallet } = this.ctx, id = order.tries.at(-1)!.job!;
+    let stop = (): void => {};
+    const over = new Promise<JobView>(resolve => {
+      const known = () => void wallet.call("jobs.list", { agentId, role: "buying", limit: 200 }).then(({ jobs }) => {
+        const row = jobs.find(job => job.id === id);
+        if (row?.timeOver && row.status !== "delivered") resolve(row);
+      }).catch(() => { /* the look itself answers */ });
+      stop = onWallet(event => { if (event.type === "job" && event.jobId === id) known(); });
+      known();
+    });
+    return Promise.race([this.job(order), over]).finally(stop);
   }
 
   job(order: Order): Promise<JobView> {
@@ -744,10 +885,11 @@ export class Desk {
       try {
         await this.turn(id, async order => {
           // A chat can have looked at this order since the list was read. Then the list is the older of the two.
-          const job = (this.#seen.get(order.id) ?? 0) > asked ? undefined : rows.get(order.tries.at(-1)?.job ?? "");
+          const row = rows.get(order.tries.at(-1)?.job ?? ""), job = (this.#seen.get(order.id) ?? 0) > asked ? undefined : row;
           if (order.state === "sending") {
             if (now || ctx.now() >= (this.#later.get(order.id)?.at ?? 0)) order = await this.#recover(order);
-          } else if (job && !ENDED.has(order.state)) order = this.see(order, job);
+          } else if (isContest(order)) order = await this.#tend(order, row);
+          else if (job && !ENDED.has(order.state)) order = this.see(order, job);
           order = await this.#endStep(order);
           if (order.state === "asked") await this.#waiting(order);
           if (order.receipt === "open") await this.#close(order);
@@ -757,6 +899,30 @@ export class Desk {
         });
       } catch (error) { ctx.log(`order ${id}: ${error instanceof Error ? error.message : "look failed"}`); }
     }
+  }
+
+  /** A contest that changed: what came is read, and what needs nobody's word is done (contest.ts). A look of the chat at it does only the first. */
+  async #tend(order: Order, row: JobView | undefined): Promise<Order> {
+    const { ctx } = this;
+    // That a time is over changes nothing in the wallet's records.
+    const markOf = ({ updatedAt }: JobView) => `${updatedAt} ${[order.due, order.payBy].filter(ms => ms && ms + MINUTE < ctx.now()).length}`;
+    if (!row || order.state === "asked" || this.#read.get(order.id) === markOf(row) || ctx.now() < (this.#later.get(order.id)?.at ?? 0)) return order;
+    let job = await this.job(order);
+    const note = () => { if (!ENDED.has(order.state)) order = this.see(order, job); };
+    note();
+    try {
+      for (let next; ctx.chat && !order.choosing && (next = leftToDo(job, ctx.now())); note()) ({ job } = await contestStep(this, order, next.action, next.entry, ctx.chat.run));
+    } catch (error) {
+      this.#putOff(order);
+      if (code(error) === "NOT_ENOUGH_MONEY") {
+        this.#news(order, `contest-waits:${order.id}`,
+          `${quoted(order.wish.title)} cannot come to its end yet: the bot's wallet has too little SOL for the network. 0.005 SOL is enough. ${moneyComesIn()} Then it goes on by itself.`);
+        this.book.save(order);
+      }
+      throw error;
+    }
+    this.#read.set(order.id, markOf(job));
+    return order;
   }
 
   /** An order waits as long as its ask does. One that ended without a decision, or got lost, is opened again. */
@@ -775,10 +941,11 @@ export class Desk {
     if (order.state !== "delivered" || !order.payBy || (order.short && !order.short.last)) return;
     const left = order.payBy - ctx.now(), whole = order.wish.reviewSecs * 1_000;
     if (order.refused) return this.#stillPaid(order, left);
-    const mark = left <= 0 ? 0 : left <= Math.min(whole / 12, 30 * MINUTE) ? 2 : left <= Math.min(whole / 4, STILL_PAID) ? 1 : 0;
+    // To a contest nobody else can come once the time to deliver is over. That is said before the other two.
+    const mark = left <= 0 ? 0 : left <= Math.min(whole / 12, 30 * MINUTE) ? 2 : left <= Math.min(whole / 4, STILL_PAID) ? 1 : isContest(order) && left <= whole ? 0.5 : 0;
     if (mark <= (order.reminded ?? 0)) return;
-    ctx.notices.add({ id: `remind:${order.id}:${order.payBy}:${mark}`, kind: "attention",
-      text: `${quoted(order.wish.title)} still waits for a decision. ${this.#pending(order)}${this.payLine(order)}` });
+    this.#news(order, `remind:${order.id}:${order.payBy}:${mark}`, isContest(order) ? `The person has not chosen yet: ${this.say(order)}`
+      : inChat() && order.readFor !== order.payBy ? this.#came(order) : `${quoted(order.wish.title)} still waits for a decision. ${this.#pending(order)}${this.payLine(order)}`);
     order.reminded = mark;
     book.save(order);
   }
@@ -787,8 +954,7 @@ export class Desk {
   #stillPaid(order: Order, left: number): void {
     if (!order.refused || order.refused.told || left <= 0 || left > STILL_PAID) return;
     const title = quoted(order.wish.title), still = `It is still paid by itself on ${whenIn(order.payBy!, this.ctx.now())}.`;
-    this.ctx.notices.add({ id: `refused:${order.id}:${order.payBy}`, kind: "attention",
-      text: `You said no to paying ${title}. ${still} ${this.#pending(order).trim() || `Tell me: turn it down${order.final ? "" : ", or ask for changes"}.`}` });
+    this.#news(order, `refused:${order.id}:${order.payBy}`, `You said no to paying ${title}. ${still} ${this.#pending(order).trim() || `Tell me: turn it down${order.final ? "" : ", or ask for changes"}.`}`);
     order.refused.told = true;
     this.book.save(order);
   }
@@ -810,17 +976,23 @@ export class Desk {
     if (order.state !== "paid") {
       const signatures = ((await this.#find(order))?.receipt?.signatures ?? {}) as Record<string, string | undefined>;
       const signature = signatures.cancel ?? signatures.settle ?? own.find(row => row.kind === "refund" || row.usdcMovements?.some(leg => leg.kind === "refund"))?.signature;
-      if (signature && (await ctx.finality(signature)).state !== "finalized") return;
       // Each look asks the network for every transaction of the task, so it is not repeated for ever.
       if (!signature && ctx.now() - order.since < NAMED_WITHIN) return this.#putOff(order);
       const legs = own.filter(row => row.signature === signature).flatMap(row => row.usdcMovements ?? []).filter(leg => leg.recipient === ctx.bot);
       // Whoever took the job and did not deliver loses the deposit to the buyer.
       const award = sum(legs.filter(leg => leg.kind === "deposit award").map(leg => amountOf(leg.amount)));
-      const held = legs.some(leg => leg.kind === "refund" && leg.deferred);
-      ctx.notices.add({ id: `back:${signature ?? order.id}`, kind: "attention", text: [
-        held ? `Money back: ${amountText(order.wish.price)} for ${quoted(order.wish.title)} belongs to the bot's wallet again, but the marketplace still holds it. This version of AgenC cannot collect it yet. It is not lost.`
-          : `Money back: ${amountText(order.wish.price)} for ${quoted(order.wish.title)} is in the bot's wallet again.${signature ? " It is final." : ""}`,
-        award.length > 0 ? `The bot's wallet also got ${sumWords(award)}, the deposit of the worker who did not deliver.` : "", order.why].filter(Boolean).join(" ") });
+      const held = legs.some(leg => leg.kind === "refund" && leg.deferred), { title } = order.wish, amount = amountText(order.wish.price), heard = this.#heard(order);
+      // It is called final only when it is. The wallet service sent it, or read it on the marketplace.
+      const final = !held && !heard && !!signature && (await ctx.finality(signature)).state === "finalized";
+      const text = [
+        // The question about it stands in the status (owner/owed.ts).
+        held ? `Money back: ${amount} for ${quoted(title)} belongs to the bot's wallet again, but it could not be paid in. It waits at the marketplace, and one yes brings it in.`
+          : `Money back: ${amount} for ${quoted(title)} is in the bot's wallet again.${final ? " It is final." : ""}`,
+        award.length > 0 ? `The bot's wallet also got ${sumWords(award)}, the deposit of the worker who did not deliver.` : "",
+        // Whoever heard before that it comes back by itself gets its receipt now, and the reason not once more.
+        heard ? "" : order.why].filter(Boolean).join(" ");
+      this.#news(order, `back:${signature ?? order.id}`, held || !signature ? text
+        : [text, receiptOf({ way: "Back", title, amount, signature, at: own.find(row => row.signature === signature)?.at ?? null, final, rows: own, bot: ctx.bot }), AS_IT_STANDS].join("\n"));
     }
     this.#later.delete(order.id);
     order.receipt = "done";
@@ -853,33 +1025,40 @@ export class Desk {
    * The whole delivery, only when its bytes are the ones recorded on the chain. The wallet checks that and says so.
    * For a delivery that is one text, the check is made once more here on exactly what is handed on.
    */
-  async delivery(order: Order, job: JobView): Promise<JobResult> {
+  async delivery(order: Order, job: JobView, entryId?: string): Promise<JobResult> {
     if (job.deliveryUnread) throw new BotFailure("failed", DELIVERY_UNREAD_WORDS[job.deliveryUnread], job.deliveryUnread === "unreachable" ? "later" : "never");
-    const { result } = await this.ctx.wallet.call("jobs.delivery", { jobId: job.id }).catch(error => { throw failure(error); });
+    const { result } = await this.ctx.wallet.call("jobs.delivery", { jobId: job.id, ...(entryId && { entryId }) }).catch(error => { throw failure(error); });
     if (!result.verified || !result.hash || result.textTruncated || (result.text !== null && result.files.length === 0 && sha256(result.text) !== result.hash))
       throw new BotFailure("failed", DELIVERY_UNREAD_WORDS.mismatch);
     return result;
   }
 
-  /** Files of a stranger lie in a folder of their own, are never opened from here and never may run. What was unpacked there before can hold links: none is followed. */
-  async #files(order: Order, job: JobView, files: readonly DeliveryFile[]): Promise<Record<string, unknown>[]> {
-    const folder = join(this.ctx.paths.home, "orders", order.id);
+  /** Files of a stranger lie in a folder of their own, are never opened from here and run only in the closed room (work/rooms.ts). What was unpacked there before can hold links: none is followed. */
+  async #files(order: Order, job: JobView, files: readonly DeliveryFile[], folder = order.id): Promise<Record<string, unknown>[]> {
     const saved: Record<string, unknown>[] = [];
+    // Also when only a text came: that can be a program too, and the room opens for what was delivered.
+    try { this.#folder(folder); } catch (error) { this.ctx.log(`order ${order.id}: folder: ${(error as Error).message}`); }
     for (const { name, type, bytes, sha256: hash } of files) {
       let path: string | null = null;
       if (deliveryFileType(name) !== null) try {
         const { file } = await this.ctx.reader.call("jobs.file", { jobId: job.id, sha256: hash });
         const body = Buffer.from(file.base64, "base64");
-        if (sha256(body) === hash) {
-          privateFolder(dirname(folder));
-          privateFolder(folder);
-          writeWhole(join(folder, name), body);
-          path = join(folder, name);
-        }
+        if (sha256(body) === hash) path = this.#keep(folder, name, body);
       } catch (error) { this.ctx.log(`order ${order.id}: file: ${error instanceof Error ? error.message : "not read"}`); }
       saved.push({ name: plain(name, 64), type, bytes, path });
     }
     return saved;
+  }
+
+  #folder(name: string): string {
+    const place = join(this.ctx.paths.home, "orders", name);
+    privateFolder(dirname(place));
+    return privateFolder(place);
+  }
+  #keep(folder: string, name: string, body: string | Uint8Array): string {
+    const path = join(this.#folder(folder), name);
+    writeWhole(path, body);
+    return path;
   }
 
   // ------------------------------------------------------------ settling, from the chat
@@ -925,7 +1104,20 @@ export class Desk {
       job = known;
     }
     step("done");
-    return this.see(order, job);
+    return this.paid(this.see(order, job), job);
+  }
+
+  /**
+   * A payment that a yes or the limits just made: its receipt goes out with this very answer, or with the next one when nobody gets
+   * this. The background part, which waits until the network calls it final, finds it told then.
+   */
+  async paid(order: Order, job: JobView): Promise<Order> {
+    const { ctx } = this, signature = order.state === "paid" ? paidBy(job) : null, { title } = order.wish, amount = amountText(order.wish.price);
+    if (signature === null) return order;
+    const rows = await rowsOf(ctx, job), at = rows.find(row => row.signature === signature)?.at ?? null;
+    ctx.notices.add({ id: `spent:${signature}`, kind: "spent",
+      text: [`Payment sent: ${amount} for ${quoted(title)}.`, receiptOf({ way: "Paid", title, amount, signature, at, final: false, rows, bot: ctx.bot }), AS_IT_STANDS].join("\n") });
+    return order;
   }
 
   /** The wallet pays on the bot's word only for a delivery whose every byte the bot received. */
@@ -988,10 +1180,35 @@ export class Desk {
     return asked(ask, `${what} ${quoted(order.wish.title)} needs a yes.${instead} ${this.payLine(order)}`, this.data(order));
   }
 
+  /**
+   * As long as the bot is in its turn it waits for its order, as a seller waits for work. The answer comes as soon as somebody did
+   * something, and is the look at it. After some minutes it is over, so that nobody pays for a bot that waits for hours.
+   */
+  async wait(id: string, call: ToolCall): Promise<ToolAnswer> {
+    const { ctx } = this, end = Math.min(performance.now() + WAIT_CALL_MS, (call.until ?? Infinity) - 5_000), before = this.#waited.get(id);
+    const since = before && ctx.now() - before.at < 2 * MINUTE ? before.since : ctx.now();
+    for (;;) {
+      const { state, news } = await this.look(id).catch(() => this.order(id)), left = end - performance.now();
+      if (!OUT.has(state) || (news && ctx.notices.unsaid(news))) {
+        this.#waited.delete(id);
+        return this.read(id, undefined, call);
+      }
+      if (left <= 0 || call.signal.aborted || inRun(ctx, call.session)) break;
+      await pause(Math.min(left, WAIT_LOOK_MS));
+    }
+    const order = this.order(id), data = this.data(order);
+    if (ctx.now() - since < WAIT_MS && !inRun(ctx, call.session)) {
+      this.#waited.set(id, { since, at: ctx.now() });
+      return { ok: true, text: `Nothing new yet. Call market_buy with action wait and order ${id} once more now.`, data };
+    }
+    this.#waited.delete(id);
+    return { ok: true, text: `${this.say(order)} Do not wait any longer. Tell the person how it stands, and end your turn.${offerRoutine(ctx, call.session)}`, data };
+  }
+
   /** Back out of an order nobody works on yet. */
-  async cancel(id: string): Promise<ToolAnswer> {
+  async cancel(id: string, call: ToolCall): Promise<ToolAnswer> {
     await this.look(id);
-    return this.#answer(await this.turn(id, async order => {
+    const answer = this.#answer(await this.turn(id, async order => {
       if (order.state === "asked") {
         await this.withdraw(order);
         order.why = "It was called off before anything was sent.";
@@ -1000,11 +1217,16 @@ export class Desk {
         this.book.save(order);
         return order;
       }
-      if (order.state !== "placed") throw new BotFailure(ENDED.has(order.state) ? "gone" : "taken", `This cannot be cancelled now. ${this.say(order)}`);
+      if (ENDED.has(order.state)) throw new BotFailure("gone", `${this.say(order)} There is nothing to cancel any more.`);
+      if (order.state !== "placed") throw new BotFailure("taken", `This cannot be cancelled now. ${this.say(order)}`);
       order = await this.#free(order);
-      const job = await this.#refund(order);
-      return this.see(order, job);
+      order = this.see(order, await this.#refund(order));
+      // The money is back with this very step, so its answer says it.
+      if (order.receipt === "open") await this.#close(order).catch(error => this.ctx.log(`order ${id}: ${(error as Error)?.message}`));
+      return order;
     }), []);
+    const back = this.#along(this.order(id), call);
+    return answer.ok && back ? { ...answer, text: `${answer.text} ${back}` } : answer;
   }
 
   async #refund(order: Order): Promise<JobView> {
@@ -1014,7 +1236,7 @@ export class Desk {
     const step = this.#step("cancel", order);
     step("begun");
     try {
-      const { job } = await this.ctx.wallet.call("jobs.refund", { jobId });
+      const { job } = isContest(order) ? await contestStep(this, order, "cancel", "", this.ctx.chat!.run) : await this.ctx.wallet.call("jobs.refund", { jobId });
       step("done");
       return job;
     } catch (error) {
@@ -1063,9 +1285,7 @@ export class Desk {
       const has = { SOL: BigInt(agent.balance.lamports), USDC: BigInt(agent.usdcBalance?.units ?? agent.usdcBalance?.lamports ?? "0") };
       return costs.flatMap(({ asset, units }) => {
         const missing = BigInt(units) + (asset === "SOL" ? more : 0n) - has[asset];
-        if (missing <= 0n) return [];
-        // A person types it on a phone, and the network's costs move a little. A USDC stays exact.
-        return [{ asset, units: (asset === "SOL" ? (missing + 999_999n) / 1_000_000n * 1_000_000n : missing).toString() }];
+        return missing <= 0n ? [] : [asset === "SOL" ? moreSol(missing) : { asset, units: missing.toString() }];
       });
     };
     let missing = await read(false);
@@ -1078,7 +1298,7 @@ export class Desk {
     const short = exact.length ? `The bot's wallet lacks ${sumWords(exact)} for this.` : "";
     if (!extra) return short;
     const reserve = more === FOR_AN_ORDER ? " The network may require keeping up to 0.001 SOL." : "";
-    return `${short ? short + " " : ""}We estimate the bot needs ${amountText(extra)} more.${reserve}`;
+    return `${short ? short + " " : ""}${needsMore(extra)}${reserve}`;
   }
 
   /** The wallet's quote for an order that waits, made anew when the last one is about to run out. */
@@ -1201,9 +1421,77 @@ export class Desk {
         job = known;
       }
       step("done");
-      order = this.see(order, job);
+      order = await this.paid(this.see(order, job), job);
       return { state: "done", ...this.#said(order), ref: order.id };
     } finally { this.#deciding = null; }
+  }
+
+  /**
+   * Carries out a yes about a contest, one step after the other. Each is taken by what the job says now, so after a stop the rest
+   * of them goes on here with the same yes. A delivery that nobody spoke of stops it before the first step. One that comes
+   * after that is too late: somebody has the prize already, by the word of the person.
+   */
+  async choose(order: Order, choice: NonNullable<Order["choosing"]>, run: OwnerRun): Promise<AskEnd> {
+    if (!order.choosing) {
+      order = await this.#free(order);
+      order.choosing = choice;
+      this.#step(choice.winner ? "pay" : "turn_down", order)("begun");
+    }
+    const { winner, out } = choice, going = order.choosing, op = order.op!;
+    try {
+      let job = await this.job(order);
+      for (;;) {
+        const there = job.contestEntries?.filter(waits) ?? [], more = winner ? there.find(({ id }) => id !== winner && !out.includes(id)) : undefined;
+        const other = there.find(({ id }) => out.includes(id)) ?? more, won = there.find(({ id }) => id === winner);
+        if (job.status !== "delivered" || !(other ?? won)) break;
+        if (more && !going.begun) throw new BotFailure("changed", "Another delivery came in this moment. Nothing was sent.", "now");
+        const done = await contestStep(this, order, other ? "reject" : "winner", (other ?? won)!.id, (method, params) => {
+          going.begun = true;
+          this.book.save(order);
+          return run(method, params);
+        }, BigInt(going.most));
+        going.most = (BigInt(going.most) - done.cost).toString();
+        job = done.job;
+        this.see(order, job);
+      }
+      delete order.choosing;
+      this.#mark(order, op, "done");
+      const end = this.#chose(order, job, choice);
+      await this.paid(order, job);
+      return end;
+    } catch (error) {
+      if (going.begun && !nothingSent(error)) {
+        this.#mark(order, op, "unknown");
+        throw error;
+      }
+      delete order.choosing;
+      this.#mark(order, op, "failed");
+      const failed = failure(error);
+      // A part of it is done, so nobody may hear that nothing was sent.
+      if (going.begun && failed.error === "failed") return { state: "failed", outcome: `${failed.message} ${this.say(order)}`, ref: order.id };
+      throw failed;
+    }
+  }
+
+  /** What became of a yes about a contest whose answer got lost. When its first step went out the rest is done now. Else it is as if it never came: this can be hours later. */
+  async chosen(order: Order, choice: Choice): Promise<AskEnd | null> {
+    const { chat } = this.ctx, { choosing } = order;
+    if (!choosing?.begun || !chat) {
+      delete order.choosing;
+      if (order.op) this.#mark(order, order.op, "failed");
+      return this.#chose(order, await this.job(order), choice);
+    }
+    return this.choose(order, choosing, chat.run).catch((error: unknown) => {
+      this.ctx.log(`order ${order.id}: the rest of a choice: ${(error as Error)?.message}`);
+      return order.choosing ? null : { state: "failed" as const, outcome: `${failure(error).message} ${this.say(order)}`, ref: order.id };
+    });
+  }
+
+  #chose(order: Order, job: JobView, { winner, out }: Choice): AskEnd {
+    const state = (id: string) => job.contestEntries?.find(row => row.id === id)?.status, numbers = out.map(id => order.deliveries!.indexOf(id) + 1), ref = order.id;
+    this.see(order, job);
+    if (winner ? job.status !== "paid" || state(winner) === "released" : out.some(id => state(id) === "submitted")) return { state: "failed", outcome: `It did not go through. ${this.say(order)}`, ref };
+    return { state: "done", outcome: winner ? this.say(order) : `Delivery ${numbers.join(" and ")} of ${quoted(order.wish.title)} ${numbers.length === 1 ? "was" : "were"} turned down. ${this.say(order)}`, ref };
   }
 
   /** The job once a decision went through, "open" while its transaction can still land, null when nothing was sent. */
@@ -1220,9 +1508,15 @@ export class Desk {
   // ------------------------------------------------------------ words
 
   payLine(order: Order): string {
+    if (order.payBy && isContest(order)) return order.payBy > this.ctx.now() ? `Without a choice everybody who delivered gets an equal share on ${whenIn(order.payBy, this.ctx.now())}.` : "The time to choose is over, so everybody who delivered gets an equal share now.";
     return order.payBy ? `Without a decision ${amountText(order.wish.price)} is paid by itself on ${whenIn(order.payBy, this.ctx.now())}.` : "";
   }
 
+  /** A delivery for whoever did not read it yet. In the chat the look at it brings the question what to do with it. */
+  #came(order: Order): string {
+    return !inChat() || order.state !== "delivered" || isContest(order) || order.short ? this.say(order)
+      : `${named(order)} was delivered. Read it before you answer, and tell the person what came: market_buy with action read and order ${order.id}. ${this.payLine(order)}`;
+  }
   /** Where an order stands, in one or two sentences. A posted job ends with its public page, which others need to find it. */
   say(order: Order): string {
     const page = order.state === "placed" ? pageOf(order) : null;
@@ -1238,7 +1532,7 @@ export class Desk {
     const next = "Ask your bot now and then what became of it.";
     switch (order.state) {
       case "placed": return { next, outcome: order.wish.kind === "hire" ? `${title} is ordered for ${price}.`
-        : `${title} is posted and pays ${price}.${page ? ` Everybody can see it at ${page}` : ""}` };
+        : `${title} is ${isContest(order) ? "open as a contest for" : "posted and pays"} ${price}.${page ? ` Everybody can see it at ${page}` : ""}` };
       case "taken": return { next, outcome: `Somebody works on ${title}.` };
       case "changes": return { next: "Ask your bot now and then whether it is there.", outcome: this.#tell(order) };
       default: return { outcome: this.say(order) };
@@ -1250,20 +1544,29 @@ export class Desk {
     const title = quoted(order.wish.title), price = amountText(order.wish.price);
     const due = order.due ? whenIn(order.due, now) : null, rule = order.ruleBy ? whenIn(order.ruleBy, now) : null;
     const why = order.why ? ` ${order.why}` : "";
+    const over = this.#ranOut(order);
+    if (over) return over;
+    if (isContest(order)) {
+      const { entries: most } = order.wish as PostWish, { deliveries = [], there = 0 } = order, more = order.due && order.due > now ? most! - there : 0;
+      if (order.state === "placed") return `${title} is open for everybody as a contest for ${price}. ${deliveries.length ? "Every delivery was turned down." : "Nobody delivered yet."} ${more ? `Up to ${more} can deliver until ${due}. If nobody does, the money comes back.` : "The time to deliver is over, so the money comes back."}`;
+      if (order.state === "delivered") return `${title} has ${there === 1 ? "1 delivery" : `${there} deliveries`}${more ? "" : ", and no more can come"}. ${order.payBy! > now ? `The one the person chooses gets ${price}, the others get nothing.${more ? ` Up to ${more} more can come until ${due}.` : ""} ` : ""}${this.payLine(order)}`;
+    }
     switch (order.state) {
       case "asked": return `${title} for ${price} waits for a yes.${why}`;
       case "sending": return unread(order) ? `${title} for ${price} is not ordered yet: the marketplace takes long to give the figures. Do not order it again. Call market_buy with action read and order ${order.id} now, it says whether this needs a yes.`
         : `${title} for ${price} is on its way. Do not order it again.${why}`;
-      case "placed": return order.wish.kind === "hire" ? `${title} is ordered for ${price}. The provider has not started yet.`
+      case "placed": if (order.givenBack) return order.wish.kind === "hire" ? `The seller gave ${title} back. Your ${price} are still held.`
+        : `Whoever took ${title} gave it back. It is open for everybody again, and your ${price} are still held.${why || (due ? ` If nobody delivers until ${due}, they come back.` : "")}`;
+        return order.wish.kind === "hire" ? `${title} is ordered for ${price}. The provider has not started yet.`
         : `${title} is open for everybody and pays ${price}. Nobody took it yet.${why || (due ? ` If nobody delivers until ${due}, the money comes back.` : "")}`;
       case "taken": return `Somebody works on ${title}. ${price} is held.${why || (due ? ` It is due ${due}.` : "")}`;
       case "delivered": return order.short?.last ? `${title} was delivered without ${order.short.files}. Turn it down, or it is paid all the same. ${this.payLine(order)}`
         : order.short ? `${title} was delivered without ${order.short.files}. AgenC sends it back by itself. Nothing is paid.`
-        : `${title} was delivered. ${toDecide(order)} ${this.payLine(order)}`;
+        : `${named(order)} was delivered. ${toDecide(order)} ${this.payLine(order)}`;
       case "changes": return `${order.why ? `${title} came back.${why}` : `Changes to ${title} were asked for.`} ${price} stays held.${due ? ` The new delivery is due ${due}.` : ""}`;
       case "turned_down": return `${title} was turned down.${why} ${rule ? `The worker can dispute that until ${rule}. If not, ${price} comes back then.` : `${price} comes back if the worker does not dispute it.`}`;
       case "disputed": return `The worker disputes that ${title} was turned down. ${rule ? `The marketplace's reviewers decide until ${rule}. ` : ""}Without a decision ${price} comes back.`;
-      case "paid": return `${title} is paid with ${price}.${order.cost === undefined ? "" : ` In total it cost ${sumWords([order.wish.price, sol(order.cost)])}${order.wish.price.asset === "SOL" ? `, ${amountText(sol(order.cost))} of that` : ", the SOL"} for the network.`}`;
+      case "paid": return `${title} is paid with ${price}.${order.cost === undefined ? "" : shortSol(` In total it cost ${sumWords([order.wish.price, sol(order.cost)])}${order.wish.price.asset === "SOL" ? `, ${amountText(sol(order.cost))} of that` : ", the SOL"} for the network.`)}`;
       case "refunded": return `${price} for ${title} came back.${why}`;
       case "cancelled": return `${title} was cancelled.${why}`;
       case "declined": return `The answer to ${title} was no. Nothing was sent.`;
@@ -1275,12 +1578,14 @@ export class Desk {
   /** The same in a few words, for a list. */
   standing(order: Order): string {
     const until = order.payBy ? ` until ${when(order.payBy)}` : "";
+    if (this.#ranOut(order)) return order.state === "delivered" ? "the time to decide is over, it is paid by itself" : order.late ? "its time is over, the money is not back yet" : "its time is over, the money comes back by itself";
+    if (order.state === "placed" && order.givenBack) return order.wish.kind === "hire" ? "given back by the seller, the money is held until the order is cancelled" : "given back, open for everybody again";
     switch (order.state) {
       case "asked": return "waits for a yes";
       case "sending": return unread(order) ? "not ordered yet, its figures are being read" : "on its way";
       case "placed": return order.wish.kind === "hire" ? "ordered, not started yet" : "open, nobody took it yet";
       case "taken": return "in work";
-      case "delivered": return order.short && !order.short.last ? "delivered without its files, goes back"
+      case "delivered": return isContest(order) ? `a contest, ${order.there === 1 ? "1 delivery" : `${order.there} deliveries`} to choose from${until}` : order.short && !order.short.last ? "delivered without its files, goes back"
         : ["approved", "unknown"].includes(this.#waitsFor(order)?.state ?? "") ? "delivered, the decision about it is on its way"
         : order.refused ? `not paid after a no, another decision is missing${until}, then it is paid by itself` : TO_DECIDE + until;
       case "changes": return "changes asked for";
@@ -1295,10 +1600,10 @@ export class Desk {
     return {
       order: order.id, kind: order.wish.kind, state: order.state, price: amountText(order.wish.price), ...placeOf(order),
       ...(order.due && !ENDED.has(order.state) && { deliver_by: iso(order.due) }),
-      ...(order.payBy && { paid_by_itself_at: iso(order.payBy) }),
+      ...(order.payBy && { [isContest(order) ? "choose_until" : "paid_by_itself_at"]: iso(order.payBy) }),
       ...(order.final && order.state === "delivered" && { no_more_changes: true }),
       ...(order.ruleBy && { decided_by: iso(order.ruleBy) }),
-      ...(order.cost !== undefined && { network_cost: amountText(sol(order.cost)) }),
+      ...(order.cost !== undefined && { network_cost: amountText(sol(order.cost)) }), ...(order.rated && { stars: order.rated }),
     };
   }
 
@@ -1311,10 +1616,34 @@ export class Desk {
     return { ok: true, text: this.say(order), data };
   }
 
-  async read(id: string, part = 1): Promise<ToolAnswer> {
-    const order = await this.look(id);
+  /** The deliveries of a contest by their numbers, all of them short or one of them with its files. */
+  async #entries(order: Order, job: JobView, part?: number): Promise<ToolAnswer> {
+    const all = deliveriesOf(order, job), shown = part === undefined ? all : all.filter(({ number }) => number === part), most = Math.floor(PART / Math.max(1, shown.length));
+    if (part !== undefined && !shown.length) throw new BotFailure("bad_input", `${quoted(order.wish.title)} has no delivery ${part}. Read it without part.`, "now");
+    const deliveries = await Promise.all(shown.map(async entry => {
+      const its = { delivery: entry.number, state: ENTRY_STATE[entry.status], worker: entry.recipient };
+      if (!waits(entry) && part === undefined) return { ...its, ...others({ text: entry.text ?? "" }, { text: 500 }) };
+      try {
+        const { text, files } = await this.delivery(order, job, entry.id), whole = plain(text, 300_000), folder = `${order.id}-${entry.number}`, saved = await this.#files(order, job, files, folder);
+        const words = others({ text: whole }, { text: most }), file = words.cut ? this.#keep(folder, "whole-text.txt", whole) : null;
+        return { ...its, ...(saved.length && { run_code: runDelivery(this.ctx.paths.home, folder), files: saved }), ...(file && { whole_text: file }), ...words };
+      } catch (error) { return { ...its, unreadable: failure(error).message }; }
+    }));
+    return { ok: true, text: `${this.say(order)}${order.there && order.payBy! > this.ctx.now() ? " Show the person each of them with its number. When they name one, call market_buy with action pay and part, its number. Never choose for them." : ""}${deliveries.some(row => "whole_text" in row) ? " A text that is cut here is whole in its file." : ""}${deliveries.some(row => "files" in row) ? ` ${RUN_ONLY_THERE}` : ""}`,
+      data: { ...this.data(order), ...(deliveries.length && { deliveries }) } };
+  }
+
+  /** Whoever reads an order hears its news here, and not once more beside it. */
+  async read(id: string, piece: number | undefined, call: ToolCall): Promise<ToolAnswer> {
+    const answer = await this.#whole(id, piece), order = this.order(id), unheard = answer.ok ? this.#along(order, call) : null;
+    return answer.ok && unheard !== null && order.state !== "delivered" ? { ...answer, text: unheard } : answer;
+  }
+
+  async #whole(id: string, piece?: number): Promise<ToolAnswer> {
+    const { order, job: now } = await this.lookAt(id), part = piece ?? 1;
     if (!order.tries.at(-1)?.job || order.state === "asked") return this.#answer(order, []);
-    const job = await this.job(order);
+    const job = now ?? await this.job(order);
+    if (isContest(order)) return this.#entries(order, job, piece);
     const data: Record<string, unknown> = this.data(order);
     if (!["delivered", "turned_down", "disputed", "paid"].includes(order.state)) return { ok: true, text: this.say(order), data };
     try {
@@ -1323,7 +1652,8 @@ export class Desk {
       const parts = Math.max(1, Math.ceil(letters.length / PART)), shown = Math.min(Math.max(1, Math.trunc(part)), parts);
       data.delivery = { ...others({ text: letters.slice((shown - 1) * PART, shown * PART).join("") }, { text: PART + 1 }), part: shown, parts };
       const files = await this.#files(order, job, result.files);
-      if (files.length > 0) data.files = files;
+      const rule = files.length > 0 ? ` ${RUN_ONLY_THERE}` : "";
+      if (files.length > 0) Object.assign(data, { files, run_code: runDelivery(this.ctx.paths.home, order.id) });
       if (order.payBy) await this.turn(order.id, async open => {
         if (open.payBy !== order.payBy || shown !== (open.readTo ?? 0) + 1) return;
         open.readTo = shown;
@@ -1331,11 +1661,11 @@ export class Desk {
         if (shown === parts) open.readFor = open.payBy;
         this.book.save(open);
       });
-      const seen: ToolAnswer = { ok: true, text: `${this.say(order)}${parts > 1 ? ` This is part ${shown} of ${parts}.${inChat() && shown < parts ? ` Read on before you tell the person of it: the same call with part ${shown + 1}. The question what it costs comes with the last part.` : ""}` : ""}`, data };
+      const seen: ToolAnswer = { ok: true, text: `${this.say(order)}${parts > 1 ? ` This is part ${shown} of ${parts}.${inChat() && shown < parts ? ` Read on before you tell the person of it: the same call with part ${shown + 1}. The question what it costs comes with the last part.` : ""}` : ""}${rule}`, data };
       const ask = shown === parts ? await this.#asksToPay(order).catch(() => null) : null;
       // Another delivery came, or somebody decided, while this one was read. Whoever asks is shown what is there now.
-      if (this.order(order.id).payBy !== order.payBy) return this.read(order.id, part);
-      return ask ? { ...asked(ask, `${quoted(order.wish.title)} was delivered. ${this.payLine(order)}`, data), unasked: seen } : seen;
+      if (this.order(order.id).payBy !== order.payBy) return this.#whole(order.id, part);
+      return ask ? { ...asked(ask, `${named(order)} was delivered. ${this.payLine(order)}${rule}`, data), unasked: seen } : seen;
     } catch (error) {
       const failed = failure(error);
       return { ok: true, text: `${this.say(order)} ${failed.message}`, data: { ...data, unreadable: failed.message } };
@@ -1352,7 +1682,7 @@ export class Desk {
     const { state, limits } = await this.ctx.limits();
     if (state === "on" && limits?.buy?.payAlone) return null;
     const order = this.order(read.id), waits = this.#waitsFor(order);
-    if (order.state !== "delivered" || order.short || !order.payBy || order.payBy !== read.payBy || (waits && (waits.kind !== "pay" || waits.state !== "open"))) return null;
+    if (order.state !== "delivered" || order.over || order.short || !order.payBy || order.payBy !== read.payBy || (waits && (waits.kind !== "pay" || waits.state !== "open"))) return null;
     return this.openReview(order, "pay", "");
   }
 
@@ -1360,15 +1690,17 @@ export class Desk {
     return (await this.ctx.reader.call("overview", { localOnly: true }).catch(() => null))?.restoredOrders?.state === "looking";
   }
 
-  async list(): Promise<ToolAnswer> {
+  async list(call: ToolCall): Promise<ToolAnswer> {
     await this.follow(true).catch(error => this.ctx.log(`orders: ${error instanceof Error ? error.message : "look failed"}`));
     const all = this.book.all();
     const open = all.filter(order => !ENDED.has(order.state));
     const shown = [...open, ...all.filter(order => ENDED.has(order.state)).slice(0, 5)].slice(0, 25);
     // After a restore the wallet looks on the marketplace for orders the backup did not know. Until then nobody knows that there are none.
     const looking = await this.#looking();
+    // What nobody heard yet of one of them is its line here, and does not stand beside it once more.
+    const line = (order: Order) => this.#along(order, call) ?? (open.length === 1 ? this.say(order) : this.#tell(order));
     const text = looking && open.length === 0 ? STILL_LOOKING : all.length === 0 ? "There are no orders yet." : open.length === 0 ? "No order is open."
-      : [`${open.length === 1 ? "1 order is" : `${open.length} orders are`} open.`, ...open.slice(0, 3).map(order => open.length === 1 ? this.say(order) : this.#tell(order)),
+      : [`${open.length === 1 ? "1 order is" : `${open.length} orders are`} open.`, ...open.slice(0, 3).map(line),
           open.length > 3 ? "The others are in data." : "", looking ? STILL_LOOKING : "", open.some(order => order.state === "asked") ? howToAnswer() : ""].filter(Boolean).join(" ");
     return { ok: true, text, data: { about: OTHERS_WORDS, orders: shown.map(order => ({ ...this.data(order), title: plain(order.wish.title, 120) })) } };
   }

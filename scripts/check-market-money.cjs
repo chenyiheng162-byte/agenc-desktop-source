@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
     const status = root => root.querySelector('[role="status"]')?.innerText;
     const transfer = await wait(()=>section("Transfer quote"));
     const amounts = [...details(transfer).querySelectorAll("p")].map(p=>p.innerText);
-    for (const line of ["Recipient receives 0.999995 SOL", "Network fee 0.000005 SOL", "Maximum debit 1 SOL"]) {
+    for (const line of ["Your main balance gets 0.999995 SOL", "Network fee 0.000005 SOL", "Leaves your agent, at most 1 SOL"]) {
       if (!amounts.includes(line)) throw Error("Expected " + line + " in " + amounts);
     }
     button("Confirm transfer").click();
@@ -78,7 +78,8 @@ app.whenReady().then(async () => {
     button("Retry signed transfer").click();
     await wait(()=>status(reopened)?.startsWith("Transfer confirmed. "));
     const confirmed = receipt(reopened);
-    const text = document.querySelector("textarea");
+    (await wait(()=>button("Leave a review"))).click();
+    const text = await wait(()=>document.querySelector("textarea"));
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(text,"Delivered the requested poem.");
     text.dispatchEvent(new Event("input",{bubbles:true}));
     (await wait(()=>!button("Sign and publish").disabled && button("Sign and publish"))).click();
@@ -91,11 +92,11 @@ app.whenReady().then(async () => {
     await wait(()=>section("Hired service").innerText.includes("4 of 5 stars"));
     button("Retire identity").click();
     await wait(()=>section("Contest registration").innerText.includes("confirmed. Credited"));
-    const history = section("Wallet history");
+    const history = section("Money history");
     const first = history.querySelector("li button").textContent;
-    button("Older transactions").click();
-    await wait(()=>button("Latest transactions") && history.querySelector("li button").textContent !== first);
-    button("Latest transactions").click();
+    button("Older").click();
+    await wait(()=>button("Latest") && history.querySelector("li button").textContent !== first);
+    button("Latest").click();
     await wait(()=>history.querySelector("li button").textContent === first);
     const entry = history.querySelector("li");
     const selected = receipt(entry);

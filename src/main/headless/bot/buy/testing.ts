@@ -16,9 +16,10 @@ export async function take({ owner, agentId }: Party, task: string): Promise<voi
   const quote = await owner.call("work.quote", { agentId, task, action: "claim", scopedWork: true });
   await owner.call("work.decide", { id: quote.id, approve: true });
 }
-export async function hand({ owner, agentId }: Party, task: string, text: string): Promise<void> {
+export async function hand({ owner, agentId }: Party, task: string, text: string, files: Record<string, string> = {}): Promise<void> {
   const held = await eventually(async () => (await owner.call("work.list", { agentId, scopedWork: true })).held, "the claimed job");
-  const { hash } = await owner.call("work.write", { agentId, task, text, claimId: held.claimId });
+  const { hash } = await owner.call("work.write", { agentId, task, text, claimId: held.claimId,
+    ...(Object.keys(files).length > 0 && { files: Object.entries(files).map(([name, body]) => ({ name, base64: Buffer.from(body).toString("base64") })) }) });
   const quote = await owner.call("work.quote", { agentId, task, action: "submit", expectedResultHash: hash, scopedWork: true });
   await owner.call("work.decide", { id: quote.id, approve: true });
 }
@@ -26,7 +27,8 @@ export async function hand({ owner, agentId }: Party, task: string, text: string
 /** The next delivery after a wish for changes. A worker believes such a wish two minutes after its delivery. */
 export async function handAgain(world: World, party: Party, task: string, text: string): Promise<void> {
   await world.sleep(130_000);
-  await eventually(async () => (await workersJob(party, task)).status === "working", "the worker to see the wish for changes");
+  // Its program begins the new round by itself and fails, now and then before anybody looks. The job is back in its hands all the same.
+  await eventually(async () => ["working", "problem"].includes((await workersJob(party, task)).status), "the worker to see the wish for changes");
   await hand(party, task, text);
 }
 /** A posted job or a hire that is on the marketplace, with the owner's yes where it needs one. */
@@ -63,6 +65,18 @@ export async function shown(bot: RunningBot, ask: string): Promise<Quote & { lin
 /** Everything ever said by a notice, whichever answer took it along. */
 export const said = (bot: RunningBot): string[] => readFileSync(bot.ctx.paths.notices, "utf8").split("\n").filter(Boolean)
   .map(line => (JSON.parse(line) as { text?: string }).text ?? "").filter(Boolean);
+/** A chat behind a connector: what others did in front of an answer, then its own words, and each notice once. `lines`: all of it so far. */
+export function listener(bot: RunningBot) {
+  const lines: string[] = [];
+  return { lines, async ask(name: string, args: Record<string, unknown> = {}) {
+    const answer = await bot.tool(name, args, "listener"), notices = answer.notices ?? [];
+    await bot.ask("notice.shown", { ids: notices.map(({ id }) => id) });
+    lines.push(...notices.map(({ text }) => text), ...(answer.ok ? answer.text : answer.message).split("\n"));
+    return answer;
+  } };
+}
+/** How a chat hears that the money of an order comes back: once it is there, or as soon as its time is over. One of the two. */
+export const CAME_BACK = /^Money back: |^(?!Orders:).* Your [\d.]+ (?:USDC|SOL) come back by themselves\.$/;
 /** Ask the order again until it is where it should be. */
 export async function until(bot: RunningBot, order: string, state: string) {
   return eventually(async () => { const read = await bot.tool("market_buy", { action: "read", order }); return read.data?.state === state && read; }, `the order to be ${state}`, 30_000);

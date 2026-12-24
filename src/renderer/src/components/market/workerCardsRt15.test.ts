@@ -73,9 +73,11 @@ describe("a result longer than its preview says so on both Submit cards (0.1.37)
 });
 
 describe("the Take card's Details name the worker record once (rt15-c 3)", () => {
-  it("does not add the quote's Worker record rent beside First worker record cost", () => {
+  it("names the agent's record once, by the wallet's transfer or by its own figure", () => {
     const card = shortWorkCard(quote("claim", "work_1", [{ label: "Worker record rent", from: "A", to: "B", amount: money("1733000", 17) }]));
-    expect(card.details.filter((row) => /worker record/i.test(row.label))).toHaveLength(1);
+    expect(card.details.filter((row) => /marketplace record|worker record/i.test(row.label)).map((row) => row.label)).toEqual(["Your agent's marketplace record, once"]);
+    const without = shortWorkCard(quote("claim", "work_1", []));
+    expect(without.details.filter((row) => /marketplace record|worker record/i.test(row.label)).map((row) => row.label)).toEqual(["Your agent's marketplace record, once"]);
   });
 });
 

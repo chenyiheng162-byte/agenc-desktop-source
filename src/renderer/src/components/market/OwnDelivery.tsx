@@ -28,7 +28,7 @@ export function OwnDelivery({ agentId, task, claimId, previousTextHash, refresh,
         Your delivery
         <textarea className="market-textarea" autoFocus value={text} rows={6} disabled={action.busy} onChange={(event) => setText(event.currentTarget.value)} />
         <small className={bytes > MOST ? "market-error" : undefined}>{bytes.toLocaleString("en-US")} of 100,000 bytes</small>
-        <small>It takes the place of the room&apos;s result, and a room still at work stops. Nothing is sent until you approve the submission.</small>
+        <small>This is handed in instead of what your agent makes, and your agent stops working on it. Nothing is sent before your yes.</small>
       </label>
       <div className="market-actions">
         <button type="button" className="market-button market-button-primary" disabled={stale || action.busy || !text.trim() || bytes > MOST}

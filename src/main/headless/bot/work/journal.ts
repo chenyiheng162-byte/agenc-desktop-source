@@ -62,6 +62,8 @@ export interface Row {
   plea: string | null;
   /** A turn-down that is with the reviewers: when they have to decide (ms, 0 when that is not known), and the bond that is out until then. */
   dispute?: { until: number; bond: Amount | null };
+  /** The person accepted the turn-down, so nothing opens this job again. */
+  accepted?: true;
   /** The delivery has to name a pull request. */
   pullRequest: boolean;
   /** Requested in the submission itself. Older journals did not record this. */

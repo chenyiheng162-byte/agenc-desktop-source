@@ -184,7 +184,7 @@ export function turnDownWarning(job: JobView): readonly string[] {
       : "The provider has 72 hours to dispute the turn-down. If it does not, the price comes back to you.",
     "If it is disputed, the marketplace's reviewers decide.",
     `If they do not rule in time, the ${thing} comes back to you.`,
-    ...(job.turnDownRecorded === true ? [request ? "It also goes on their record." : "It also goes on the provider's record."] : []),
+    ...(job.turnDownRecorded === true ? [request ? "The turn-down also goes on their record." : "The turn-down also goes on the provider's record."] : []),
     ...[firstRecordSentence(job, "turn-down")].filter((line): line is string => line !== null),
     ...(job.canAskChanges ? ["If the work only needs fixing, ask for changes instead."] : []),
   ];

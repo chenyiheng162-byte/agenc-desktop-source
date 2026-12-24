@@ -11,7 +11,8 @@ export const module: BotModule = {
   tools: [{ name: "market_buy", description: "...", input: { /* zod fields */ }, readOnly: false, run: async (ctx, args, call) => ... }],
   asks: [/* one AskHandler per kind of yes you need */],
   start: async ctx => { /* look up open steps, no sends */ },
-  wake: async ctx => { /* the same after sleep: old quotes and deadlines are void */ },
+  wake: async ctx => { /* after sleep: old quotes and deadlines are void. Somebody waits for an answer, so nothing is read here */ },
+  news: async ctx => { /* read anew what waits for somebody else, for market_status. False: nothing does */ return inHand; },
   tick: async ctx => { /* move open steps on */ },
   pace: ctx => openSteps ? "quick" : inHand ? "slow" : "idle",
   status: async ctx => ({ orders: [...] }),
@@ -21,6 +22,7 @@ export const module: BotModule = {
 - `ctx.wallet` can do what an agent may. `ctx.reader` reads as the owner, says no and switches off. Everything else on it is refused by the wallet service. Money outside the limits goes out only inside `AskHandler.approve`, through its `run`.
 - Throw `BotFailure(word, sentence, again)`. Wallet errors may go through as they are, the registry turns them into error words.
 - Something that waits for the owner: `ctx.asks.open(...)`, then `return asked(ask, "The order is above the limits.")` from `B/words.ts`. In the chat the background part puts the figures of your `AskHandler.quote` behind that sentence and brings the answer to `approve` or `decline`. On the AgenC screen the sentence says where the owner answers. A module does the same for both.
+- A look that brings its question along, such as a delivery with what paying for it costs, returns `{ ...asked(ask, sentence, data), unasked: seen }`. `seen` is the same answer without the question. The person gets it when there is nothing to ask any more, and first when the figures take long.
 - The lines of a quote go into the chat and onto the card as they are. Only the ones a person needs before they answer stand in the text (`FIRST` in `B/background/chat.ts`), so a new kind of request without a row there tells all of them. A kind that spends money belongs into `TAPPED` as well. What somebody else wrote gets `theirs: true`, and `textBy: "bot"` only when the bot wrote `text`. `costs` and `warning` decide whether a small step goes ahead without a question (`small` in `B/background/chat.ts`), so both have to be complete. The last SOL in `total` is taken for what the network costs: a card says "at most" of it (`mostOf`). A price in SOL stands before it, as in "0.02 SOL and up to 0.0129 SOL".
 - A sentence that differs between the chat and the screen asks `inChat()` from `B/words.ts` when it is said, never when the file is loaded.
 - Words of other people: only through `others({ title, text })` into `data`. In `text` only `quoted(title)`.

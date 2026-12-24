@@ -83,7 +83,7 @@ describe("the words for a take while it goes through (0.1.23)", () => {
     expect(sendingWords("claim")).toBe(TAKING);
     expect(sendingWords("submit")).toBe("Submitting. Waiting for the network to confirm.");
     expect(sendingWords("release")).toBe("Giving the job back. Waiting for the network to confirm.");
-    expect(sendingWords("release", true)).toBe("Closing the expired claim. Waiting for the network to confirm.");
+    expect(sendingWords("release", true)).toBe("Closing the overdue job. Waiting for the network to confirm.");
     expect(doneWords("claim")).toBe(JOB_TAKEN);
     const take = { agentId: "agent_codex", task: TASK };
     // Nothing known yet, and the take waiting for the network on its row: never "taken".
@@ -240,7 +240,7 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     expect(container.querySelector('[data-chat-market-card="work_second"]')?.textContent).toContain("second haiku");
     expect(panel.text()).toContain("Take a job: Write a second haiku");
     visible = true;
-    await press("Take job for 0.30 USDC + 0.000852325 SOL from Codex's own money");
+    await press("Take job, put down 0.30 USDC + 0.000852325 SOL from Codex's own money");
     expect(state.decides).toEqual([second.id]);
     await act(async () => { root.unmount(); container.remove(); });
     await panel.unmount();
@@ -457,8 +457,8 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     expect(buttonNamed(dom, "Checking claim…")).toBeDefined();
     await press("Refresh jobs");
     expect(state.lists).toBe(2);
-    expect(panel.text()).toContain("No daily amount is left.");
-    expect(panel.text()).not.toContain("No daily amount set.");
+    expect(panel.text()).toContain("Nothing is left of its amount for today.");
+    expect(panel.text()).not.toContain("may not spend by itself");
     expect(state.decides).toEqual([]);
     await panel.unmount();
   });
@@ -470,15 +470,15 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     agent.budgetCents = agent.policy.refill.perDayCents = 0;
     agent.earn.workDailyEmpty = true;
     const panel = await mount();
-    expect(panel.text()).toContain("No daily amount set.");
-    expect(panel.text()).not.toContain("No daily amount is left.");
+    expect(panel.text()).toContain("This agent may not spend by itself.");
+    expect(panel.text()).not.toContain("Nothing is left of its amount");
     await press("Browse open jobs");
     await press("Review claim");
     await press("Review");
     expect(panel.text()).toContain("Your yes covers it for this job only.");
     expect(panel.text()).toContain("0.000852325 SOL");
     expect(state.decides).toEqual([]);
-    await press("Take job for 0.30 USDC + 0.000852325 SOL from Codex's own money");
+    await press("Take job, put down 0.30 USDC + 0.000852325 SOL from Codex's own money");
     expect(state.decides).toEqual(["work_claude"]);
     await panel.unmount();
   });
@@ -490,7 +490,7 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     expect(view.banner()).toContain(OLD_ERROR);
     expect(view.text()).toContain("Take a job: Write a haiku about spring rain");
     await press("Review");
-    await press("Take job for $0.45");
+    await press("Take job, put down $0.45");
     expect(state.decides).toEqual(["work_1"]);
     // At once: the take is under way, in place of the old error.
     expect(view.banner()).toContain(TAKING);
@@ -515,7 +515,7 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     const { state, emit } = wallet();
     const view = await mount();
     await press("Review");
-    await press("Take job for $0.45");
+    await press("Take job, put down $0.45");
     state.answer!({ ok: false, error: { code: "NOT_AVAILABLE", message: TAKING } });
     await settle(11_000);
     expect(view.banner()).toContain(TAKING);
@@ -537,7 +537,7 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     const { state, emit } = wallet();
     const view = await mount();
     await press("Review");
-    await press("Take job for $0.45");
+    await press("Take job, put down $0.45");
     // Nothing was sent: the wallet cleared it, so there is no row, and it offers the take again by itself.
     state.jobs = [];
     state.answer!({ ok: false, error: { code: "NOT_AVAILABLE", message: TAKE_NOT_SENT } });
@@ -552,7 +552,7 @@ describe("Market's line while a take goes through", { timeout: 30_000 }, () => {
     expect(view.text()).not.toContain("Job taken");
     // The next yes takes the line away at once and says the take is under way.
     await press("Review");
-    await press("Take job for $0.45");
+    await press("Take job, put down $0.45");
     expect(state.decides).toEqual(["work_1", "work_2"]);
     expect(view.banner()).toContain(TAKING);
     state.jobs = [takenJob()];
@@ -589,7 +589,7 @@ describe("a chat's Take card while its yes goes through", { timeout: 30_000 }, (
     const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
     // A card takes clicks once it has been on screen a moment (useCardGuard).
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)); });
-    await act(async () => { buttonNamed(dom, "Take job for $0.45")!.dispatchEvent(new MiniEvent("click")); });
+    await act(async () => { buttonNamed(dom, "Take job, put down $0.45")!.dispatchEvent(new MiniEvent("click")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(text()).toContain(TAKING);
     expect(text()).not.toContain("Job taken");
@@ -615,7 +615,7 @@ describe("a chat's Take card while its yes goes through", { timeout: 30_000 }, (
     const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
     await draw(true);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)); });
-    await act(async () => { buttonNamed(dom, "Take job for $0.45")!.dispatchEvent(new MiniEvent("click")); });
+    await act(async () => { buttonNamed(dom, "Take job, put down $0.45")!.dispatchEvent(new MiniEvent("click")); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     // The card left the queue with its yes; its job waits for the network.
     await draw(false, takingRow());

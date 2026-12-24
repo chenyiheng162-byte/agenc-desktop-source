@@ -18,7 +18,7 @@ it("centers modal families in the full viewport with blurred backdrops without m
       import{TextPrompt}from'./src/renderer/src/components/SessionMenu.tsx';
       import{ModelPickerDialog}from'./src/renderer/src/components/ModelPickerDialog.tsx';
       import{SearchPalette}from'./src/renderer/src/components/SearchPalette.tsx';
-      import{ModalOverlay}from'./src/renderer/src/components/ModalOverlay.tsx';
+      import{ChatDialog,ModalOverlay}from'./src/renderer/src/components/ModalOverlay.tsx';
       import'./src/renderer/styles.css';import'./src/renderer/routines.css';
       import'./src/renderer/src/components/plugins/plugin-polish.css';import'./src/renderer/modal-layout.css';
       const root=createRoot(document.getElementById('root'));let current='',revision=0;const leases=[];
@@ -32,10 +32,13 @@ it("centers modal families in the full viewport with blurred backdrops without m
         // The Plugins page's modal family, as its skill dialog draws it.
         if(kind==='plugin')return createPortal(<div className="plugin-modal-backdrop plugin-polished"><section className="plugin-skill-dialog" role="dialog" aria-modal="true" aria-label="A skill"><h1 className="plugin-skill-dialog-title">A skill</h1><p>What it does.</p></section></div>,document.body);
         if(kind==='sites')return <ModalOverlay className="dialog-backdrop" onClick={close}><div className="dialog sites-dialog"><h2>Sites in the browser panel</h2><button>Done</button></div></ModalOverlay>;
+        // The chat look asks in a dialog element with the card inside it.
+        if(kind==='question')return <ChatDialog className="overlay" label="Cancel this job?" onClose={close}><div className="dialog"><h2>Cancel this job?</h2><button>Keep job</button></div></ChatDialog>;
+        if(kind==='sites question')return <ChatDialog className="dialog-backdrop" label="Sites" onClose={close}><div className="dialog sites-dialog"><h2>Sites in the browser panel</h2><button>Done</button></div></ChatDialog>;
         return <Native/>;
       }
       window.fixture={render:(kind,theme)=>{current=kind;document.documentElement.className=theme;flushSync(()=>root.render(<div className="app" style={{position:'absolute',left:95,top:45,width:380,height:420,transform:'translateZ(0)',animation:'none'}}><main className="main" style={{width:270}}><section className="panel"><Surface key={++revision} kind={kind}/></section></main></div>))},close,
-        snap:()=>{for(const animation of document.getAnimations()){if(animation.effect?.getTiming().iterations!==Infinity)animation.finish()}const overlay=document.querySelector('dialog[open],.mp-overlay,.plugin-modal-backdrop,.dialog-backdrop,.overlay');const card=overlay?.matches('dialog')?overlay:overlay?.querySelector('.dialog,.mp-dialog,.search-box,.plugin-skill-dialog');if(!overlay||!card)throw Error('Missing '+current);const r=card.getBoundingClientRect(),o=overlay.getBoundingClientRect();const s=getComputedStyle(overlay,overlay.matches('dialog')?'::backdrop':null);return{kind:current,viewport:{w:innerWidth,h:innerHeight},card:{x:r.x,y:r.y,w:r.width,h:r.height},overlay:{x:o.x,y:o.y,w:o.width,h:o.height},blur:s.backdropFilter,parentIsBody:overlay.parentElement===document.body,overflow:card.scrollWidth>card.clientWidth+1,lease:leases.at(-1)}}};
+        snap:()=>{for(const animation of document.getAnimations()){if(animation.effect?.getTiming().iterations!==Infinity)animation.finish()}const overlay=document.querySelector('dialog[open],.mp-overlay,.plugin-modal-backdrop,.dialog-backdrop,.overlay');const card=overlay?.matches('dialog')?overlay:overlay?.querySelector('.dialog,.mp-dialog,.search-box,.plugin-skill-dialog');if(!overlay||!card)throw Error('Missing '+current);const r=card.getBoundingClientRect(),o=overlay.getBoundingClientRect();const s=getComputedStyle(overlay,overlay.matches('dialog')?'::backdrop':null);const inner=overlay.matches('dialog')&&overlay.querySelector(':scope > .dialog')?.getBoundingClientRect();return{kind:current,inner:inner?{x:inner.x,y:inner.y,w:inner.width,h:inner.height}:null,viewport:{w:innerWidth,h:innerHeight},card:{x:r.x,y:r.y,w:r.width,h:r.height},overlay:{x:o.x,y:o.y,w:o.width,h:o.height},blur:s.backdropFilter,parentIsBody:overlay.parentElement===document.body,overflow:card.scrollWidth>card.clientWidth+1,lease:leases.at(-1)}}};
     `, resolveDir: repo, sourcefile: "modal-layout-fixture.jsx", loader: "jsx" }, bundle: true, platform: "browser", format: "iife", outfile: join(directory, "renderer.js"),
       logLevel: "silent", loader: { ".woff2": "dataurl", ".woff": "dataurl", ".ttf": "dataurl", ".svg": "dataurl", ".png": "dataurl" } });
     await writeFile(join(directory, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"></head><body><div id="root"></div><div id="anchored" class="session-menu" role="dialog" style="position:fixed;left:31px;top:47px;width:150px;height:80px">Anchored menu</div><script src="renderer.js"></script></body></html>');
@@ -48,7 +51,7 @@ it("centers modal families in the full viewport with blurred backdrops without m
         try{await win.loadFile(process.env.MODAL_HTML);const scenarios=[];
           for(const [width,height]of[[1200,850],[360,600],[900,420]]){win.setContentSize(width,height);
             for(const theme of['theme-dark','theme-light','theme-dark theme-glass','theme-light theme-glass']){
-              for(const kind of['help','rename','model','search','plugin','sites','routine']){await js('window.fixture.render('+JSON.stringify(kind)+','+JSON.stringify(theme)+')');await wait();scenarios.push({...await js('return window.fixture.snap()'),theme});}
+              for(const kind of['help','rename','model','search','plugin','sites','routine',...theme.includes('glass')?[]:['question','sites question']]){await js('window.fixture.render('+JSON.stringify(kind)+','+JSON.stringify(theme)+')');await wait();scenarios.push({...await js('return window.fixture.snap()'),theme});}
             }
           }
           await js('window.fixture.close()');await wait();const anchored=await js('const e=document.getElementById("anchored"),r=e.getBoundingClientRect();return{x:r.x,y:r.y,blur:getComputedStyle(e).backdropFilter}');
@@ -66,7 +69,7 @@ it("centers modal families in the full viewport with blurred backdrops without m
     const line = output.split("\n").find(value => value.startsWith("MODAL_RESULT:"));
     expect(line).toBeDefined();
     const result = JSON.parse(line!.slice("MODAL_RESULT:".length));
-    expect(result.scenarios).toHaveLength(84);
+    expect(result.scenarios).toHaveLength(96);
     for (const s of result.scenarios) {
       const label = `${s.kind} ${s.theme} ${s.viewport.w}x${s.viewport.h}`;
       expect(s.parentIsBody, label).toBe(true);
@@ -77,6 +80,8 @@ it("centers modal families in the full viewport with blurred backdrops without m
       expect(s.card.y + s.card.h, label).toBeLessThanOrEqual(s.viewport.h - 10);
       expect(s.overflow, label).toBe(false);
       expect(s.blur, label).toBe("blur(8px)");
+      // The card draws the only frame: the browser's own white border and padding are gone.
+      if (s.kind.endsWith("question")) expect(s.inner, label).toEqual(s.card);
       if (["help", "rename", "model", "search", "sites"].includes(s.kind)) expect(s.lease, label).toBe(true);
     }
     expect(result.anchored).toEqual({ x: 31, y: 47, blur: "none" });

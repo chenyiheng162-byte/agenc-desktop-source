@@ -117,7 +117,7 @@ describe("a job view's addresses", () => {
       workerRegistration: "BEnK8HKMRegistration", workerProfile: null, workerWallet: "C6g4om4zWorkerWallet", claimedAt: Date.UTC(2026, 10, 25, 20, 12) } } as never;
     const html = renderToStaticMarkup(createElement(JobPartiesView, { job }));
     const shown = open(html);
-    expect(shown).toContain("Claimed");
+    expect(shown).toContain("Taken");
     for (const address of ["FB8vGUkx", "BEnK8HKM", "C6g4om4z"]) {
       expect(shown).not.toContain(address);
       expect(text(html)).toContain(address);
@@ -156,8 +156,8 @@ describe("a seller's job view", () => {
     expect(text(html)).not.toMatch(/\$\d+\.\d{3}/);
     const known = renderToStaticMarkup(createElement(JobMargin, { credit: usd("0.19", "1900000"),
       usage: { costUsd: 0.0123456, reservedCents: 19, runs: 1 } }));
-    expect(text(known)).toContain("Model cost $0.01");
-    expect(text(known)).toContain("Credit after model cost $0.18");
+    expect(text(known)).toContain("What its AI cost $0.01");
+    expect(text(known)).toContain("Left after that $0.18");
   });
 });
 

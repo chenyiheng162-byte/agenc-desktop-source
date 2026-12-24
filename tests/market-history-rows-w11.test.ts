@@ -65,13 +65,13 @@ describe("the chat post card sets the first time's record in under the rent (w11
     expect(rowClass(market, "First time only: your marketplace record")).toBe("part");
     const chat = chatCard(post());
     expect(chat).toContain("chat-market-lines");
-    const rent = chat.indexOf("<dt>Rent kept by the marketplace</dt>");
+    const rent = chat.indexOf("<dt>Kept for the marketplace&#x27;s records</dt>");
     const first = chat.indexOf("<dt>First time only: your marketplace record</dt>");
     expect(rent).toBeGreaterThan(0);
     expect(first).toBeGreaterThan(rent);
     expect(rowClass(chat, "First time only: your marketplace record")).toBe("part");
-    expect(rowClass(chat, "Rent kept by the marketplace")).toBe("");
-    expect(rowClass(chat, "Deposit returned after cleanup")).toBe("");
+    expect(rowClass(chat, "Kept for the marketplace&#x27;s records")).toBe("");
+    expect(rowClass(chat, "Comes back when the job is over")).toBe("");
   });
 });
 

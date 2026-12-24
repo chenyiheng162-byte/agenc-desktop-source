@@ -35,8 +35,11 @@ export class Talk {
   constructor(private readonly connect: () => Promise<BotClient>, private readonly patience = PATIENCE_MS) {}
 
   #open(): Promise<BotClient> {
-    this.#client ??= this.connect();
-    return this.#client;
+    if (this.#client !== null) return this.#client;
+    const client = this.#client = this.connect();
+    // One that failed is not kept. The next question finds out anew whether anybody is there.
+    client.catch(() => { if (this.#client === client) this.#client = null; });
+    return client;
   }
 
   #drop(): void {

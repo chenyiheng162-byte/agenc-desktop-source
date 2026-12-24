@@ -7,6 +7,7 @@ import { prepareFolders } from "../paths.js";
 import { MODULES } from "../registry.js";
 import { startBot, stopBots, type RunningBot } from "../testing/bot.js";
 import { eventually, sampleLimits, startWorld, worldMissing, type BotHome, type Party, type PostInput, type World } from "../testing/world.js";
+import { firstLine } from "../testing/words.js";
 
 let world: World, buyer: Party, home: BotHome, bot: RunningBot, heard: Notice[];
 afterEach(async () => { await stopBots(); await world?.close(); }, 40_000);
@@ -40,7 +41,7 @@ async function toldOnce(before: bigint) {
   bot = await startBot(world, home, MODULES);
   await bot.background.tick();
   const { data } = await tool("market_status");
-  expect(heard.filter(notice => notice.kind === "paid").map(notice => notice.text)).toEqual(['Payment received: 0.95 USDC for "Write one line about salt". It is final.']);
+  expect(heard.filter(notice => notice.kind === "paid").map(notice => firstLine(notice.text))).toEqual(['Payment received: 0.95 USDC for "Write one line about salt". It is final.']);
   expect(data.paid).toMatchObject([{ way: "received", amount: "0.95 USDC" }]);
   expect(data.jobs).toEqual([]);
 }
@@ -85,6 +86,6 @@ describe.skipIf(worldMissing)("pay without its buyer", { timeout: 150_000 }, () 
     await world.market.finalize(true);
     await eventually(async () => { await bot.background.tick(); await tool("market_status"); return heard.some(notice => notice.kind === "paid"); }, "the notice of the second pay", 60_000);
     for (let i = 0; i < 3; i++) { await bot.background.tick(); await tool("market_status"); }
-    expect(heard.filter(notice => notice.kind === "paid").map(notice => notice.text)).toEqual(['Payment received: 0.95 USDC for "Write one line about pepper". It is final.']);
+    expect(heard.filter(notice => notice.kind === "paid").map(notice => firstLine(notice.text))).toEqual(['Payment received: 0.95 USDC for "Write one line about pepper". It is final.']);
   });
 });

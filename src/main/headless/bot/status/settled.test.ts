@@ -8,6 +8,7 @@ import { hand, placed, said, take, waiting, worker } from "../buy/testing.js";
 import { MODULES } from "../registry.js";
 import { eventually, worldMissing, type Party } from "../testing/world.js";
 import { scene, type Scene } from "../work/testing/scene.js";
+import { firstLine } from "../testing/words.js";
 
 let at: Scene | undefined;
 afterEach(async () => { await at?.close(); forgetDesks(); at = undefined; }, 40_000);
@@ -53,7 +54,7 @@ describe.skipIf(worldMissing)("a payment in whose moment the network goes away o
     expect(told).toEqual([expect.objectContaining({ way: "received", amount: "0.95 USDC", signature, task: job.task })]);
     expect(await world.market.usdc(home.config.bot)).toBe(before + 950_000n);
     expect(bot.ctx.events.last("paid", 10)).toMatchObject([{ signature, job: got.data.job, task: job.task, amount: { asset: "USDC", units: "950000" } }]);
-    expect(said(bot).filter(text => text.startsWith("Payment received"))).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
+    expect(said(bot).filter(text => text.startsWith("Payment received")).map(firstLine)).toEqual(['Payment received: 0.95 USDC for "Name one bird of the coast". It is final.']);
   });
 
   /** The bot is the buyer. Somebody took its job and handed it in, and the owner is asked to pay. */
@@ -115,7 +116,8 @@ describe.skipIf(worldMissing)("a payment in whose moment the network goes away o
     const told = await readTwice("sent");
     const signature = await settlement("bot");
     expect(told).toEqual([expect.objectContaining({ way: "sent", amount: "2.00 USDC", signature, task })]);
-    expect(said(bot).filter(text => text.startsWith("Payment sent"))).toEqual([`Payment sent: 2.00 USDC for "${NAME}". It is final.`]);
+    // With the answer to the yes, or once it is final where that answer was lost. One of the two.
+    expect(said(bot).filter(text => text.startsWith("Payment sent")).map(text => firstLine(text).replace(/ It is final\.$/, ""))).toEqual([`Payment sent: 2.00 USDC for "${NAME}".`]);
     // The reward was held since the order. The worker has it less the fee, and the deposit back.
     expect(await world.market.usdc(home.config.bot)).toBe(before.bot);
     expect(await world.market.usdc(other.address)).toBe(before.other + 1_900_000n);

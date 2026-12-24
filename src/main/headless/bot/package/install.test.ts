@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
-import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { takeLock } from "../background/lock.js";
 import { UPDATED } from "../connector.js";
 import { program } from "../testing/program.js";
@@ -17,6 +17,9 @@ import { archiveOf, releasePage, workingPackage, type Broken } from "./package.f
 import { placesIn, type Places } from "./places.js";
 import { archiveName } from "./release.js";
 import { inUse } from "./versions.js";
+
+// Each of these starts programs of its own, and on a busy computer that takes its time.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let root: string, home: string, places: Places, page: ReturnType<typeof releasePage>;
 beforeEach(async () => {

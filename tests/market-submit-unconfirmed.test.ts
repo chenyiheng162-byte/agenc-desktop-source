@@ -271,7 +271,7 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
     Object.assign(bridge, { marketChatCards: async () => ({ work_1: "chat", work_2: "chat" }) });
     const view = await mount();
     const { container, root, chatCardRecords, nextTurn } = await mountChat();
-    const verb = { claim: "Take job", submit: "Submit result", release: "Give job back" }[action];
+    const verb = { claim: "Take job, put down", submit: "Submit result for", release: "Give job back for" }[action];
     const buttons = (text: string) => dom.document.querySelectorAll("button").filter(b => b.textContent.trim() === text);
     const prices = () => calls.mock.calls.filter(([method]) => method === "work.requote" || method === "work.quote");
     try {
@@ -294,7 +294,7 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
       expect(card.style.minHeight).toBe("480px");
       expect(line.style.minHeight).toBe("74px");
       expect(container.textContent).toContain("This price has lapsed.");
-      expect(buttons(verb + " for $0.13")).toHaveLength(0);
+      expect(buttons(verb + " $0.13")).toHaveLength(0);
       expect(buttons("Get a new price")).toHaveLength(2);
       const both = buttons("Get a new price");
       const dismiss = buttons("Dismiss");
@@ -321,7 +321,7 @@ describe("Market after a Submit whose transaction was not confirmed", { timeout:
       expect(container.textContent).not.toContain("no longer waiting");
       expect(container.querySelectorAll("[data-chat-market-card]")).toHaveLength(1);
       expect(chatCardRecords("chat")).toMatchObject([{ id: next.id, anchor: "first" }]);
-      const yes = verb + " for $0.24";
+      const yes = verb + " $0.24";
       expect(buttons(yes)).toHaveLength(2);
       expect(buttons(yes).every(b => b.hasAttribute("disabled"))).toBe(true);
       expect(view.text()).toContain("Submission rent");

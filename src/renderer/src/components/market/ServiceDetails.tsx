@@ -92,7 +92,7 @@ export function ServiceDetails({ service, inquiries }: {
       ) : (
         <p className="market-muted">The provider has not said more about it.</p>
       )}
-      {(service.maxOpenJobs !== undefined || service.proceeds || service.tags.length > 0) && <SellerDetails price={service.price} proceeds={service.proceeds}
+      {(service.maxOpenJobs !== undefined || service.proceeds || service.tags.length > 0) && <SellerDetails buyer price={service.price} proceeds={service.proceeds}
         terms={{ category: service.category ?? undefined, tags: service.tags, maxOpenJobs: service.maxOpenJobs,
           deliverySecs: service.deliverySecs ?? undefined, operator: service.operator, operatorFeeBps: service.operatorFeeBps }} />}
       {(service.inputs.length > 0 || service.outputs.length > 0) && (

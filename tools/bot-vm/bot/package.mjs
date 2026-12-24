@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // AgenC the way a bot gets it, on a copy of a Grok computer: the installer from get.agenc.ag, the release page behind it, the
-// check, the owner's setup, and an update and a removal in the middle of paid work. Install and update are cut off at random
-// moments: kill -9, power off, a long sleep, no network.
-//   PROTOCOL=DIR PROGRAM=FILE.so node tools/bot-vm/bot/package.mjs RELEASES grok-bot.sh [FAULTS]
+// check, the first question that makes the wallet, and an update and a removal in the middle of paid work. Install and update are cut
+// off at random moments: kill -9, power off, a long sleep, no network. `screen`: the wallet has a passphrase of its owner instead.
+//   PROTOCOL=DIR PROGRAM=FILE.so node tools/bot-vm/bot/package.mjs RELEASES grok-bot.sh [FAULTS] [screen]
 // RELEASES has the files of two release pages, v0.1.39 and v0.1.40, signed with an invented key that both archives carry
 // (build-bot-market.mjs --preview --feed). The script gets the checksum of the first one, as the release step does it.
 import assert from 'node:assert/strict';
@@ -13,13 +13,14 @@ import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {HOSTS} from '../lib/net.mjs';
 import {unpack} from './assemble.mjs';
+import {begin} from './chat.mjs';
 import {Owner} from './hands.mjs';
 import {TRAINS,counted} from './journeys.mjs';
 import {Place} from './place.mjs';
 
-const [releases,script,faults='8']=process.argv.slice(2);
+const [releases,script,faults='8',way]=process.argv.slice(2);
 if(!releases||!script||!process.env.PROTOCOL||!process.env.PROGRAM){
-  console.error(readFileSync(import.meta.filename,'utf8').split('\n').slice(1,7).join('\n').replaceAll('// ',''));
+  console.error(readFileSync(import.meta.filename,'utf8').split('\n').slice(1,8).join('\n').replaceAll('// ',''));
   process.exit(2);
 }
 const FIRST='0.1.39',NEXT='0.1.40',COMMAND='/home/box/.local/bin/agenc-market',CA='/home/box/bench-ca.pem';
@@ -83,24 +84,31 @@ for(let i=0;i<Number(faults);i++){
 }
 
 // ---- "Read https://agenc.ag/desktop/agents.md and run AgenC on your computer."
-has(await get(),0,`AgenC ${FIRST} is installed`,'Nothing was started and no connector was added.','Command    '+COMMAND);
+has(await get(),0,`AgenC ${FIRST} is installed`,'To finish the install, add this connector now','Command    '+COMMAND,'tell the person that AgenC is ready');
 const asked=bench.log.length;
 has(await get(),0,`AgenC ${FIRST} is already installed. Nothing was changed.`);
 assert.deepEqual(bench.log.slice(asked).map(r=>r.host),['get.agenc.ag'],'a second start downloads nothing');
 has(await agenc('--check'),0,'Everything AgenC needs works.');
 
-// ---- the owner's part, then a job
-await c.owner.open();
-c.wallets=await c.owner.makeWallet();
-await c.owner.allow();
-await c.owner.close();
-const me=c.wallets.bot,purse=async()=>Number(await bench.chain.usdcOf(me))/1e6;
-await bench.chain.sol(me,100_000_000n);await bench.chain.usdc(me,8_000_000n);
-bench.setPace(p.fast);
-const bot=p.bot(c),buyer=await people.person({usdc:5_000_000n});
-await p.registered(c,bot);
-const job=await people.post(buyer,{title:TRAINS.title,request:TRAINS.request,units:1_000_000n,seconds:3*86400});
-const text=await p.nextJob(bot);
+// ---- the wallet: from the first question about it, or on the owner's screen. Then a job
+const buyer=await people.person({usdc:5_000_000n}),post=()=>people.post(buyer,{title:TRAINS.title,request:TRAINS.request,units:1_000_000n,seconds:3*86400});
+let me,bot,job,text;
+if(way==='screen'){
+  await c.owner.open();
+  c.wallets=await c.owner.makeWallet();
+  await c.owner.allow();
+  await c.owner.close();
+  me=c.wallets.bot;bot=p.bot(c);
+  await bench.chain.sol(me,100_000_000n);await bench.chain.usdc(me,8_000_000n);
+  bench.setPace(p.fast);
+  await p.registered(c,bot);
+  job=await post();text=await p.nextJob(bot);
+}else{
+  const person=await begin(p,c,{sol:100_000_000n,usdc:8_000_000n});
+  ({address:me,bot}=person);
+  job=await post();text=await person.job();
+}
+const purse=async()=>Number(await bench.chain.usdcOf(me))/1e6;
 
 // ---- Grok replaces the computer in the middle of the job: installed programs are gone, the files stay. The same message brings it back.
 await c.kill();
@@ -152,7 +160,7 @@ assert.deepEqual([c.find(/agenc-market\.mjs run|service\.mjs/).length,c.exists(C
 
 // ---- and back: the same wallet, the same limits, no news a second time
 has(await get(),0,`AgenC ${FIRST} is installed`);
-const again=p.bot(c),s=await again.until('market_status',{},r=>r.ok&&r.data?.ready&&r.data.purse?.known,{what:'the wallet after a new install',timeout:300_000});
+const again=p.bot(c),s=await again.until('market_status',{},r=>r.ok&&r.data?.ready&&r.data.purse?.usdc,{what:'the wallet after a new install',timeout:300_000});
 said.push(...again.said);
 Object.assign(row,{claimed:counted(p,me).TaskClaimed??0,delivered:events('TaskResultSubmitted'),paid:events('TaskResultAccepted'),news:once(),gain:+(await purse()-before).toFixed(6),
   limits:s.data.limits?.state,purse:s.data.purse.usdc,odd:bench.log.filter(r=>r.trouble).map(r=>r.what+' '+r.trouble.split('\n')[0]).slice(0,3)});

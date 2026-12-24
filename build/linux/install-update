@@ -147,7 +147,7 @@ def install(source, encoded_manifest, signature):
         os.chmod(work, 0o755)
         say(f"installing {PACKAGE} {version}")
         result = subprocess.run(["apt-get", "-o", "DPkg::Lock::Timeout=120", "-o", "Dpkg::Options::=--force-confdef",
-                                 "-o", "Dpkg::Options::=--force-confold", "install", "-y", "-q", "--no-remove", deb],
+                                 "-o", "Dpkg::Options::=--force-confold", "install", "-y", "-q", "--no-remove", "--no-install-recommends", deb],
                                 env=SYSTEM_ENV, cwd="/")
         if result.returncode:
             raise Refusal(14, "apt-get could not install the package")

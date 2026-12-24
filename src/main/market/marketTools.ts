@@ -688,7 +688,7 @@ async function startSpend(client: WalletClient, method: SpendMethod, params: Met
       if (signal.aborted || !retry.live()) throw error;
       if (writeSignal.aborted) {
         unanswered = true;
-        failure = new WalletClientError("BUSY", "The wallet service did not answer.");
+        failure = new WalletClientError("BUSY", "Market did not answer.");
       } else {
         if (!networkReply(error)) throw error;
         failure = error;
@@ -943,7 +943,7 @@ export function registerMarketTools(server: McpServer, host: MarketToolHost, pro
         if ((name === "market_hire" || name === "market_post") && args.text_only_allowed === false &&
             (!Array.isArray(args.required_files) || !args.required_files.length)) {
           return { ...text({ ok: false, message: "Name the file in required_files or leave text_only_allowed out." }),
-            isError: true, ...noEffect(name, extra._meta, "No order reached the wallet.") };
+            isError: true, ...noEffect(name, extra._meta, "No order reached Market.") };
         }
         let connection: MarketToolConnection;
         try {
@@ -1252,11 +1252,11 @@ export function registerMarketTools(server: McpServer, host: MarketToolHost, pro
         const steps = card.paid ? ` The card says: ${paidSetupSteps(card).join(" ")}` : "";
         return {ok:true,agent:card.name,quote_id:cardId,outcome:"waiting",message:`Asked the person to ${what}.${steps}${figures ? ` ${figures.words} ${REPEAT_FIGURES}` : ""} ${WORK_CARD_WORDS} ${WHILE_A_CARD_WAITS}`,...(figures ? {card_figures:figures} : {})};
       }
-      if (host.supportsChosenWork?.() !== true) return { ok: false, message: "Choosing work needs the updated wallet. Market replaces it when paid jobs are idle." };
+      if (host.supportsChosenWork?.() !== true) return { ok: false, message: "Choosing work needs a Market update. Market updates itself when paid jobs are idle." };
       const { agentId, client } = connection;
       const { action, task, offset, text: written } = args as { action: "list" | "claim" | "submit" | "release"; task?: string; offset?: number; text?: string };
       if (written !== undefined && action !== "submit") return { ok: false, message: "A delivery goes with action submit only." };
-      if (written !== undefined && host.supportsOwnDelivery?.() !== true) return { ok: false, message: "Handing in your own delivery needs the updated wallet. Market replaces it when paid jobs are idle." };
+      if (written !== undefined && host.supportsOwnDelivery?.() !== true) return { ok: false, message: "Handing in your own delivery needs a Market update. Market updates itself when paid jobs are idle." };
       if (written !== undefined && !written.trim()) return { ok: false, message: "Write the delivery first." };
       if (written !== undefined && Buffer.byteLength(written) > 100_000)
         return { ok: false, message: "Keep the delivery to 100,000 bytes or less." };
@@ -1268,7 +1268,7 @@ export function registerMarketTools(server: McpServer, host: MarketToolHost, pro
           const page = await client.call("work.list", { agentId, task, offset }, { signal: extra.signal });
           // A lookup can return the refusal for one job beside another job's draft and actions.
           if (task && page.held && task !== page.held.task) {
-            const reason = page.held.cleanup ? "This agent has an expired claim. Review cleanup first."
+            const reason = page.held.cleanup ? "This agent has an overdue job. Close it first."
               : page.held.contest ? "This agent holds a contest entry. It cannot be released early."
               : page.eligibility?.message || "This agent already holds another job.";
             return { ok: true, jobs: [], next: null, held: null, eligibility: page.eligibility && { ...page.eligibility, message: reason },
@@ -1306,7 +1306,7 @@ export function registerMarketTools(server: McpServer, host: MarketToolHost, pro
         // What the card says moves, in cents, now and again once the person answered (workFigures.ts).
         const cardFigures = workFigures(quote);
         const card = action === "release" && quote.job.cleanup ? "cleanup" : action;
-        const label = { claim: "Take job", submit: "Submit result", release: "Give job back", cleanup: "Close expired claim" }[card];
+        const label = { claim: "Take job", submit: "Submit result", release: "Give job back", cleanup: "Close overdue job" }[card];
         workAnswers.asked(quote.id, agentId, card, `${label}: ${jobTitle(quote.job.title)}`, quote.expiresAt, cardFigures?.words);
         // The room watch knows this card from now on: the person's no to it is not asked again (money review 11).
         noteSubmitCard(quote);

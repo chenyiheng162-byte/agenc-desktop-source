@@ -35,6 +35,16 @@ export function partyInSentence(party: string): string {
   return party === "Your main balance" || party === "An outside address" || party === "Your agent" ? party.charAt(0).toLowerCase() + party.slice(1) : party;
 }
 
+/** The three figures of a transfer, named by who gets the money and who it leaves (From and To stand above them). */
+export function transferLabels({ from, to }: { from: string; to: string }): { gets: string; leaves: string; left: string } {
+  const payer = partyInSentence(from);
+  return {
+    gets: to === "An outside address" ? "The address gets" : `${to} gets`,
+    leaves: `Leaves ${payer}, at most`,
+    left: from === "Your main balance" ? `Left in ${payer}` : `Left with ${payer}`,
+  };
+}
+
 const STATE_WORDS: Record<PaymentOutcome["state"], string> = {
   pending: "Transfer sent, waiting for the network.",
   confirmed: "Transfer confirmed.",
@@ -42,7 +52,8 @@ const STATE_WORDS: Record<PaymentOutcome["state"], string> = {
 };
 
 /** Older quotes have one payer. On a USDC return the main balance can cover the agent's SOL costs. */
-function transferFigures(quote: Quote | CreditQuote, from: string): [string, string][] {
+function transferFigures(quote: Quote | CreditQuote, parties: { from: string; to: string }): [string, string][] {
+  const { from } = parties, labels = transferLabels(parties);
   if (quote.kind === "collect") {
     const figures: [string, string][] = [
       ["Maximum SOL from your main balance", exactSol(quote.maximumDebit)],
@@ -52,8 +63,8 @@ function transferFigures(quote: Quote | CreditQuote, from: string): [string, str
     return figures;
   }
   if (quote.asset !== "USDC") return [
-    ["Maximum debit", exactSol(quote.maximumDebit)],
-    ["Balance after transfer", exactSol(quote.retained)],
+    [labels.leaves, exactSol(quote.maximumDebit)],
+    [labels.left, exactSol(quote.retained)],
   ];
   if (quote.kind === "reclaim" && "feePayer" in quote && quote.feePayer === quote.recipient) return [
     [`USDC from ${from}`, exactSol(quote.credit)],
@@ -62,8 +73,8 @@ function transferFigures(quote: Quote | CreditQuote, from: string): [string, str
     ["SOL left in your main balance", exactSol(quote.retainedSol)],
   ];
   return [
-    ["Maximum debit", `${exactSol(quote.credit)} + ${exactSol(quote.maximumDebit)}`],
-    ["Balance after transfer", `${exactSol(quote.retained)} + ${exactSol(quote.retainedSol)}`],
+    [labels.leaves, `${exactSol(quote.credit)} + ${exactSol(quote.maximumDebit)}`],
+    [labels.left, `${exactSol(quote.retained)} + ${exactSol(quote.retainedSol)}`],
   ];
 }
 
@@ -85,14 +96,14 @@ export function TransferQuote({ quote, outcome, onConfirm, onChecked, agentName,
     setError("");
     try {
       const receipt = await walletCall(retry ? "wallet.confirmTransfer" : "wallet.operationOutcome", { id: quote.id });
-      if (!receipt || receipt.id !== quote.id) throw new Error("The wallet could not find this receipt.");
+      if (!receipt || receipt.id !== quote.id) throw new Error("Market could not find this receipt.");
       if (quote.kind === "collect" && !matchesCollection(quote, receipt, outcome?.signature))
         throw new Error("The receipt does not match the collection. Check again.");
       onChecked?.(receipt);
       setChecked(receipt);
       setCheckedAt(Date.now());
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The wallet could not read this transfer.");
+      setError(cause instanceof Error ? cause.message : "Market could not read this transfer.");
     } finally { setBusy(false); }
   }
 
@@ -110,26 +121,26 @@ export function TransferQuote({ quote, outcome, onConfirm, onChecked, agentName,
       <p>Requested {credit}</p><p>Operation {quote.id}</p><p>Receipt {current.signature}</p>
     </details>
   </section>;
-  const figures = transferFigures(quote, parties.from);
+  const figures = transferFigures(quote, parties), labels = transferLabels(parties);
   const note = "feeNote" in quote ? quote.feeNote : "reserveNote" in quote ? quote.reserveNote : null;
   return <section aria-label={collect ? "Collection quote" : "Transfer quote"} style={{ overflowWrap: "anywhere" }}><h3>{collect ? "Review collection" : "Review transfer"}</h3>
     <dl className="market-costs"><Line label="From">{parties.from}</Line><Line label="To">{parties.to}</Line>
       {quote.asset === "USDC" ? <>
         {quote.kind === "withdraw" && <Line label="Address"><code>{quote.recipient}</code></Line>}
-        <Line label={collect ? "Credit to collect" : "Recipient receives"}>{credit}</Line>
+        <Line label={collect ? "Credit to collect" : labels.gets}>{credit}</Line>
         <Line label="Network fee">{exactSol(quote.fee)}</Line>
         <Line label={quote.createRecipientAccount ? "New USDC account rent" : "Account rent"}>{exactSol(quote.rent)}
           {quote.kind === "withdraw" && quote.rent.lamports !== "0" && " (not returned)"}</Line>
         {figures.map(([label, amount]) => <Line key={label} label={label}>{amount}</Line>)}
       </> : <>
-        <Line label="Recipient receives"><Dollars amount={quote.credit} /></Line>
+        <Line label={labels.gets}><Dollars amount={quote.credit} /></Line>
         <Line label="Network fee"><Dollars amount={quote.fee} /></Line>
-        <Line label="Maximum debit"><Dollars amount={quote.maximumDebit} /></Line>
-        <Line label="Balance after transfer"><Dollars amount={quote.retained} /></Line>
+        <Line label={labels.leaves}><Dollars amount={quote.maximumDebit} /></Line>
+        <Line label={labels.left}><Dollars amount={quote.retained} /></Line>
       </>}</dl>
     {typeof note === "string" && <p className="market-muted">{note}</p>}
     {current ? <><p role="status">{collect
-      ? current.state === "failed" || !matchesCollection(quote, current) ? "The wallet could not verify the collection. Check the receipt."
+      ? current.state === "failed" || !matchesCollection(quote, current) ? "Market could not verify the collection. Check the receipt."
         : current.state === "pending" ? "Collection is awaiting confirmation. Check the receipt before trying again."
         : `Collected ${creditAmount(quote.credit)} for ${partyInSentence(parties.to)}.`
       : <>{STATE_WORDS[current.state] ?? `Transfer ${current.state}.`}{current.state === "confirmed" && <> <Dollars amount={quote.credit} /> to {partyInSentence(parties.to)}.</>}</>}</p>
@@ -150,7 +161,7 @@ export function TransferQuote({ quote, outcome, onConfirm, onChecked, agentName,
       {collect && <p>Job {quote.task}</p>}
       <p>{collect ? "SOL payer" : "From address"} {quote.payer}</p>
       <p>To address {quote.recipient}</p>
-      <p>{collect ? "Credit" : "Recipient receives"} {credit}</p>
+      <p>{collect ? "Credit" : labels.gets} {credit}</p>
       <p>Network fee {exactSol(quote.fee)}</p>
       {quote.asset === "USDC" && <p>Account rent {exactSol(quote.rent)}</p>}
       {figures.map(([label, amount]) => <p key={label}>{label} {amount}</p>)}

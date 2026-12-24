@@ -22,7 +22,7 @@ for (const p of [home, core, project])
 const runtimeNode = bin.split("/node_modules/")[0] + "/node_modules/.agenc-node/bin";
 const env = { HOME: home, USER: process.env.USER, LOGNAME: process.env.USER, SHELL: "/bin/bash", LANG: "C.UTF-8",
   PATH: runtimeNode + ":" + process.env.PATH, AGENC_HOME: core, AGENC_BIN: bin,
-  AGENC_DESKTOP_TIMELINE: "1", AGENC_DESKTOP_OUTSIDE_AGENTS: "1", ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  AGENC_DESKTOP_TIMELINE: "1", AGENC_DESKTOP_OUTSIDE_AGENTS: "1", ELECTRON_DISABLE_SANDBOX: "1",
   DEEPSEEK_API_KEY: "via-recorder", DEEPSEEK_BASE_URL: proxy,
   AGENC_WALLET_SERVICE: join(root, "absent.mjs") };
 writeFileSync(join(core, "config.toml"), 'config_version = 2\nmodel = "deepseek-flash"\nmodel_provider = "deepseek"\nreasoning_effort = "low"\nmax_output_tokens = 2048\n');
@@ -35,7 +35,7 @@ git("commit", "-qm", "Start");
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const port = 12000 + Math.floor(Math.random() * 20000);
 const log = openSync(join(root, "desktop.log"), "a");
-const app = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--use-mock-keychain", "--user-data-dir=" + join(root, "profile"), "--remote-debugging-port=" + port], { env, cwd: repo, stdio: ["ignore", log, log], detached: true });
+const app = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--use-mock-keychain", "--user-data-dir=" + join(root, "profile"), "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--remote-debugging-port=" + port], { env, cwd: repo, stdio: ["ignore", log, log], detached: true });
 console.log("Private test root", root);
 let cdp;
 async function dimensions(width, height) { await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }); }
@@ -84,11 +84,15 @@ try {
   assert.equal(await cdp.evaluate('return (await window.agenc.firstRunState()).needsOnboarding'), false);
   await shots("01-first", "59-first-run-completed");
   assert.deepEqual(await cdp.evaluate('return [...document.querySelectorAll(".topbar-pane-tools button")].map(b=>b.innerText.trim())'), ["Whisper", "Terminal", "Browser"]);
-  assert.equal(await cdp.evaluate('return document.querySelector(".profile-trigger-name")?.innerText'), "Account");
+  assert.equal(await cdp.evaluate('return document.querySelector(".profile-trigger-name")?.innerText'), "Profile");
   await shots("01-first", "70-pane-labels");
   await cdp.evaluate(`localStorage.setItem("agenc-desktop:last-cwd",${JSON.stringify(project)});localStorage.setItem("agenc-desktop:default-project-mode","project");location.reload();return true`);
   await wait(1600);
   await cdp.waitFor('return !!document.querySelector(".composer textarea")', "workspace");
+  // A new computer asks for a model first. The one of the placeholder key is connected.
+  await cdp.waitFor('return !!document.querySelector(".model-choice-rows button")', "the first question", 30000);
+  await cdp.evaluate('[...document.querySelectorAll(".model-choice-rows button")].find(b=>/DeepSeek/.test(b.innerText)).click();return true');
+  await cdp.waitFor('return !document.querySelector(".model-choice-rows")', "the answer to the first question");
   const first = "Fix add in cart.js so it adds the two numbers. Use the file edit tool. Reply in one sentence.";
   await prompt(first);
   assert.match(readFileSync(join(project, "cart.js"), "utf8"), /a \+ b/);

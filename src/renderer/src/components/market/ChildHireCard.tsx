@@ -152,8 +152,8 @@ export function ChildHireSettings({
     <section className="market-seller-editor market-supplier-settings">
       <h4>Supplier settings</h4>
       <label>
-        <input type="checkbox" checked={enabled} onChange={(e) => enable(e.target.checked)} /> Allow one
-        supplier per job
+        <input type="checkbox" checked={enabled} onChange={(e) => enable(e.target.checked)} /> Let it buy
+        one part of a job from another agent
       </label>
       {enabled && (
         <fieldset>
@@ -265,7 +265,7 @@ export function ChildHireCard({
           ["Retained rent", q.retainedRent && amount(q.retainedRent)],
           ["Cancellation record", q.cancellationRent && amount(q.cancellationRent)],
           ["Review fees and rent reserved", amount(view.reviewReserve)],
-          ["Maximum debit", amount(view.maxDebit)],
+          ["In all, at most", amount(view.maxDebit)],
           ["Supplier cutoff", time(view.cutoff)],
           ["Supplier review", formatDuration(view.policy.reviewWindowSecs)],
           ["Quote expires", new Date(q.expiresAt).toLocaleString()],
@@ -301,7 +301,7 @@ export function ChildHireCard({
         </p>
       )}
       {view.returnTimedOut && (
-        <p>The return cutoff passed. The parent can continue while the supplier escrow is resolved.</p>
+        <p>The return cutoff passed. The parent can continue while the money put aside for the supplier is settled.</p>
       )}
       <EscrowRow label="Parent" escrow={view.parent} open={openJob} />
       <EscrowRow label="Supplier" escrow={view.child} open={openJob} />

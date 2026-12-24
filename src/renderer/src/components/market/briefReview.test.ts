@@ -30,7 +30,7 @@ it("keeps the cards as they were from an hour on, and for a contest", () => {
   for (const terms of [{ reviewWindowSecs: 3_600 }, { reviewWindowSecs: 86_400 }]) {
     const [market, chat] = cards(terms) as [string, string];
     for (const html of [market, chat]) expect(html).not.toContain("to look at the delivery");
-    expect(market).toContain("the provider can be paid automatically.");
+    expect(market).toContain(`If you do nothing for ${terms.reviewWindowSecs === 3_600 ? "1 hour" : "24 hours"}, the provider can be paid.`);
     expect(chat).toContain("Paid automatically if left unreviewed for");
   }
   const contest = { maxEntries: 2, entryDepositLamports: "1", releaseAt: 1_900_100_000 };

@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WalletClientError } from "../../../../vendor/agenc-wallet/socket-client.js";
+import type { JobView } from "../../../../vendor/agenc-wallet/types.js";
 import type { Quote } from "../contract.js";
 import { markRestored } from "../owner/testing/restored.js";
 import { eventually, sampleLimits, worldMissing } from "../testing/world.js";
@@ -639,7 +640,11 @@ describe.skipIf(worldMissing)("what the buyer does with a delivery", () => {
     await world.killWallet(home.paths);
     await yes;
     await at!.restart();
-    await eventually(() => at!.bot.ctx.asks.get(ask.id)!.state === "done", "the outcome of the dispute", 40_000);
+    // Its end and what the status says of the job come in one moment.
+    const { asks } = at!.bot.ctx, state = await new Promise<string>(resolve => {
+      const look = setInterval(() => { if (asks.get(ask.id)!.state !== "done") return; clearInterval(look); void at!.bot.ctx.status().then(now => resolve(now.jobs[0]?.state ?? "")); }, 5);
+    });
+    expect(state).toMatch(/^disputed, the reviewers decide/);
     expect(await world.market.usdc(home.config.bot)).toBe(before - 600_000n);
     await once(["ClaimTaskWithJobSpec", 1], ["SubmitTaskResult", 2]);
   }, 120_000);
@@ -661,8 +666,21 @@ describe.skipIf(worldMissing)("what the buyer does with a delivery", () => {
     await notice("turned_down");
     const asked = await work("give_back", { job: name, reason: "The buyer is right." });
     expect(asked.data.state).toBe("asked");
+    // For a moment after the step the wallet service lists the job as delivered. On a slow computer that can take a while.
+    const { wallet } = bot.ctx, call = wallet.call.bind(wallet) as (method: string, ...rest: unknown[]) => Promise<{ jobs: JobView[] }>;
+    let lists = 0;
+    wallet.call = (async (method: string, ...rest: unknown[]) => {
+      const said = await call(method, ...rest);
+      return method === "jobs.list" ? (lists += 1, { ...said, jobs: said.jobs.map(row => row.task === job.task && row.status !== "in_review" ? { ...row, status: "delivered" } : row) }) : said;
+    }) as typeof wallet.call;
     expect(await bot.yes(asked.data.ask)).toMatchObject({ ask: { state: "done" } });
-    await eventually(async () => (await work("list")).data.over.some((row: { job: string }) => row.job === name), "the end of the job", 40_000);
+    // Nobody is asked about it any more in that very moment, and nothing says the opposite of the yes.
+    expect((await bot.ctx.status()).jobs).toEqual([]);
+    await bot.ctx.news();
+    // The list looks anew, and gets that old word.
+    expect((await work("list")).data.over.some((row: { job: string }) => row.job === name)).toBe(true);
+    expect(lists).toBeGreaterThan(0);
+    expect((await bot.ctx.status()).jobs).toEqual([]);
     expect(await buyer.job(job.id)).toMatchObject({ status: "refunded" });
   }, 90_000);
 

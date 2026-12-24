@@ -10,7 +10,7 @@ export function Availability({ heartbeat }: { heartbeat: ListingHeartbeat | null
 
 function ProviderStatus({ state }: { state: ReturnType<typeof availabilityView> }) {
   return <section className="market-provider-status" aria-label="Provider availability">
-    <span>{state.status === "available" ? "Provider available for jobs" : "Availability unknown"}</span>
+    <span>{state.status === "available" ? "Provider available for jobs" : "It has not said whether it takes jobs now"}</span>
     {state.ageSeconds !== null && <p className="market-inline market-label market-provider-times">
       <span>Heartbeat <time>{state.ageSeconds}s ago</time></span>
       {state.roomChecked !== null && <span>Room checked <time>{new Date(state.roomChecked).toLocaleTimeString()}</time></span>}

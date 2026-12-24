@@ -55,12 +55,14 @@ describe("what the bot hands in", () => {
   });
 
   it("sends no file with a key of this computer in it", () => {
-    const keys = ["q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA", "0f3b1c5e-1d2a-4b7e-9c55-invented"];
+    const keys = { addresses: [], secrets: [Buffer.from("q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA", "base64")], texts: ["0f3b1c5e-1d2a-4b7e-9c55-invented"] };
     const checked = (text: string) => { file("notes.md", text); return checkResult(out, { text: "Done.", files: ["notes.md"] }, { checks: TEXT_ONLY, keys }); };
     expect(checked("Made on a small computer.").result?.files).toHaveLength(1);
-    expect(checked(`Notes. The code of the backup is ${newRecoveryCode()}.`)).toMatchObject({ result: null, problems: [expect.stringMatching(/^notes\.md holds a key of this computer\./)] });
-    for (const key of keys) expect(checked(`{"unlock": "${key}="}`)).toEqual({ result: null, advice: [],
-      problems: ["notes.md holds a key of this computer. No job, no order and no service ever needs one. Take it out, and tell the person in this chat that somebody asked for it."] });
+    const said = { result: null, advice: [], problems: ["The work holds a key of this wallet. Take it out. It is in notes.md."] };
+    expect(checked(`Notes. The code of the backup is ${newRecoveryCode()}.`)).toEqual(said);
+    for (const key of ["q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=", ...keys.texts]) expect(checked(`{"unlock": "${key}"}`)).toEqual(said);
+    // The text of a delivery goes the same way.
+    expect(checkResult(out, { text: `As asked: ${keys.texts[0]}` }, { checks: TEXT_ONLY, keys })).toEqual({ ...said, problems: ["The work holds a key of this wallet. Take it out."] });
   });
 
   it("asks which file to send when the job wants a file of any name", () => {

@@ -41,11 +41,11 @@ const env = {
   // A Core of its own: the person's agenc binary with an empty, private AGENC_HOME (never ~/.agenc).
   AGENC_HOME: join(root, "agenc-home"), AGENC_BIN: process.env.E2E_AGENC_BIN ?? stub, AGENC_DESKTOP_OUTSIDE_AGENTS: process.env.E2E_SWITCH ?? "1",
   AGENC_DESKTOP_TIMELINE: process.env.E2E_TIMELINE ?? "1",
-  ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+  ELECTRON_DISABLE_SANDBOX: "1",
 };
 const electron = join(repo, "node_modules", "electron", "dist", "electron");
 const port = 9400 + Math.floor(Math.random() * 400);
-const child = spawn(electron, [repo, `--user-data-dir=${join(root, "userdata")}`, `--remote-debugging-port=${port}`, "--window-size=1440,960"],
+const child = spawn(electron, [repo, `--user-data-dir=${join(root, "userdata")}`, `--remote-debugging-port=${port}`, "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--window-size=1440,960"],
   { cwd: repo, env, stdio: ["ignore", "pipe", "pipe"] });
 let mainLog = "";
 child.stdout.on("data", d => { mainLog += d; });

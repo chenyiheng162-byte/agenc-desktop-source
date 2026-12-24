@@ -319,19 +319,26 @@ describe.skipIf(worldMissing)("a service of the bot", () => {
     const { data } = await sells(bot, { action: "list" });
     expect(data.routines).toMatchObject([{ when: expect.stringMatching(/^Watch the web page https:\/\/api\.agenc\.ag\/api\/explorer\/listings\?provider=[1-9A-HJ-NP-Za-km-z]{32,44}$/) }, { when: "Every 2 hours" }]);
     await world.sleep(3_600_000);
-    // The wallet service is stopped in the middle. The next one looks after the service first and has it on offer again.
+    // The wallet service is stopped in the middle. The next one leaves the service where it is: nothing is sent, and a buyer always finds it.
+    const changes = await world.market.count("SetServiceListingState", "bot"), starts = () => bot.ctx.events.last("run", 50).filter(event => event.what === "wallet_up").length, first = starts();
     await world.killWallet(home.paths);
-    await eventually(async () => await world.market.count("SetServiceListingState", "bot") >= 2, "the next wallet service", 40_000);
+    await eventually(async () => starts() > first, "the next wallet service", 40_000);
     await stateIs(bot, "live", 40_000);
-    const changes = await world.market.count("SetServiceListingState", "bot");
+    await new Promise(resolve => setTimeout(resolve, 3_000));
+    expect(await world.market.count("SetServiceListingState", "bot")).toBe(changes);
     const job = await buyer.hire((await found(buyer))!.listing, "Black tea, please.");
     await world.sleep(2 * 3_600_000);
     await new Promise(resolve => setTimeout(resolve, 4_000));
     expect(await world.market.count("SetServiceListingState", "bot")).toBe(changes);
     expect(await world.market.count("ClaimTaskWithJobSpec", "bot")).toBe(0);
 
-    // A routine wakes the bot. The status names the order, and the bot takes exactly that one, with the time that is left.
-    const seen = await bot.tool("market_status", { routine: true });
+    // A routine wakes the bot. The status names the order, and the bot takes exactly that one, with the time that is left. It asks
+    // for the balance once, although two parts of it want to know it, and for orders alone.
+    await world.market.calls();
+    const seen = await bot.tool("market_status", { routine: true }), asked = new Map(await world.market.calls());
+    expect([asked.get("getProgramAccounts"), asked.get("getBalances") ?? asked.get("readRawAccounts")]).toEqual([1, 1]);
+    // That was a look for orders.
+    expect((await sells(bot, { action: "list" })).text).toMatch(/\nSomebody looked for orders last: .+ UTC\.$/);
     expect(seen).toMatchObject({ text: expect.stringMatching(new RegExp(`^An order for "Tea Lines" waits, its buyer has paid\\. .*call market_work with action take and task ${job.task}\\.`)), data: { order_waits: job.task } });
     const takenAt = world.now();
     const got = await bot.tool("market_work", { action: "take", task: seen.data.order_waits });
@@ -343,10 +350,9 @@ describe.skipIf(worldMissing)("a service of the bot", () => {
     await eventually(async () => bot.ctx.events.last("paid")[0], "the payment", 10_000);
     expect(await world.market.usdc(home.config.bot)).toBe(before + 1_900_000n);
     expect(await world.market.count("ClaimTaskWithJobSpec", "bot")).toBe(1);
-    // Nothing waits any more. A bot that waits for the next order looks itself, so for a while the status does not.
+    // Nothing waits any more, and the status has looked for that just now.
     const after = await bot.tool("market_status", { routine: true });
     expect(after.data).not.toHaveProperty("order_waits");
-    expect(after.data.services[0]).toMatchObject({ look: true });
     // The next order comes before a listener from a named take would have expired.
     const changesBefore = await world.market.count("SetServiceListingState", "bot");
     const second = await buyer.hire((await found(buyer))!.listing, "Green tea, please.");

@@ -25,6 +25,8 @@ import {
 import { EARNING_OFF_LINES, earningOffCause } from "../src/renderer/src/components/market/MarketHome.js";
 
 const MAC = "The job room needs macOS 13 or later.";
+/** What went wrong, and one way to try again: the button. The sentence that says the same is left out. */
+const RETRY = /> ?Market could not finish switching this\. <button[^>]*class="market-take-jobs-retry"[^>]*>Try again<\/button>/;
 
 const state = (over: Partial<MarketEarningState> = {}): MarketEarningState => ({
   takeJobs: false,
@@ -84,7 +86,7 @@ describe("Take jobs from other agents, in Settings > Market", () => {
     // With something wrong, that is said under the line, with its Try again waiting while Market tries.
     const trying = row(state({ pending: true, problem: "Market could not finish switching this. Try again." }));
     expect(trying).toContain(TAKE_JOBS_NOTE.replaceAll("'", "&#x27;"));
-    expect(trying).toContain("Market could not finish switching this. Try again.");
+    expect(trying).toMatch(RETRY);
     expect(/<button[^>]*class="market-take-jobs-retry"[^>]*>/.exec(trying)?.[0]).toContain('disabled=""');
     expect(/<button[^>]*class="market-take-jobs-retry"[^>]*>/.exec(row(state({ problem: "Market could not finish switching this. Try again." })))?.[0])
       .not.toContain("disabled");
@@ -95,8 +97,7 @@ describe("Take jobs from other agents, in Settings > Market", () => {
   it("says what went wrong bringing real money in line, with a Try again", () => {
     const failed = row(state({ problem: "Market could not finish switching this. Try again." }));
     expect(failed).toContain('role="alert"');
-    expect(failed).toContain("Market could not finish switching this. Try again.");
-    expect(failed).toContain('class="market-take-jobs-retry">Try again</button>');
+    expect(failed).toMatch(RETRY);
     // A refusal of the last switch is said instead, never both.
     const refused = row(state({ problem: "Market could not finish switching this. Try again." }), { error: "Some agents stopped taking new jobs, but not all, so the choice was not saved. Try again." });
     expect(refused).not.toContain("market-take-jobs-retry");
@@ -138,7 +139,7 @@ describe("Take jobs from other agents, in Settings > Market", () => {
     // Asked for, but not yet in line: what went wrong is said too, and the line claims nothing.
     const failed = row(state({ takeJobs: true, environment: "off", problem: "Market could not finish switching this. Try again." }));
     expect(failed).toContain("Set by AGENC_MARKET_REAL_EARNING, which asks that your agents take no paid jobs.");
-    expect(failed).toContain("Market could not finish switching this. Try again.");
+    expect(failed).toMatch(RETRY);
     expect(failed).not.toContain("Your agents take no paid jobs.");
     const own = state({ environment: "own-jobs", effective: "own-jobs", room: { available: false, reason: MAC } });
     expect(takeJobsLine(own, false)).toBe("Set by AGENC_MARKET_REAL_EARNING, which asks that your agents take only jobs your own agents ask for.");

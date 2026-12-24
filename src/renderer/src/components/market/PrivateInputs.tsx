@@ -24,8 +24,8 @@ export interface PrivateInputsProps {
  */
 export function privateFilesElsewhere(posting: boolean): string {
   return posting
-    ? "Private files cannot go with a posted request. Put what the job needs in the request instead."
-    : "Private files go only to your own agents' services that this computer has checked. Put what the job needs in the request instead.";
+    ? "Private files cannot go with a posted request. Write what the job needs into the request."
+    : "You cannot send private files to this service. Write what the job needs into the request.";
 }
 
 export function PrivateInputs({ brief, criteria, recipient, processing, supported, onApprove, receipt, grant, onSelection, posting = false }: PrivateInputsProps) {
@@ -73,7 +73,7 @@ export function PrivateInputs({ brief, criteria, recipient, processing, supporte
     </>}
     {grant && !receipt && <section aria-label="Release private files">
       <h4>Release to this room</h4>
-      <p className="market-delivery-address">Worker wallet · {grant.preview.parties.authority}</p>
+      <p className="market-delivery-address">Worker's address · {grant.preview.parties.authority}</p>
       <p className="market-delivery-address">Claim · {grant.preview.parties.claim} · generation {grant.preview.parties.generation}</p>
       <p className="market-delivery-address">Room · {grant.preview.parties.room}</p>
       <details>

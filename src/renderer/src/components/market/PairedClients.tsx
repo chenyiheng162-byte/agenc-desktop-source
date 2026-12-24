@@ -41,10 +41,10 @@ export function PairedClients({ earlier = [] }: { readonly earlier?: readonly st
     const capability = await window.agenc.marketContinuity();
     setAvailable(
       capability.background
-        ? "The wallet keeps serving paired clients after Desktop closes."
+        ? "Market keeps serving paired clients after Desktop closes."
         : capability.appImage
           ? "The AppImage must stay open for this connection."
-          : "Keep Desktop open for this wallet connection.",
+          : "Keep Desktop open for this connection.",
     );
     setAudit(list.audit ?? []);
     setGrants(list.handoffs);

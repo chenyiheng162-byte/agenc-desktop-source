@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { deliveryFileProblem, deliveryFileType, MAX_DELIVERY_FILE_BYTES, MAX_DELIVERY_FILES } from "../../../../vendor/agenc-wallet/delivery-files.js";
-import { holdsKey, KEY_INSIDE } from "../store/key.js";
+import { holdsKey, KEY_INSIDE, type BotKeys } from "../secrets.js";
 import { agreedOutputs, botWrites, BOT_FILE_KINDS } from "./rules.js";
 
 /** The text of a delivery, in UTF-8 bytes. The wallet's own limit for a text the owner writes (`MAX_OWN_DELIVERY_BYTES`). */
@@ -29,8 +29,9 @@ export interface CheckedResult {
 }
 /** What the bot says it hands in: its text, and the names of files in the job's `out` folder. */
 export interface HandedIn { text?: string; files?: readonly string[] }
-export interface Asked { checks: readonly string[]; /** The job wants a pull request, so its text must name one. */ pullRequest?: boolean; /** What no file may hold (`keysHere`). */ keys?: readonly string[] }
+export interface Asked { checks: readonly string[]; /** The job wants a pull request, so its text must name one. */ pullRequest?: boolean; /** What neither the text nor a file may hold (`keysHere`). */ keys?: BotKeys }
 
+const NO_KEYS: BotKeys = { addresses: [], secrets: [], texts: [] };
 const kilobytes = (bytes: number) => `${Math.ceil(bytes / 1024)} KB`;
 export const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -103,7 +104,7 @@ function outNames(dir: string): string[] | "not-a-folder" {
   } catch (error) { if (missing(error)) return []; throw error; }
 }
 
-function readFile(dir: string, name: string, keys: readonly string[], problems: string[], advice: string[]): ResultFile | null {
+function readFile(dir: string, name: string, keys: BotKeys, problems: string[], advice: string[]): ResultFile | null {
   // A name can hold anything. Only one a delivery could carry is said back.
   if (deliveryFileType(name) === null || !botWrites(name)) {
     problems.push(`${/^[\w.-]{1,64}$/.test(name) ? name : "A file with an unusual name"} cannot be handed in. Use a simple name that ends in ${BOT_FILE_KINDS.join(", ")}.`);
@@ -119,7 +120,7 @@ function readFile(dir: string, name: string, keys: readonly string[], problems: 
   if (bytes === "not-a-file") problems.push(`${name} is a link or a folder. Put the file itself into the out folder.`);
   else if (bytes === "too-large") problems.push(`${name} is larger than ${kilobytes(MAX_DELIVERY_FILE_BYTES)}. Make it smaller.`);
   else {
-    const problem = bytes.length === 0 ? `${name} is empty.` : holdsKey(bytes, keys) ? `${name} ${KEY_INSIDE}` : deliveryFileProblem(name, bytes) !== null
+    const problem = bytes.length === 0 ? `${name} is empty.` : holdsKey(bytes, keys) ? `${KEY_INSIDE} It is in ${name}.` : deliveryFileProblem(name, bytes) !== null
       ? `${name} is not readable text. Save it as plain UTF-8 text.` : contentProblem(name, bytes, advice);
     if (problem === null) return { name, bytes, sha256: sha256(bytes) };
     problems.push(problem);
@@ -174,7 +175,7 @@ export function lengthReminder(text: string, limit: AnswerLimit | null): string 
  * Files the job names come along by themselves. Any other file goes only when the bot names it, so that notes and
  * half-done work in the folder never reach a buyer.
  */
-export function checkResult(out: string, { text = "", files }: HandedIn, { checks, pullRequest, keys = [] }: Asked): CheckedResult {
+export function checkResult(out: string, { text = "", files }: HandedIn, { checks, pullRequest, keys = NO_KEYS }: Asked): CheckedResult {
   const problems: string[] = [];
   const advice: string[] = [];
   const outputs = agreedOutputs(checks);
@@ -206,6 +207,7 @@ export function checkResult(out: string, { text = "", files }: HandedIn, { check
       : "The job asks for at least one file. Put it into the out folder and name it in files.");
 
   const body = Buffer.from(text);
+  if (holdsKey(text, keys)) problems.push(KEY_INSIDE);
   if (body.length > MAX_TEXT_BYTES) problems.push(`The text is longer than ${MAX_TEXT_BYTES.toLocaleString("en-US")} bytes. Make it shorter, or hand the long part in as a file.`);
   else if (body.toString() !== text || readable(body) === null) problems.push("The text has characters nobody can read. Send plain text.");
   // The wallet writes the list of files itself. A second one would read as part of the delivery's own.

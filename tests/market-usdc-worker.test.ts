@@ -103,7 +103,7 @@ describe("USDC worker approvals and answers", () => {
     const market = renderToStaticMarkup(createElement(WorkApproval, { quote, name: "Poet", refresh() {}, onNotice() {} }));
     const chat = renderToStaticMarkup(createElement(ChatWorkCard, { quote, name: "Poet", waiting: true, onOpenMarket() {} }));
     for (const html of [market, chat]) {
-      expect(html).toContain('aria-label="Take job for 0.30 USDC + 0.0030418 SOL from Poet');
+      expect(html).toContain('aria-label="Take job, put down 0.30 USDC + 0.0030418 SOL from Poet');
     }
   });
   it("uses the quoted agent ID while the name is unavailable", () => {
@@ -176,7 +176,7 @@ describe("USDC worker approvals and answers", () => {
       expect(market).toContain(whenWords(releaseBy * 1000));
       expect(chat).toContain(whenWords(releaseBy * 1000));
       expect(figures?.words).toContain(new Date(releaseBy * 1000).toISOString());
-      expect(market).toMatch(/this release fails/);
+      expect(market).toMatch(/your agent is due a credit for the deposit\. After that the deposit goes to the buyer, as if nothing had been delivered\./);
     } else for (const words of [market, chat, answer]) expect(words).toContain("0.00279096 SOL");
     expect(figures?.lines).toEqual(shortWorkCard(quote).lines);
     expect(answer).toContain("0.000123456 SOL");
@@ -261,8 +261,8 @@ it("keeps different currencies separate in a party's net changes", () => {
   const quote = settle("release", { late: true, returned: 334080 });
   quote.balances.push({ account: worker, net: usdc(300000) });
   const { market } = cards(quote);
-  expect(market).toMatch(/Net change for Your agent [^G]*0\.00263284 SOL/);
-  expect(market).toContain("Net change for Your agent 0.30 USDC");
+  expect(market).toMatch(/Your agent gets now [^G]*0\.00263284 SOL/);
+  expect(market).toContain("Your agent gets now 0.30 USDC");
   expect(market).not.toContain("0.00293284 SOL");
 });
 

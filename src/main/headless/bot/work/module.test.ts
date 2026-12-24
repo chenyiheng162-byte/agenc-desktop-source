@@ -10,6 +10,7 @@ import { module as owner } from "../owner/module.js";
 import { status } from "../status/module.js";
 import { module } from "./module.js";
 import { scene, type Scene } from "./testing/scene.js";
+import { firstLine } from "../testing/words.js";
 
 let at: Scene | undefined;
 afterEach(async () => { await at?.close(); at = undefined; }, 40_000);
@@ -39,12 +40,15 @@ describe.skipIf(worldMissing)("a job inside the limits", () => {
       const sent = await work("deliver", { job: got.data.job, text: "One\nTwo\nThree" });
       expect(sent).toMatchObject({ ok: true, data: { about: OTHERS_WORDS, title: "List three open mails", state: "sent" } });
       expect(text(sent)).toMatch(/ The deposit of 0\.\d+ (USDC|SOL) is back in the bot's wallet\. /);
-      expect(text(sent)).toMatch(/\n.*Shall I set up a routine that looks every 2 hours whether it is paid\? /);
+      expect(text(sent)).toMatch(/\nAsk the person this in your answer: .* shall I set up a routine that looks every 2 hours and tells you what is new\?$/);
       // The same call delivered again changes nothing.
       expect(await work("deliver", { job: got.data.job, text: "One\nTwo\nThree" })).toMatchObject({ ok: true, data: { state: "sent" } });
       expect(text(await work("read", { job: got.data.job }))).toContain("No answer from the buyer is known yet.");
       expect((await buyer.approve(job.id)).status).toBe("paid");
-      expect(await notice("paid")).toBe(`Payment received: ${pay} for "List three open mails". It is final.`);
+      const told = await notice("paid");
+      expect(firstLine(told)).toBe(`Payment received: ${pay} for "List three open mails". It is final.`);
+      // The deposit stands in the receipt of its job, as it was named when it came back.
+      expect(told).toContain(`\nDeposit back: ${/The deposit of (\S+ \w+) is back/.exec(text(sent))![1]}\n`);
       await once(["ClaimTaskWithJobSpec", 1], ["SubmitTaskResult", 1], ["ReleaseClaim", 0]);
       expect(states()).toEqual(["claimed", "given", "delivered"]);
       expect(at.bot.ctx.events.last("paid", 10)).toHaveLength(1);

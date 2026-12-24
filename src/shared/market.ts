@@ -48,12 +48,18 @@ export function usdcSellerFigures(quote: EarnFundingQuote) {
 
 export function minimumPayText(cents: number): string {
   const usdc = receiptAmount({ mint: USDC_MINT, decimals: 6, lamports: String(BigInt(cents) * 10_000n), usdCents: null });
-  return `Minimum for open jobs is ${formatUsd(cents)} in SOL or ${usdc}.`;
+  return `Takes no open job that pays less than ${formatUsd(cents)} in SOL or ${usdc}.`;
 }
 
 /** Quotes, history and credit collections write USDC one way (`exactAmount`): two to six decimals, never rounded. */
 export function receiptAmount(amount: Money): string {
   return amount.mint === USDC_MINT && amount.decimals === 6 ? creditAmount(amount) : exactAmount(amount);
+}
+
+/** "Second version" for a delivery that came back after changes were asked for. Null for a first one, and where an older wallet does not say. */
+export function versionWords(job: { readonly role: string; readonly round?: number }): string | null {
+  const round = job.role === "buying" ? job.round ?? 0 : 0;
+  return round <= 0 ? null : round === 1 ? "Second version" : round === 2 ? "Third version" : `Version ${round + 1}`;
 }
 
 /** Several agents can take this job and only the first delivery is paid. An older wallet does not say so. */
@@ -87,7 +93,7 @@ export type MarketHostStatus =
   /** This build cannot run the wallet at all; `message` says why. */
   | "unavailable";
 
-export const WAITING_FOR_WALLET = "Waiting for the wallet to answer. Check Jobs or USDC credits on Home. If the wait continues after paid work ends, restart your computer.";
+export const WAITING_FOR_WALLET = "Waiting for Market to answer. Check Jobs or USDC credits on Home. If the wait continues after paid work ends, restart your computer.";
 
 export interface WaitingDecision {
   readonly action: string;

@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startBot, stopBots, type RunningBot } from "../testing/bot.js";
 import { eventually, startWorld, worldMissing, type BotHome, type Party, type World } from "../testing/world.js";
 import { statusWords } from "../status/module.js";
-import { module } from "./module.js";
-import { hand, handAgain, placed, said, shown, take, until, waiting, worker, workersJob } from "./testing.js";
+import { deskOf, module } from "./module.js";
+import { firstLine } from "../testing/words.js";
+import { CAME_BACK, hand, handAgain, listener, placed, shown, take, until, waiting, worker, workersJob } from "./testing.js";
 
 let world: World, home: BotHome, other: Party, bot: RunningBot;
 afterEach(async () => { await stopBots(); await world?.close(); }, 30_000);
@@ -25,6 +26,24 @@ async function delivered(text: string): Promise<{ order: string; task: string }>
   return made;
 }
 const money = () => world.market.usdc(home.config.bot);
+/**
+ * A sleep in which the time of an order ends, and everything a person hears of its end then, whichever answer brings it. They write
+ * "at once", or only "later", when all is done. Whoever hears before that it comes back by itself hears the reason with that, and with the money its receipt alone.
+ */
+async function endOf(order: string, sleep: number, writes: "at once" | "later"): Promise<{ ends: string[]; lines: string[] }> {
+  const { lines, ask } = listener(bot);
+  await world.sleep(sleep);
+  if (writes === "at once") await ask("market_buy", { action: "list" });
+  await eventually(() => deskOf(bot.ctx).order(order).receipt === "done", "the end", 90_000);
+  expect(bot.ctx.events.last("order").some(event => event.order === order && event.state === "refunded")).toBe(true);
+  for (let i = 0; i < 2; i++) await ask("market_buy", { action: "list" });
+  // The money itself once, behind that or instead of it, and one receipt.
+  const ends = lines.map(line => line.replace(/^1 order is open\. /, "")).filter(line => CAME_BACK.test(line)), money = ends.pop()!;
+  expect(money).toMatch(/^Money back: 2\.00 USDC for "Ten names for a cat" is in the bot's wallet again\..*\nReceipt for "Ten names for a cat"\nBack: 2\.00 USDC\n/);
+  expect(lines.join("\n").match(/^Receipt for /gm)).toHaveLength(1);
+  expect(ends.length).toBeLessThan(writes === "later" ? 1 : 2);
+  return { ends: ends.length ? ends : [firstLine(money)], lines };
+}
 
 describe.skipIf(worldMissing)("settling an order", { timeout: 180_000 }, () => {
   it("sends a delivery back with the owner's yes, and pays the second one once", async () => {
@@ -77,11 +96,8 @@ describe.skipIf(worldMissing)("settling an order", { timeout: 180_000 }, () => {
     expect(down).toMatchObject({ data: { state: "turned_down", decided_by: expect.any(String) } });
     expect(await money()).toBe(3_000_000n);
 
-    await world.sleep(73 * HOUR);
-    await until(bot, order, "refunded");
+    expect((await endOf(order, 73 * HOUR, "at once")).ends).toEqual([expect.stringMatching(/^(?:Nobody disputed that "Ten names for a cat" was turned down\. Your 2\.00 USDC |Money back: 2\.00 USDC )/)]);
     expect(await money()).toBe(5_000_000n);
-    await eventually(() => bot.ctx.events.last("order").some(event => event.state === "refunded"), "the event");
-    await eventually(() => said(bot).some(text => text.startsWith("Money back: 2.00 USDC")), "the notice");
     expect(await world.market.count("AcceptTaskResult")).toBe(0);
   });
 
@@ -99,19 +115,21 @@ describe.skipIf(worldMissing)("settling an order", { timeout: 180_000 }, () => {
     await eventually(() => world.market.count("ExpireRejectFrozen", "worker"), "the end of the turn-down", 60_000);
     await world.market.forget(true);
     await world.market.cut(false, "bot");
-    await until(bot, order, "refunded");
+    const { lines, ask } = listener(bot), list = () => ask("market_buy", { action: "list" });
+    // Whoever asks for it has it looked up. How soon it is found without that depends on the network, and is not the matter here.
+    await eventually(async () => (await ask("market_buy", { action: "read", order })).data?.state === "refunded", "the end", 60_000);
     const looks = async () => (await world.market.calls("bot")).filter(([method]) => /^find.*Signature$/.test(method)).reduce((all, [, times]) => all + times, 0);
     await looks();
     let asked = 0;
     for (let minute = 0; minute < 15; minute += 1) {
       await world.sleep(60_000);
-      await bot.tool("market_buy", { action: "list" });
+      await list();
       asked += await looks();
     }
-    expect(said(bot).filter(text => text.startsWith("Money back"))).toEqual(["Money back: 0.02 SOL for \"Ten names for a cat\" is in the bot's wallet again."]);
+    expect(lines.filter(line => CAME_BACK.test(line))).toEqual(["Money back: 0.02 SOL for \"Ten names for a cat\" is in the bot's wallet again."]);
     expect(asked).toBeLessThan(8);
     await world.sleep(60_000);
-    await bot.tool("market_buy", { action: "list" });
+    await list();
     expect(await looks()).toBe(0);
   });
 
@@ -133,12 +151,15 @@ describe.skipIf(worldMissing)("settling an order", { timeout: 180_000 }, () => {
     await open();
     const { order } = await placed(bot, NAMES);
     expect(await money()).toBe(3_000_000n);
-    const cancelled = await bot.tool("market_buy", { action: "cancel", order });
-    expect(cancelled).toMatchObject({ ok: true, data: { state: "cancelled" } });
+    const { lines, ask } = listener(bot);
+    expect(await ask("market_buy", { action: "cancel", order })).toMatchObject({ ok: true, data: { state: "cancelled" } });
     expect(await money()).toBe(5_000_000n);
     expect(await bot.tool("market_buy", { action: "cancel", order })).toMatchObject({ ok: false, error: "gone" });
     expect(await world.market.count("CancelTask", "bot")).toBe(1);
-    await eventually(() => said(bot).some(text => text.startsWith("Money back: 2.00 USDC")), "the notice");
+    await eventually(() => deskOf(bot.ctx).order(order).receipt === "done", "the end", 60_000);
+    for (let i = 0; i < 2; i++) await ask("market_buy", { action: "list" });
+    // With the answer to that very step, or a moment later. Once.
+    for (const what of [/Money back: 2\.00 USDC/g, /^Receipt for "Ten names for a cat"\nBack: 2\.00 USDC\n/gm]) expect(lines.join("\n").match(what)).toHaveLength(1);
   });
 
   it("does not cancel what somebody works on, and gets the money back when nobody delivers", async () => {
@@ -147,19 +168,40 @@ describe.skipIf(worldMissing)("settling an order", { timeout: 180_000 }, () => {
     await take(other, task);
     expect(await bot.tool("market_buy", { action: "cancel", order })).toMatchObject({ ok: false, error: "taken" });
     await other.kill();
-    await world.sleep(25 * HOUR);
-    await until(bot, order, "refunded");
+    const { ends, lines } = await endOf(order, 25 * HOUR, "at once");
+    expect(ends).toHaveLength(1);
     // The price, and what the worker lost by not delivering.
     expect(await money()).toBe(5_300_000n);
-    await eventually(() => said(bot).some(text => text.startsWith("Money back: 2.00 USDC")), "the notice");
-    expect(said(bot).filter(text => text.startsWith("Money back"))).toEqual([expect.stringContaining("The bot's wallet also got 0.30 USDC, the deposit of the worker who did not deliver.")]);
+    expect(lines.filter(line => line.includes("bot's wallet also got 0.30 USDC, the deposit of the worker who did not deliver."))).toEqual([expect.stringContaining("\nBack: 2.00 USDC\nDeposit of the worker: 0.30 USDC\n")]);
+  });
+
+  it.each(["nobody took it", "nobody disputed the turn-down"])("says that the money is not there when the bot has no SOL for the last step, and then that it is: %s", async how => {
+    await open();
+    const { order } = how === "nobody took it" ? await placed(bot, NAMES) : await delivered("No.");
+    if (how !== "nobody took it") await bot.yes((await bot.tool("market_buy", { action: "turn_down", order, reason: "This is one word and no list of names." })).data.ask as string);
+    await other.kill();
+    // Everything was sent out meanwhile, but for what keeps the account open: 9,120 more pay for the last step.
+    await world.market.setBalance(home.config.bot, 890_880n);
+    const { lines, ask } = listener(bot), list = () => ask("market_buy", { action: "list" });
+    await world.sleep(73 * HOUR);
+    await list();
+    for (let i = 0; i < 3; i++) { await world.sleep(6 * 60_000); await list(); }
+    expect(await money()).toBe(3_000_000n);
+    await world.market.fund(home.config.bot, 0.01);
+    await world.sleep(6 * 60_000);
+    await eventually(() => deskOf(bot.ctx).order(order).receipt === "done", "the end", 90_000);
+    for (let i = 0; i < 2; i++) await list();
+    expect(await money()).toBe(5_000_000n);
+    const heard = lines.map(line => line.replace(/^1 order is open\. /, "")), first = (said: RegExp) => heard.findIndex(line => said.test(line));
+    const [soon, not, back] = [first(/ come back by themselves\./), first(/ are not back yet\. The marketplace still holds them\. |The money cannot come back yet\./), first(/^Money back: 2\.00 USDC for "Ten names for a cat" is in the bot's wallet again\./)];
+    expect([soon >= 0, not > soon, back > not]).toEqual([true, true, true]);
+    expect(heard.filter(line => /^Money back/.test(line))).toHaveLength(1);
   });
 
   it("gets the money back when nobody takes the job in time", async () => {
     await open();
     const { order } = await placed(bot, NAMES);
-    await world.sleep(25 * HOUR);
-    await until(bot, order, "refunded");
+    expect((await endOf(order, 25 * HOUR, "later")).ends).toEqual([expect.stringMatching(/^Money back: 2\.00 USDC for "Ten names for a cat" is in the bot's wallet again\. .*Nobody took this request in time, /)]);
     expect(await money()).toBe(5_000_000n);
   });
 });

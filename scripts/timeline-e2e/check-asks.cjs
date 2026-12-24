@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
           const rgba=s=>{const n=s.match(/[\\d.]+/g)?.map(Number)||[0,0,0,0];return [n[0],n[1],n[2],n[3]??1];};
           const mix=(f,b)=>[0,1,2].map(i=>f[i]*f[3]+b[i]*(1-f[3]));
           const lum=c=>c.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
-          return [...document.querySelectorAll('.tl-ask-label,.tl-ask-note,.tl-ask .perm-choice-hint,.tl-ask .permission-request-reason')].filter(el=>el.textContent.trim()).map(el=>{
+          return [...document.querySelectorAll('.tl-ask-label,.tl-ask-note,.tl-ask .perm-choice-hint,.tl-ask .permission-request-reason,.tl-ask .ask-send:not(:disabled)')].filter(el=>el.textContent.trim()).map(el=>{
             let bg=[255,255,255]; const chain=[];for(let n=el;n;n=n.parentElement)chain.unshift(n);
             for(const n of chain)bg=mix(rgba(getComputedStyle(n).backgroundColor),bg);
             const a=lum(bg),b=lum(mix(rgba(getComputedStyle(el).color),bg));return {text:el.textContent,ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
@@ -76,8 +76,9 @@ app.whenReady().then(async () => {
     assert.deepEqual(await js(`return window.asksTest.responses[0].decision;`), {behavior:'allow',scope:'once',exitPlan:{action:'approve'}});
     await setup('conflict'); assert.equal(await js(`return document.querySelector('.tl-plan-actions .btn-primary').matches(':disabled');`),true);
     await setup('command'); await js(`window.asksTest.finish();`); await wait();
-    assert.equal(await js(`return [...document.querySelectorAll('.permission-decision')].every(el=>el.matches(':disabled'));`),true);
-    await js(`document.querySelector('.permission-decision.primary').click();`);
+    // A request whose turn ended keeps its words, says so, and has no button left to press.
+    assert.equal(await js(`return document.querySelectorAll('.tl-ask .permission-decision').length;`),0);
+    assert.match(await js(`return document.querySelector('.tl-ask').innerText;`), /This turn ended before you answered\./);
     assert.equal(await js(`return window.asksTest.responses.length;`),0);
     await shot('expired-command');
     await setup('command'); await click('.permission-decision.primary');

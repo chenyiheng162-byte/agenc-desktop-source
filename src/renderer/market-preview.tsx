@@ -13,6 +13,9 @@ import "./src/look/tokens.css";
 import "./src/look/frame.css";
 // The chat's ticker line (its mark and ink), which Market shows while it waits.
 import "./src/look/lead.css";
+// The look's focus ring and its width, as in the app.
+import "./src/look/composer.css";
+import "./src/look/keyboard.css";
 
 type MarketWindow = { agenc?: Record<string, unknown> };
 const host = window as unknown as MarketWindow;

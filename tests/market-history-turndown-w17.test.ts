@@ -16,6 +16,6 @@ it("names a turn-down a turn-down, and a job update still a job update", () => {
   const shown = text(renderToStaticMarkup(createElement(MoneyHistory, { rows: [row("turn-down", "-1794000"), row("job update", "-5000")],
     gaps: [], amount, onReceipt: () => {} })));
   expect(shown).toContain("Turn-down · Money out $0.18");
-  expect(shown).toContain("Job update · Money out");
-  expect(shown.match(/Job update/g)).toHaveLength(1);
+  expect(shown).toContain("Step of a job · Money out");
+  expect(shown.match(/Step of a job/g)).toHaveLength(1);
 });

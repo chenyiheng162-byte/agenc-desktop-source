@@ -215,7 +215,7 @@ async function runRenderedHarness(): Promise<HarnessResult> {
     const output = await new Promise<{ stdout: string; stderr: string }>((resolveOutput, reject) => {
       const child = spawn(
         electronPath,
-        [process.platform === "linux" ? "--ozone-platform=headless" : "--headless", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + profilePath, mainPath],
+        [...(process.platform === "linux" ? ["--ozone-platform=headless", "--ozone-override-screen-size=1600,1200"] : ["--headless"]), "--no-sandbox", "--disable-gpu", "--user-data-dir=" + profilePath, mainPath],
         {
           cwd: repoRoot,
           env: { ...process.env, ELECTRON_DISABLE_SECURITY_WARNINGS: "true", SIDEBAR_RENDER_HARNESS_HTML: htmlPath },

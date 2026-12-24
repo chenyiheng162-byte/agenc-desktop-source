@@ -6,7 +6,7 @@ import { MODULES } from "../registry.js";
 import { startBot, stopBots } from "../testing/bot.js";
 import { chatWith, newBot } from "../testing/chat.js";
 import { eventually, startWorld, worldMissing, type World } from "../testing/world.js";
-import { markRestored } from "./testing/restored.js";
+import { keepHome, markRestored } from "./testing/restored.js";
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 120_000 });
 const words = (answer: ToolAnswer): string => answer.ok ? answer.text : answer.message;
@@ -50,6 +50,36 @@ describe.skipIf(worldMissing)("a wallet that is looked after in the chat, after 
     expect(await say(once.data.ask)).toMatchObject({ ok: true, data: { state: "done" },
       text: "Your bot works on this computer again. Go on with what the person wanted: call the same tool once more." });
     expect(words(await next())).toMatch(/^No limits for paid work are set\. .*\nLet your bot do this alone\?\n/);
+  });
+
+  it("says of each job from when it is, promises nothing, and tells what became of them after the word about the old computer", async () => {
+    const buyer = await world.party("buyer", { sol: 3, usdc: 50 }), { home, bot, talk } = await newBot(world, { sol: 0.3, usdc: 5 }, { name: "yesterday" });
+    await buyer.owner.call("agents.setBudget", { agentId: buyer.agentId, perDayCents: 100_000 });
+    const handedIn = async (request: string) => {
+      const job = await buyer.post({ request, usdc: "1.00" });
+      const mine = await eventually(async () => { const said = await talk("market_work", { action: "take", task: job.task! }); return said.data?.state === "yours" && said; }, "the job", 60_000);
+      expect(await talk("market_work", { action: "deliver", job: mine.data.job, text: "The tern." })).toMatchObject({ ok: true });
+      return { id: job.id, job: mine.data.job as string };
+    };
+    const paid = await handedIn("Name one bird of the coast."), waiting = await handedIn("Name one bird of the hills.");
+    await bot.stop();
+    const bringBack = keepHome(home, `${home.paths.home}-kept`);
+    expect((await buyer.approve(paid.id)).status).toBe("paid");
+    bringBack();
+    markRestored(home, world.now());
+    const again = await startBot(world, home, MODULES), chat = chatWith(world, again), jobs = async () => new Map((await chat.talk("market_status")).data.jobs.map((row: { job: string }) => [row.job, row]));
+    await eventually(() => again.background.context(), "the wallet service");
+    const told = await chat.talk("market_status"), then = { state: expect.stringMatching(/^with the buyer when the backup was made, .+ UTC$/), next: expect.stringContaining("asks about the old computer"), busy: false, deliverBy: null };
+    expect(told.data.jobs).toContainEqual(expect.objectContaining({ job: waiting.job, ...then }));
+    for (const row of told.data.jobs) expect(row).toMatchObject(row.job === waiting.job ? then : { job: paid.job, state: expect.stringMatching(/^(?:with the buyer when the backup was made|paid)/) });
+    expect(words(told)).not.toContain("paid by itself");
+    expect(words(await chat.talk("market_work", { action: "list" }))).toContain('"Name one bird of the hills", with the buyer when the backup was made, ');
+    // After the word it is as the marketplace says.
+    const asked = await chat.talk("market_work", { action: "next" });
+    expect(words(asked)).toContain("Let your bot work on this computer again?\n");
+    expect(await chat.yes(asked.data.ask)).toMatchObject({ ok: true, data: { state: "done" } });
+    await eventually(async () => !(await jobs()).has(paid.job), "the payment", 60_000);
+    expect((await jobs()).get(waiting.job)).toMatchObject({ state: "with the buyer", next: expect.stringMatching(/^without an answer it is paid by itself after /) });
   });
 
   it.each([

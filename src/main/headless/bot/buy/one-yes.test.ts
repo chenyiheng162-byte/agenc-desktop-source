@@ -43,6 +43,17 @@ describe.skipIf(worldMissing)("one yes for a delivery", { timeout: 240_000 }, ()
     expect((await call("read")).data).toMatchObject({ state: "paid", delivery: { text: expect.stringContaining("a frog jumps in") } });
   });
 
+  it("asks the wallet service about the job once for what is shown, and once for what paying costs", async () => {
+    const { bot, call, yes, paid } = await delivered(), { wallet } = bot.ctx, ask = wallet.call.bind(wallet), asked: string[] = [];
+    wallet.call = ((method: string, ...rest: unknown[]) => { asked.push(method); return (ask as (...all: unknown[]) => Promise<unknown>)(method, ...rest); }) as typeof wallet.call;
+    const read = await call("read");
+    wallet.call = ask;
+    expect(asked.filter(method => method === "jobs.get")).toHaveLength(2);
+    expect(read.data).toMatchObject({ state: "asked", delivery: { text: expect.stringContaining("a frog jumps in") } });
+    expect(await yes(read.data.ask)).toMatchObject({ ok: true, data: { state: "done" } });
+    expect(await paid()).toBe(1);
+  });
+
   it("comes with the last part of a long one, and until then the bot reads on", async () => {
     const { call, yes, paid } = await delivered("old pond / a frog jumps in\n".repeat(600)), first = await call("read");
     expect(first.data).toMatchObject({ state: "delivered", delivery: { part: 1, parts: 2 } });

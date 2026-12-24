@@ -28,7 +28,7 @@ async function readQuote(draft: Draft): Promise<ApprovalView> {
     : await marketCall("wallet.quotePost", { ...draft.params, idempotencyKey });
   if (draft.method === "wallet.quotePost" && draft.params.contestEntries !== undefined &&
       (approval?.terms?.contest?.maxEntries !== draft.params.contestEntries || !approval.contestCosts)) {
-    throw new Error("Restart Market with the contest wallet to post this contest.");
+    throw new Error("Restart Market to post this contest.");
   }
   // An expired replacement must not start another read.
   if (!approval?.id || !approval.jobId || !approval.terms || !Number.isFinite(approval.expiresAt) || approval.expiresAt <= Date.now()) {

@@ -25,7 +25,7 @@ import type {
 import { approvalFromMain, APPROVAL_REQUIRED, fundingApprovalText, STILL_SAVING, receiptAmount, usdcUnits, type MarketEarnsNotBack } from "../../shared/market.js";
 import { listAllJobs } from "../../shared/marketJobs.js";
 import { approvalResult, chatsForLiveCards, noteChatCardOutcome, noteMarketAnswer, replaceWorkRecord } from "./components/market/chatCardRecords.js";
-import { READ_GAP_MS, rereadMs } from "./components/market/readPace.js";
+import { BACKOFF_MAX_MS, READ_GAP_MS, rereadMs } from "./components/market/readPace.js";
 import { verifyFileBytes } from "./components/market/readDeliveryPart.js";
 import { dismissedWork, keepWorkCards, withWorkOutcomes, workNeedsAnswer, workSlot, type WorkCard } from "./components/market/workQuoteExpiry.js";
 import { keepUsdc } from "./components/market/lastUsdc.js";
@@ -376,6 +376,10 @@ export async function warmMarketPanel(state: MarketHostState): Promise<boolean> 
   }
 }
 
+/** What a failed read says. A wallet with too many calls at hand (BUSY) did answer: nobody is offline then, and the next read asks again. */
+const trouble = (reason: unknown): string | null =>
+  reason instanceof MarketError && reason.code === "BUSY" ? null : reason instanceof Error ? reason.message : "Market did not answer.";
+
 /** The panel and the shell see the same version of each wallet reply. */
 type MarketSnapshot = Omit<MarketData, "overview"> & {
   readonly overview: WalletOverview | null;
@@ -469,9 +473,10 @@ function createMarketFeed() {
     let tick: ReturnType<typeof setTimeout> | undefined;
     let chatTimer: ReturnType<typeof setTimeout>;
     // A held card in view waits for a fresh read. It must not also wait for the server's pace (up to 15 minutes):
-    // it reads again after 20 s, and after each failure later and later, down to that pace.
+    // it reads again after 20 s, and after each failure later and later, down to two minutes, or under a limit to that pace.
     const held = () => panels > 0 && isWindowVisible() && !!(recheck || state.jobsStale || state.staleJobIds?.size);
-    const heldPace = () => rereadMs(Math.min(panelReadMs(state.host), PANEL_READ_MS * 2 ** Math.max(0, failures - 1)), failures);
+    const heldPace = () => Math.min(limited() ? Infinity : BACKOFF_MAX_MS,
+      rereadMs(Math.min(panelReadMs(state.host), PANEL_READ_MS * 2 ** Math.max(0, failures - 1)), failures));
     const heldByTrouble = () => held() && (failures > 0 || !!state.overview?.offline);
     const pace = () => heldByTrouble() ? heldPace() : rereadMs(panelReadMs(state.host), Math.max(failures, sideFailures));
     const limited = () => state.host.agencLimitReached || state.host.refreshesSlower;
@@ -627,7 +632,7 @@ function createMarketFeed() {
       if (failed) {
         failures++;
         holdAll();
-        update({ loadError: failed.reason instanceof Error ? failed.reason.message : "Market did not answer." });
+        update({ loadError: trouble(failed.reason) });
       } else if (roles === "both") {
         if (!fullReading && !state.overview?.offline && failures) {
           failures = 0;
@@ -707,7 +712,7 @@ function createMarketFeed() {
         holdAll();
       } else if (failures === previousFailures) failures = 0;
       sideFailures = failed && figured ? sideFailures + 1 : 0;
-      if (failed) update({ loadError: failed.reason instanceof Error ? failed.reason.message : "Market did not answer." });
+      if (failed && !figured) update({ loadError: trouble(failed.reason) });
       else if (!failures) update({ loadError: null });
       lastFull = Date.now();
       fullReading = false;
@@ -780,6 +785,13 @@ function createMarketFeed() {
       holdAll();
       void refresh(true);
     });
+    // The computer's network is back: whoever looks at "Offline" does not wait for the next turn.
+    const online = () => {
+      if (!failures && !state.overview?.offline || panels === 0 || resting()) return;
+      failures = Math.min(failures, 1);
+      void refresh(true);
+    };
+    window.addEventListener("online", online);
     const offEvent = window.agenc.onMarketEvent(event => {
       if (!active) return;
       if (resting()) sleeping = true;
@@ -820,6 +832,7 @@ function createMarketFeed() {
         clearTimeout(chatTimer);
         offVisibility();
         offShown();
+        window.removeEventListener("online", online);
         offEvent();
         inboxGate.stop();
         workGate.stop();
@@ -1274,9 +1287,11 @@ export function dayText(ts: number, now: number = Date.now()): string {
   return day.toLocaleDateString(undefined, sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 
-/** "$1.50" or "1.5" to cents. Null when it is not a positive amount. */
+/** "$1.50" or "1.5" to cents. Null when it is not a positive amount. A comma parts thousands ("1,000") or stands before the cents ("1,50"). */
 export function parseDollars(text: string): number | null {
-  const clean = text.replace(/[$,\s]/g, "");
+  const typed = text.replace(/[$\s]/g, "").replace(/^(\d*),(\d{0,2})$/, "$1.$2");
+  if (typed.includes(",") && !/^[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/.test(typed)) return null;
+  const clean = typed.replace(/,/g, "");
   if (!/^\d{0,7}(\.\d{0,2})?$/.test(clean) || clean === "" || clean === ".") return null;
   const cents = Math.round(Number(clean) * 100);
   return Number.isFinite(cents) && cents >= 0 ? cents : null;
@@ -1320,7 +1335,10 @@ export function marketBalance(amount: Money, known: boolean | undefined): string
   return balanceUnread(known) ? UNREAD_BALANCE : marketDollars(amount);
 }
 
-/** A Home balance or subtotal. Each USDC is worth one dollar in this display estimate. */
+/**
+ * A Home balance or subtotal. Each USDC is worth one dollar in this display estimate, and nothing is worth nothing at any
+ * rate. Null for a known amount without a rate (Market started offline).
+ */
 export function marketBalanceTotal({ balance, balanceKnown, usdcBalance }: {
   balance: Money | Money[];
   balanceKnown?: boolean;
@@ -1328,12 +1346,14 @@ export function marketBalanceTotal({ balance, balanceKnown, usdcBalance }: {
 }): string | null {
   const units = usdcUnits(usdcBalance);
   let total = units !== null && units > 0n ? units : 0n;
-  if (!Array.isArray(balance) && total === 0n) return marketBalance(balance, balanceKnown);
+  const amounts = (Array.isArray(balance) ? balance : [balance]).map(amount =>
+    amount.usdCents == null && amount.lamports === "0" ? { ...amount, usdCents: 0 } : amount);
+  if (!Array.isArray(balance) && total === 0n) return marketBalance(amounts[0]!, balanceKnown);
   if (balanceUnread(balanceKnown)) return UNREAD_BALANCE;
 
   // Start in millionths of a dollar. Keep any finer SOL digits until the whole sum is known.
   let places = 6;
-  for (const { usdCents, quotedUsd } of Array.isArray(balance) ? balance : [balance]) {
+  for (const { usdCents, quotedUsd } of amounts) {
     if (usdCents == null) return null;
     const quoted = quotedUsd !== undefined && Number.isFinite(Number(quotedUsd));
     if (!quoted && !Number.isFinite(usdCents)) return null;
@@ -1361,6 +1381,11 @@ export function marketBalanceTotal({ balance, balanceKnown, usdcBalance }: {
  */
 export function serviceWords(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Why a read failed, for a place that has a "Try again" of its own beside it: a sentence that says only that is left out. */
+export function besideTryAgain(text: string): string {
+  return text.split(/(?<=[.!?])\s+/).filter(sentence => !/^(?:please )?try again(?: (?:now|soon|later|in a (?:moment|minute|while)))?\.$/i.test(sentence)).join(" ") || text;
 }
 
 /** The service can put its own currency wording into a status, activity or error message. */

@@ -86,10 +86,10 @@ module.exports = async function checkHandoffs({ js, place, until, untilText, pan
   await hidden('Contest contest_1');
   await hidden('Retire identity and return stake');
   await untilText('Review contest registrations');
-  await clickText('Read wallet history');
-  await untilText('Hide wallet history');
-  await clickText('Hide wallet history');
-  await untilText('Read wallet history');
+  await clickText('Read money history');
+  await untilText('Hide money history');
+  await clickText('Hide money history');
+  await untilText('Read money history');
 
   // Jobs: a delivered hire gets the private collection, the supplier share and stars quoted with payment.
   await place('Jobs');
@@ -139,7 +139,7 @@ module.exports = async function checkHandoffs({ js, place, until, untilText, pan
   // Picking stars reads their cost at once (Review rating cost stays only as a retry).
   await untilText('4 of 5 stars. Permanent rating rent');
   // The button counts the stars' cost with the price.
-  await clickText("Approve and pay $0.20 plus $0.21 for the stars · up to $0.22 from My assistant's own money now", '.market-jobs');
+  await clickText("Approve and pay $0.20 plus $0.21 for the stars · with the fee up to $0.22 from My assistant's own money", '.market-jobs');
   await untilText('was paid to the provider');
   const approve = await js('return window.__handoff.approve');
   assert.equal(approve.rating, 4);

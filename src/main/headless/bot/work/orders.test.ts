@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULES } from "../registry.js";
 import { eventually, worldMissing } from "../testing/world.js";
+import { NOT_OUTSIDE } from "../words.js";
 import { scene, type Scene } from "./testing/scene.js";
 
 let at: Scene | undefined;
@@ -91,5 +92,26 @@ describe.skipIf(worldMissing)("an order for an own service", () => {
       expect(early).toBe(2);
     } finally { spy.mockRestore(); }
     await once(["ClaimTaskWithJobSpec", 1]);
+  }, 200_000);
+
+  it("comes in when it wants a pull request, because the person put that on offer, and goes back with its deposit when the bot cannot do it", async () => {
+    const { world, buyer, bot, work, once, states } = at = await scene({ modules: MODULES });
+    await world.market.fundUsdc(buyer.main, 20);
+    const offered = await bot.tool("market_sell", { action: "offer", name: "Typo fixer", summary: "I fix typos in your repository and open a pull request on GitHub.", price_usdc: "1.00", needs: ["A repository"], gives: ["A pull request"] });
+    await bot.yes(offered.data.ask);
+    const listing = await eventually(async () => {
+      await work("wait", { wait_seconds: 3 });
+      const offer = (await bot.ctx.reader.call("overview", { localOnly: true })).agents.find(agent => agent.id === bot.ctx.agentId)?.earn.offers[0];
+      return offer?.status === "live" && offer.listing;
+    }, "the service to be on offer", 60_000);
+    const order = await buyer.hire(listing, "Fix the typo in README.md of https://github.com/example/harbour and open a pull request there.");
+    const got = await eventually(async () => { const said = await work("wait", { wait_seconds: 20 }); return said.data?.state === "yours" && said; }, "the order", 60_000);
+    expect(got.data.run_code).toContain(NOT_OUTSIDE);
+    expect(await work("deliver", { text: "I fixed the typo." })).toMatchObject({ ok: false, error: "bad_input", message: "Nothing was sent. The job needs a pull request. Put its full https://github.com address into the text." });
+    expect(await work("give_back", { reason: "It needs a login on GitHub." })).toMatchObject({ ok: true, data: { state: "given_back" }, text: expect.stringContaining("The deposit of 0.30 USDC came back.") });
+    expect((await buyer.owner.call("jobs.get", { jobId: order.id })).job.status).toBe("waiting");
+    expect(await work("wait", { wait_seconds: 3 })).toMatchObject({ ok: true, data: { state: "nothing" } });
+    expect(states()).toEqual(["claimed", "given", "given_back"]);
+    await once(["ClaimTaskWithJobSpec", 1], ["ReleaseClaim", 1], ["SubmitTaskResult", 0]);
   }, 200_000);
 });

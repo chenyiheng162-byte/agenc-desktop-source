@@ -1,5 +1,5 @@
 // Motion clips and frame times for AgenC Desktop's timeline build.
-// ELECTRON_OZONE_PLATFORM_HINT=headless electron --headless --no-sandbox scripts/motion-capture/run.cjs
+// electron --no-sandbox --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/motion-capture/run.cjs
 //   MOTION_ROOT    the checkout to serve (default: this one), so the same scenes run on an older build
 //   MOTION_SCENES  stream,fold,cards,picker,sidebar,history-scroll
 //   MOTION_THEMES  dark,light

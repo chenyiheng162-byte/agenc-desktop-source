@@ -24,7 +24,7 @@ describe("private files only where they can go", () => {
       expect(html).not.toMatch(/type="file"|disabled/u);
       expect(text(html)).not.toMatch(/Add private files|Approve these files|needs a room|Private files Recipient|Model processing|Unavailable/u);
       expect(text(html)).toBe(privateFilesElsewhere(posting));
-      expect(text(html)).toMatch(posting ? /posted request/u : /your own agents' services/u);
+      expect(text(html)).toMatch(posting ? /posted request/u : /cannot send private files to this service/u);
       expect(text(html)).not.toMatch(/wallet|—/u);
     });
   }

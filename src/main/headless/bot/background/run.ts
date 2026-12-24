@@ -11,24 +11,28 @@ import { join } from "node:path";
 import type { SeenService, WalletEvent, WalletMethod } from "../../../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError, type WalletClient } from "../../../../vendor/agenc-wallet/socket-client.js";
 import {
-  BotFailure, GUARD_CAPABILITIES, TOOL_MS, type BotConfig, type BotContext, type BotModule, type BotPaths, type BotStatus, type ChannelMethod, type ChatDesk,
+  BotFailure, GUARD_CAPABILITIES, NoAnswer, sleptIn, TOOL_MS, type BotConfig, type BotContext, type BotModule, type BotPaths, type BotStatus, type ChannelMethod, type ChatDesk,
   type ChannelMethods, type Finality, type GuardMethod, type GuardMethods, type LimitsView, type OwnerRun, type OwnerState, type Pace, type ToolAnswer, type ToolCall,
 } from "../contract.js";
 import { checkSolanaConnection, connectionFromInput } from "../../../market/marketConnection.js";
 import type { Caller } from "../channel/server.js";
-import { answerOf } from "../answers.js";
+import { answerOf, failed } from "../answers.js";
 import { MODULES, runTool, toolsOf } from "../registry.js";
 import { runGoesOn } from "../routine.js";
+import { FirstAnswer } from "./first-answer.js";
+import { watchFull } from "./full.js";
 import { openAsks } from "../store/asks.js";
 import { openEvents } from "../store/events.js";
 import { Home } from "../owner/home.js";
 import { waits as walletWaits } from "../owner/keeping.js";
+import { offered } from "../owner/limits.js";
 import { BOT_SCOPE, makeWallet, type Making } from "../owner/making.js";
 import { ownerSecret, saltOf } from "../owner/secret.js";
 import { prepareFolders } from "../paths.js";
 import type { Feed } from "../package/release.js";
 import { nodeCommand, serviceFile } from "../programs.js";
-import { decidedInChat, holdsKey, KEY_INSIDE, keysHere, makeKey, makeOwnerKey, readKey, readOwnerKey } from "../store/key.js";
+import { holdsKey, KEY_INSIDE, textsIn } from "../secrets.js";
+import { decidedInChat, keysHere, makeKey, makeOwnerKey, readKey, readOwnerKey } from "../store/key.js";
 import { readWhole, writeWhole } from "../store/lines.js";
 import { noticeOf, openNotices } from "../store/notices.js";
 import { askDesk } from "./asks.js";
@@ -39,7 +43,10 @@ import { watchReceipts } from "./receipts.js";
 import { connectionInfo } from "./service.js";
 import { collectStatus } from "./status.js";
 import { inFiles, Strangers } from "../strangers.js";
-import { COMMAND, decideInChat } from "../words.js";
+import { COMMAND, decideInChat, inChat, notRead, quoted } from "../words.js";
+import { warned } from "../work/asksForKeys.js";
+import { Journal } from "../work/journal.js";
+import { goingOn } from "../work/room.js";
 import type { OpenWallet, WalletLink } from "./wallet.js";
 
 export interface BackgroundDeps {
@@ -97,6 +104,12 @@ const LOCKED_MS = 45_000;
 const LEAVE_MS = 200;
 /** How long a tool call waits for the wallet service to open. */
 const FIRST_ANSWER_MS = 25_000;
+/** So long an answer waits for what others did meanwhile, and whoever writes again within this time hears what the background part finds by itself. */
+const LOOK_MS = 12_000, LOOK_AGAIN_MS = 60_000;
+/** Without a look for this long nobody was here. */
+const SLEPT_MS = 10 * 60_000;
+/** The step that was called keeps at least this much of the call. */
+const FOR_THE_STEP_MS = 28_000;
 const STARTING = () => new BotFailure("starting", "AgenC is starting. Try again in a few seconds.", "later");
 /** The person's own tap on a card, as the connector brings it (cards.ts). */
 function tapOf(value: unknown): ToolCall["tap"] {
@@ -126,7 +139,7 @@ export function openBackground(deps: BackgroundDeps): Background {
   const tools = new Map(toolsOf(modules).map(tool => [tool.name, tool]));
   const events = openEvents(paths.events, now);
   const notices = openNotices(paths.notices, events.all(), now);
-  const receipts = watchReceipts(events.all());
+  const receipts = watchReceipts(events.all(), (at, job) => modules.map(module => module.whyPaid?.(at, job)).find(why => why !== undefined), (at, job) => modules.map(module => module.depositBack?.(at, job)).find(Boolean));
   const presence = openPresence(paths.waiting, now);
   const life = new AbortController();
   const listeners = new Set<(event: WalletEvent) => void>();
@@ -152,6 +165,8 @@ export function openBackground(deps: BackgroundDeps): Background {
   let replaced = false;
   const strangers = new Strangers(paths.strangers);
   const releases = watchReleases({ feed: deps.feed ?? null, file: join(paths.home, "state", "release.json"), version, notices, now, log, signal: life.signal });
+  const full = watchFull(join(paths.home, "state", "full.json"), now);
+  const first = new FirstAnswer(life.signal);
   let firstOpen!: () => void;
   const opened = new Promise<void>(resolve => { firstOpen = resolve; });
 
@@ -165,6 +180,7 @@ export function openBackground(deps: BackgroundDeps): Background {
 
   const desk = askDesk(modules, openAsks(paths.asks, ask => {
     events.add(`ask:${ask.id}:${ask.state}:${events.last("ask", 1)[0]?.seq ?? 0}`, { type: "ask", ask: ask.id, kind: ask.kind, state: ask.state });
+    chat.changed(ask.id);
     const said = desk.said(ask);
     // An open call of this very question says it itself.
     if (said && !chat.tells(ask.id)) notices.add({ id: `ask:${ask.id}:${ask.state}`, kind: "answered", text: said });
@@ -175,7 +191,7 @@ export function openBackground(deps: BackgroundDeps): Background {
     const run: OwnerRun = (method, params) => guard(owner, "owner.run", { secret, method, params }) as Promise<never>;
     return run;
   });
-  const chat = openChat({ desk, secret: keptSecret, alone: work => alone("owner", work), now });
+  const chat = openChat({ desk, secret: keptSecret, alone: work => alone("owner", work), now, file: paths.told });
 
   let opens: { of: string; secret: string } | null = null;
   /** Opens a wallet that is looked after in the chat. It takes half a second once. */
@@ -213,7 +229,7 @@ export function openBackground(deps: BackgroundDeps): Background {
   const reader = steady("owner"), wallet = steady("agent");
 
   async function readLimits(): Promise<LimitsView> {
-    const view = await guard(wallet, "limits.mine", {});
+    const view = offered(await guard(wallet, "limits.mine", {}));
     const key = `limits:${view.limits?.id}:ended`;
     if (view.state === "ended" && view.limits && !events.has(key)) {
       const { agents } = await reader.call("overview", { localOnly: true });
@@ -239,6 +255,8 @@ export function openBackground(deps: BackgroundDeps): Background {
       const work = modules.find(module => module.awaitingPay?.(at));
       if (!work) return;
       readingPay = Promise.resolve().then(() => work.news?.(at))
+        // One job that could not be read takes nothing from the payments of the others.
+        .catch(() => {})
         .then(() => { if (ctx === at && !at.signal.aborted) return lookForPayments(at); })
         .catch(() => { /* The regular receipt check will retry. */ })
         .finally(() => { readingPay = undefined; });
@@ -261,19 +279,41 @@ export function openBackground(deps: BackgroundDeps): Background {
     status: anew => status(anew),
     async news(scope) {
       const at = ctx;
-      if (!at) return;
-      if (scope === "earnings") return earnings(at);
-      await Promise.all(modules.map(module => Promise.resolve(module.news?.(at)).catch(error => log(`${module.name} news: ${(error as Error)?.message}`))));
-      await lookForPayments(at);
+      if (!at) return false;
+      if (scope === "earnings") { await earnings(at); return true; }
+      looked = now();
+      reading = true;
+      let unread = false, out = false;
+      await Promise.all(modules.map(async module => {
+        try { if (await module.news?.(at)) out = true; } catch (error) { unread = true; log(`${module.name} news: ${(error as Error)?.message}`); }
+      }));
+      if (out || unread) await lookForPayments(at);
+      if (unread) throw new NoAnswer("Not everything that others did meanwhile could be read just now.");
+      reading = false;
+      return out;
     },
     ...(decidedInChat(paths) && { chat: inTheChat }),
     replace,
-    strange: wanted => strangers.has(wanted) || inFiles([paths.jobs, join(paths.home, "orders")], wanted),
+    strange: wanted => strangers.has(wanted) || inFiles([paths.jobs, join(paths.home, "orders"), join(paths.home, "rooms")], wanted, goingOn),
     onWallet(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   });
   const book = desk.book;
   /** One look at a time, or a payment is noted by two. */
   const lookForPayments = (at: BotContext) => alone("receipts", () => receipts.look(at));
+
+  /** When it was read last, and whether that is still going on or came to nothing. */
+  let looked = -Infinity, reading = false;
+  /**
+   * What others did meanwhile belongs into the first answer after a sleep, whatever the person wrote. The background part finds it
+   * by itself too, but minutes later. True: it is not read in time. Whoever reads it gets its notices with the next answer.
+   */
+  async function meanwhile(at: BotContext, end: number, again = LOOK_AGAIN_MS): Promise<boolean> {
+    const ms = Math.min(LOOK_MS, end - performance.now());
+    if (now() - looked < again || ms <= 0) return false;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<true>(resolve => { timer = setTimeout(resolve, ms, true); });
+    return Promise.race([at.news().then(() => false, () => true), late]).finally(() => clearTimeout(timer));
+  }
 
   function status(anew = false): Promise<BotStatus> {
     return collectStatus({ version, newer: releases.newer(), paths, network, setup: !!config, ready: !!ctx, ctx, modules, asks: book, events, anew, goes: chat.goes });
@@ -300,6 +340,8 @@ export function openBackground(deps: BackgroundDeps): Background {
     agent = await link!.agent(facts.agentId);
     writeWhole(paths.takeJobs, "{\"takeJobsFromOthers\":true}\n");
     ctx = makeContext(facts);
+    // A call that waits for this start gets its answer first. Where none is there, nobody comes within a second.
+    first.begin(1_000);
     const again = started;
     started = true;
     await desk.settle(ctx).catch(error => log(`looking up open requests: ${error?.message}`));
@@ -395,6 +437,8 @@ export function openBackground(deps: BackgroundDeps): Background {
 
   function tick(): Promise<void> {
     return ticking ??= (async () => {
+      // A step that is open waits for no answer: its time can run out.
+      if (!modules.some(module => ctx && module.pace?.(ctx) === "quick")) await first.over();
       const at = ctx;
       if (!at) return;
       book.expire();
@@ -474,8 +518,8 @@ export function openBackground(deps: BackgroundDeps): Background {
   async function setLimits(input: ChannelMethods["limits.set"]["params"]): Promise<LimitsView> {
     if (!ctx || !link) throw STARTING();
     await checkSecret(text(input.secret, "passphrase"));
-    const view = await guard(link.owner, "owner.run", { secret: input.secret, method: "limits.set",
-      params: { agentId: ctx.agentId, limits: input.limits } }) as LimitsView;
+    const view = offered(await guard(link.owner, "owner.run", { secret: input.secret, method: "limits.set",
+      params: { agentId: ctx.agentId, limits: input.limits } }) as LimitsView);
     events.add(`limits:${view.limits?.id}:set`, { type: "limits", id: view.limits?.id ?? null, state: "set" });
     limits = view;
     schedule(0);
@@ -498,38 +542,61 @@ export function openBackground(deps: BackgroundDeps): Background {
     return connectionInfo(paths);
   }
 
+  const actionOf = ({ args }: Record<string, unknown>) => String((args as { action?: unknown } | undefined)?.action);
+  /** A bot that waits for work is here for as long as its call is open, not only in the moment it asked. */
+  const waitsForWork = (params: Record<string, unknown>): boolean => params.name === "market_work" && ["next", "wait"].includes(actionOf(params));
+  /** And one that waits for its order. What such a call returns is found by the background part. One that waits for a command returns what that printed. */
+  const waitsLong = (params: Record<string, unknown>): boolean => waitsForWork(params) || (params.name === "market_buy" && actionOf(params) === "wait") || (params.name === "market_work" && actionOf(params) === "run");
+
   async function callTool(params: Record<string, unknown>, signal: AbortSignal): Promise<ToolAnswer> {
+    const answered = first.came(waitsLong(params));
+    try { return await answerCall(params, signal); } finally { answered(); }
+  }
+  async function answerCall(params: Record<string, unknown>, signal: AbortSignal): Promise<ToolAnswer> {
     const tool = tools.get(text(params.name, "tool"));
     if (!tool) return { ok: false, error: "bad_input", message: "There is no such tool.", again: "never" };
-    lastCall = now();
-    const until = performance.now() + TOOL_MS, whole = AbortSignal.any([signal, AbortSignal.timeout(TOOL_MS)]);
+    const begun = lastCall = now(), until = performance.now() + TOOL_MS, whole = AbortSignal.any([signal, AbortSignal.timeout(TOOL_MS)]);
     // The first message after a sleep starts everything. A chat waits for its answer, it does not come back for one.
     for (const end = performance.now() + FIRST_ANSWER_MS; !(config ? ctx : link && owner) && !problem && !whole.aborted && !life.signal.aborted && performance.now() < end;) await pause(100);
     if (!config && !problem) try { await alone("owner", setUp); } catch (error) { return answerOf(error); }
     const at = ctx, here = decidedInChat(paths);
     if (!at || replaced) return answerOf(problem ?? STARTING());
     decideInChat(here, at.bot);
-    const words = JSON.stringify(params.args ?? {});
-    // The code of a backup belongs into that tool alone, and nothing it is given goes out.
-    if (tool.name !== "market_wallet" && holdsKey(words, keysHere(paths))) return { ok: false, error: "bad_input", message: `Nothing was sent. The text ${KEY_INSIDE}`, again: "never" };
     const session = text(params.session, "conversation", 100), call = text(params.call, "call", 200);
-    // A bot that waits for work is here for as long as its call is open, not only in the moment it asked.
-    const waits = tool.name === "market_work" && ["next", "wait"].includes(String((params.args as { action?: unknown } | undefined)?.action));
+    // The code of a backup belongs into that tool alone, and nothing it is given goes out.
+    if (tool.name !== "market_wallet" && holdsKey(textsIn(params.args), keysHere(paths))) {
+      keyStays(tool.name, params.args, session);
+      const said = notices.pending(), refused = failed("bad_input", `Nothing was sent. ${KEY_INSIDE}`, "now");
+      return said.length ? { ...refused, notices: said } : refused;
+    }
+    const waits = waitsForWork(params);
     if (waits) presence.wait(session);
     const gone = waits ? presence.here() : null;
     const seen = params.seen && typeof params.seen === "object" ? params.seen as SeenService : undefined;
     const cards = params.cards === "shown" || params.cards === "tapped" ? params.cards : undefined, tap = tool.name === "market_answer" ? tapOf(params.tap) : undefined;
-    const asks: ToolCall = { session, call, signal: whole, seen, cards, tap, told: typeof params.told === "number" ? params.told : undefined, until };
+    const asks: ToolCall = { session, call, signal: whole, seen, cards, tap, told: typeof params.told === "number" ? params.told : undefined, until, begun };
     const run = () => runTool(tool, at, params.args, asks);
-    let answer: ToolAnswer;
+    const own = tool.name === "market_answer";
+    // The person's own answer goes first, and so does a step for which somebody else can be faster or a time runs. The status looks by itself.
+    const behind = own || waitsLong(params) || (tool.name === "market_work" && !["list", "read"].includes(actionOf(params)));
+    let answer: ToolAnswer, late = false;
     try {
+      if (!behind && tool.name !== "market_status") late = await meanwhile(at, until - FOR_THE_STEP_MS);
       answer = await run();
-      if (here) answer = await chat.follow(at, answer, asks, until, run);
+      // An answer of the person was put to the question already. Asked once more here, a yes that takes long would come back as a question.
+      if (here && !own) answer = await chat.follow(at, answer, asks, until, run);
+      // Whoever waits or works calls again and again, and the background part finds what they wait for.
+      if (behind && !tap) late = await meanwhile(at, until - 1_000, SLEPT_MS);
     } finally { gone?.(); }
+    // One of the files that were to go out.
+    if (!answer.ok && Array.isArray(answer.data?.problems) && answer.data.problems.some(problem => String(problem).startsWith(KEY_INSIDE))) keyStays(tool.name, params.args, session);
+    // It can have been read while the step went on. And a question goes to the person as it is: the next answer has the news then.
+    if (late && reading && answer.data?.state !== "asked") answer = notRead(answer);
     // Also a question: it brings the text of a delivery or of a job along.
     strangers.note(answer);
-    // An answer to a question is what the person brings, so it alone keeps no run going.
-    if (tool.name !== "market_answer") runGoesOn(at, session, answer.data);
+    answer = warned(answer);
+    // An answer to a question is what the person brings, so it alone keeps no run going. Neither does one that a sleep cut off.
+    if (tool.name !== "market_answer" && !sleptIn(asks, now())) runGoesOn(at, session, answer.data, begun);
     // Nobody waits for this tap any more. A question that it led to stands on a card of its own again.
     if (tap && tap.ms === undefined && answer.data?.state !== "asked") {
       const { what } = JSON.parse(tap.mark) as { what: string }, { answer: said } = params.args as { answer: string };
@@ -541,10 +608,22 @@ export function openBackground(deps: BackgroundDeps): Background {
     if (replaced) { setTimeout(() => void stop(), LEAVE_MS); return answer; }
     schedule();
     // Nobody reads this answer, so it holds no notice.
-    if (tap && tap.ms === undefined) return answer;
-    // A status check may be the only call after a long sleep. Return up to one acknowledgement batch.
-    const said = notices.pending(tool.name === "market_status" ? MAX_NOTICE_IDS : undefined);
+    if ((tap && tap.ms === undefined) || signal.aborted || sleptIn(asks, now())) return answer;
+    // A status check may be the only call after a long sleep. Return up to one acknowledgement batch. And the receipt of what a yes just paid waits behind no other news.
+    const said = notices.pending(own || tool.name === "market_status" ? MAX_NOTICE_IDS : undefined);
+    const rest = await full.beside(at, session, tool.name, actionOf(params), answer, said).catch((error: Error) => { log(`a full wallet: ${error.message}`); return null; });
+    if (rest) said.push(rest);
     return said.length ? { ...answer, notices: said } : answer;
+  }
+
+  /** A key of the wallet was in what was about to go out. The bot takes it out, and the person hears once of the job it had then. */
+  function keyStays(tool: string, args: unknown, session: string): void {
+    log(`${tool}: a key of this wallet was in it, so nothing was sent`);
+    const { job } = (args ?? {}) as { job?: unknown }, journal = new Journal(paths, log), named = typeof job === "string" ? journal.get(job) : null;
+    const row = named ?? journal.open().find(row => row.step === "held" || row.step === "sending"), title = row && (holdsKey(row.title, keysHere(paths)) ? "in hand" : quoted(row.title));
+    const what = !title ? "Your bot was about to send out a key of its wallet." : tool === "market_work" ? `The job ${title} got at a key of your bot's wallet.` : `Your bot was about to send out a key of its wallet. It had the job ${title} then.`;
+    notices.add({ id: `key:${row?.job ?? `${session}:${Math.floor(now() / 86_400_000)}`}`, kind: "attention", text: `${what} Nothing was sent. Move the money to another wallet now, and start a new one here. ${
+      inChat() ? "Write \"Send all to\" with the address of your own wallet, then \"Make a new wallet\"." : "Both are done on the AgenC screen."}` });
   }
 
   /** The next answer says it, also when another wallet is here by then. */
@@ -569,7 +648,20 @@ export function openBackground(deps: BackgroundDeps): Background {
     switch (method) {
       case "status": return status();
       case "tool.call": return releases.during(() => callTool(params, caller.signal));
-      case "notice.shown": return void notices.shown(Array.isArray(params.ids) ? params.ids.filter(row => typeof row === "string").slice(0, MAX_NOTICE_IDS) : []);
+      case "news": {
+        const answered = first.came(false), end = performance.now() + LOOK_MS;
+        lastCall = now();
+        try {
+          while (config && !ctx && !problem && !life.signal.aborted && performance.now() < end) await pause(100);
+          const late = !ctx || await meanwhile(ctx, end);
+          return { notices: replaced ? [] : notices.pending(), late };
+        } finally { answered(); schedule(); }
+      }
+      case "notice.shown": {
+        const ids = Array.isArray(params.ids) ? params.ids.filter(row => typeof row === "string").slice(0, MAX_NOTICE_IDS + 1) : [];
+        full.shown(ids);
+        return void notices.shown(ids);
+      }
       case "stop": return void setTimeout(() => void stop(), 50);
       case "owner.state": {
         if (problem) throw problem;
@@ -635,7 +727,7 @@ export function openBackground(deps: BackgroundDeps): Background {
     async woke(gapMs) {
       events.add(`run:${events.last("run", 1)[0]?.seq ?? 0}:woke`, { type: "run", what: "woke", gapMs });
       log(`woke after ${Math.round(gapMs / 1000)} s`);
-      if (link) await link.owner.call("overview", { fresh: true }).catch(() => {});
+      first.begin();
       await woken();
       schedule(0);
     },

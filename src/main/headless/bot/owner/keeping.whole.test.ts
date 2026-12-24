@@ -117,9 +117,11 @@ describe.skipIf(walletService === null)("the wallet from the chat", () => {
     expect(made).toMatchObject({ ok: true, data: { state: "made" } });
     const { file, code } = made.data as { file: string; code: string };
     expect(words(made)).toContain(code);
+    // Whoever got only one of the two and asks once more gets what fits to it.
+    expect((await wallet(first, "backup")).data).toEqual(made.data);
     const inNoFile = (computer: Computer) => { for (const entry of readdirSync(computer.home, { recursive: true, withFileTypes: true })) if (entry.isFile()) expect(readFileSync(join(entry.parentPath, entry.name), "latin1"), entry.name).not.toContain(code); };
     inNoFile(first);
-    expect(await first.tool("market_status", {}, CHAT)).toMatchObject({ data: { backup: { file, safe: true, older: false } } });
+    expect(await first.tool("market_status", {}, CHAT)).toMatchObject({ data: { backup: { file, safe: "only when the person has both, its file and its code", older: false } } });
 
     const second = newComputer();
     bring(file, second);
@@ -244,7 +246,7 @@ describe.skipIf(walletService === null)("the wallet from the chat", () => {
   it("stays as it is after a wrong code, and says so", async () => {
     const computer = newComputer(), other = newComputer();
     await wallet(other, "show");
-    const { file } = (await wallet(other, "backup")).data as { file: string }, { code } = (await wallet(other, "backup")).data as { code: string };
+    const { file } = (await wallet(other, "backup")).data as { file: string }, code = newRecoveryCode();
     bring(file, computer);
     await wallet(computer, "show");
     const before = configOf(computer);

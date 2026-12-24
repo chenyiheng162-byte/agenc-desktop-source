@@ -1,7 +1,7 @@
 // A Grok computer with AgenC on it, as far as a run needs it: installed, set up by its owner, with money and limits.
 import {createHash} from 'node:crypto';
 import {cpSync,existsSync,mkdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {basename,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {kept} from '../lib/kept.mjs';
 import {People} from '../lib/people.mjs';
@@ -49,6 +49,14 @@ export class Place{
     if(!empty)c.put(this.archive,'/home/box/agenc-market');
     c.owner=new Owner(c,{say:t=>this.say(name+' owner: '+t)});
     return c;
+  }
+  /** An archive the person attached, installed with what a bot runs for the message of a private version. */
+  async installed(c,file){
+    const name=basename(file),bytes=readFileSync(file),digest=createHash('sha256').update(bytes).digest('hex');
+    c.write('/home/box/attached/'+name,bytes);
+    const r=await c.run(['bash','-c',`cd ~/attached && tar -xzf ${name} agenc-market/setup.mjs && node agenc-market/setup.mjs install-file ${name} ${digest}`],{timeout:240_000});
+    this.say(`${c.name} installs ${name}: ${r.code} ${(r.out+r.err).trim()}`);
+    return {code:r.code,text:(r.out+r.err).trim(),version:/^AgenC-Grok-(.+)\.tar\.gz$/.exec(name)[1]};
   }
   /**
    * A computer whose owner has set it up and given limits, with money in the bot's wallet. The set-up itself was typed

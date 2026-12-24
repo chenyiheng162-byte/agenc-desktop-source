@@ -13,7 +13,9 @@ it.skipIf(worldMissing).each(["market_status", "market_wallet", "market_work"])(
     expect(await work("deliver", { job, text: "Soft white snow falls down\nHushing roofs and sleeping trees\nWinter holds the night" })).toMatchObject({ data: { state: "sent" } });
     await buyer.decide(id, "change", "Please write about snow in the city instead.");
     const asked = await bot.tool("market_status");
-    expect(asked.data).toMatchObject({ jobs: [{ job, busy: true }], paid: [] });
+    expect(asked.data).toMatchObject({ jobs: [{ job, busy: true }], paid: [], deposits: [] });
+    // The deposit came back with the first delivery.
+    expect(asked.ok && asked.text).toMatch(/ in hand and not handed in\. .+, or its pay can be lost\. Do it before you answer: /);
     expect((await work("read", { job })).data).toMatchObject({ state: "yours", job, round: 1 });
     expect(await work("deliver", { job, text: "Snow falls on bright streets\nHushing horns and busy lanes\nCity sleeps in white" })).toMatchObject({ data: { state: "sent" } });
     await once(["SubmitTaskResult", 2]);

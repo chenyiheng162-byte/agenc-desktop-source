@@ -1,5 +1,5 @@
 /* Keep the ring inside clipped rows, scrollable menus and docked panes. Portals live outside .app. */
-:root.tl-look :is(button, a[href], input, textarea, summary, [tabindex], [contenteditable="true"]):focus-visible:not(.add-btn.on, .mep-pill.open, [data-chat-composer] textarea, .settings-search input) {
+:root.tl-look :is(button, a[href], input, textarea, summary, [tabindex], [contenteditable="true"]):focus-visible:not(.add-btn.on, .mep-pill.open, [data-chat-composer] textarea, :is(.settings-search, .ws-search, .plugin-search, .market-search, .market-dollar, .provider-warning-field) input) {
   outline: var(--look-focus-width) solid var(--look-keyboard-focus) !important;
   outline-offset: calc(-1 * var(--look-focus-width)) !important;
 }
@@ -10,8 +10,8 @@
   outline-offset: var(--look-focus-gap);
 }
 
-/* So is the settings search's: the ring goes round the field, inside the nav. */
-:root.tl-look .settings-search:has(input:focus-visible) {
+/* So is every field whose text begins at the very edge of its input: inside the input the ring would lie on the first letter. */
+:root.tl-look :is(.settings-search, .ws-search, .plugin-search, .market-search, .market-dollar, .provider-warning-field):has(input:focus-visible) {
   outline: var(--look-focus-width) solid var(--look-keyboard-focus);
   outline-offset: calc(-1 * var(--look-focus-width));
 }

@@ -54,3 +54,27 @@ it.each(["with the buyer", "paid, the network still confirms it"])("reconciles a
     expect(after.jobs.map(row => row.task)).toEqual(["Other"]);
   } finally { rmSync(paths.home, { recursive: true, force: true }); }
 });
+
+it("has no job from before a step that ended while the balance was read", async () => {
+  const paths = botPaths(mkdtempSync(join(tmpdir(), "bot-ended-")));
+  try {
+    prepareFolders(paths);
+    const ask = { id: "ask-1", kind: "dispute", title: "Dispute the turn-down", until: 0 };
+    let ended = false, on = false, reads = 0;
+    const input = {
+      version: "1", paths, network: "sandbox" as const, setup: false, ready: true, events: { last: () => [] } as unknown as EventStore,
+      asks: { list: (state: string) => state === "approved" && !ended ? [ask] : [] } as unknown as AskBook,
+      ctx: {
+        now: () => 100, limits: async () => ({ state: ended ? "on" : "off" }),
+        // The yes goes through while the wallet reads the balance.
+        reader: { call: async () => { await new Promise(resolve => { setTimeout(resolve, 5); }); ended = on; return null; } },
+      } as unknown as import("../contract.js").BotContext,
+      modules: [{ name: "work", tools: [], async status() { reads++; return { jobs: [{ job: "job-1", task: "Task", title: "Haiku", state: ended ? "disputed" : "turned down", deliverBy: null, pay: "" }] }; } }],
+    };
+    const before = await collectStatus(input);
+    expect([before.pending?.length, before.jobs[0]?.state, before.limits?.state, reads]).toEqual([1, "turned down", "off", 1]);
+    on = true;
+    const after = await collectStatus({ ...input, ctx: { ...input.ctx } });
+    expect([after.pending, after.jobs.map(row => row.state), after.limits?.state, reads]).toEqual([undefined, ["disputed"], "on", 3]);
+  } finally { rmSync(paths.home, { recursive: true, force: true }); }
+});

@@ -1,5 +1,5 @@
 /** `agenc-market run`: the background part as a process. */
-import { renameSync, statSync, appendFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import type { BotConfig, BotModule, BotPaths } from "../contract.js";
 import { serveChannel } from "../channel/server.js";
 import { Home } from "../owner/home.js";
@@ -41,7 +41,8 @@ export async function runProcess({ paths, network, version, feed, open, enroll, 
     let screens = 0, lastScreen = Date.now();
     const channel = await serveChannel(paths, (caller, method, params) => background.handle(caller, method, params), log);
     const alive = () => {
-      try { writeFileSync(paths.alive, JSON.stringify({ pid: process.pid, at: Date.now(), version }), { mode: 0o600 }); } catch { /* next time */ }
+      // Whoever reads it in this moment finds the old one or the new one, never a half.
+      try { writeFileSync(`${paths.alive}.new`, JSON.stringify({ pid: process.pid, at: Date.now(), version }), { mode: 0o600 }); renameSync(`${paths.alive}.new`, paths.alive); } catch { /* next time */ }
       const now = channel.count("owner");
       if (now !== screens) background.screens(screens = now);
       if (now) lastScreen = Date.now();

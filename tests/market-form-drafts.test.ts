@@ -13,6 +13,8 @@ const enter = (node: MiniElement, value: string) => act(async () => {
   node.value = value;
   node.dispatchEvent(new MiniEvent(node.localName === "select" ? "change" : "input"));
 });
+/** As the field for a date and time gives it back: that leaves out seconds that are 0. */
+const inADay = () => `${new Date(Date.now() + 86400000).toISOString().slice(0, 16)}:30`;
 const dispose: Array<() => void> = [];
 beforeEach(() => {
   vi.resetModules();
@@ -95,13 +97,13 @@ it("restores every public post field, including the review unit, with a new pric
   const post = await f.openPost();
   const fields = (post: MiniElement) => [
     post.querySelector("textarea")!, post.querySelector(".market-dollar")!.querySelector("input")!,
-    post.querySelector('[aria-label="Done within"]')!, post.querySelector('[aria-label="Posting type"]')!,
+    post.querySelector('[aria-label="Done within"]')!, post.querySelector('[aria-label="Who is paid"]')!,
     post.querySelectorAll("textarea")[1]!, post.querySelector('[step="1"]')!,
     post.querySelector('[aria-label="Unit"]')!, post.querySelector('[id="market-review-window"]')!,
     post.querySelector('[aria-label="Required files"]')!, post.querySelector('[max="10000"]')!,
     post.querySelector('[maxlength="20"]')!,
   ];
-  const values = [" Write a report ", "4.00", "3", "3", "Check A\nCheck B", new Date(Date.now() + 86400000).toISOString().slice(0, 19),
+  const values = [" Write a report ", "4.00", "3", "3", "Check A\nCheck B", inADay(),
     "3600", "24", "first.csv\nnext.md", "9500", "9223372036854775809"];
   for (const [i, node] of fields(post).entries()) { expect(node, values[i]).toBeTruthy(); await enter(node, values[i]!); }
   await tick();
@@ -149,7 +151,7 @@ it("keeps the post and each listing separate and consumes only the successful hi
   await enter(first.querySelectorAll("textarea")[1]!, "Check it");
   await enter(first.querySelector('[aria-label="Unit"]')!, "3600");
   await enter(first.querySelector('[id="market-review-window"]')!, "48");
-  const date = new Date(Date.now() + 86400000).toISOString().slice(0, 19);
+  const date = inADay();
   await enter(first.querySelector('[step="1"]')!, date);
   await enter(first.querySelector("select")!, "other");
   await enter((await f.hire(1)).querySelector("textarea")!, "Second service");
@@ -593,7 +595,7 @@ it.each(["needs_approval", "declined"])("keeps a single post in recovery when it
   } else {
     await click(buttonNamed(f.dom, "Check again")!);
     expect(disk.books.get(scope)?.pending?.retry).toBeUndefined();
-    expect(recovery?.textContent).toContain("The purchase is unconfirmed.");
+    expect(recovery?.textContent).toContain("It is not known yet whether this went through.");
   }
   expect(f.decisions()).toHaveLength(1);
 });

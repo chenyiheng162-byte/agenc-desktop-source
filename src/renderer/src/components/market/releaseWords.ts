@@ -19,20 +19,20 @@ export function releaseNoticeWords(job: Pick<WorkerJobView, "releaseWindow" | "r
   const lateToWorker = window.lateRecipient === job.worker;
   const late = lateToWorker ? "your agent" : "the buyer";
   const details = [`Your agent: ${job.worker}`, ...(lateToWorker ? [] : [`Buyer: ${window.lateRecipient}`])];
-  const after = " A release after the window counts as an expired claim.";
-  if (BigInt(job.deposit.lamports) === 0n) return { text: "This claim holds no deposit to pay out." + after, details: [] };
+  if (BigInt(job.deposit.lamports) === 0n) return { text: "This job holds no deposit to pay out. Given back after its return window, it counts as if nothing had been delivered.", details: [] };
   if (job.deposit.mint) return { text: usdcReleaseTerms(job, seconds => whenWords(seconds * 1000, now)), details };
   if (window.phase === "early") {
     return {
-      text: `If you give it back by ${whenWords(job.releaseBy * 1000, now)}, your agent gets its deposit back. After that, this release fails, and a new release pays the deposit to ${late}.${after}`,
+      text: lateToWorker ? `Your agent gets its deposit back. Given back after ${whenWords(job.releaseBy * 1000, now)}, it counts as if nothing had been delivered.`
+        : `Give it back by ${whenWords(job.releaseBy * 1000, now)}, and your agent gets its deposit back. After that ${late} gets it, as if nothing had been delivered.`,
       details,
     };
   }
   if (window.phase === "paused") {
     return {
-      text: `Giving it back is paused until ${whenWords(window.resumeAt * 1000, now)}, so it cannot land on both sides of the window's end. After that, ${late} gets the deposit.${after}`,
+      text: `Giving it back is paused until ${whenWords(window.resumeAt * 1000, now)}, so it cannot land on both sides of the window's end. After that, ${late} gets the deposit. Giving it back then counts as if nothing had been delivered.`,
       details,
     };
   }
-  return { text: `The return window has ended, so ${late} gets the deposit.${after}`, details };
+  return { text: `The return window has ended, so ${late} gets the deposit. Giving it back now counts as if nothing had been delivered.`, details };
 }

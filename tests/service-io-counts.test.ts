@@ -34,7 +34,7 @@ function service(inputs: string[], outputs: string[]): ServiceView {
 function markup(inputs: string[], outputs: string[]): string {
   return renderToStaticMarkup(createElement(ServiceDetails, {
     service: service(inputs, outputs),
-    inquiries: createElement("p", null, "Availability unknown"),
+    inquiries: createElement("p", null, "It has not said whether it takes jobs now"),
   }));
 }
 
@@ -45,7 +45,7 @@ it("omits an empty input or output list and keeps the description and terms", ()
   expect(html).toContain("The provider writes the brief in your words.");
   expect(html).toContain("The provider&#x27;s own terms");
   expect(html).toContain("Keep the original names.");
-  expect(html).toContain("Availability unknown");
+  expect(html).toContain("It has not said whether it takes jobs now");
 });
 
 it("counts one side and keeps a repeated label in order", () => {

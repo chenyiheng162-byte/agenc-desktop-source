@@ -43,7 +43,7 @@ function chat(cards: Partial<MarketChatCards>, sessionId = "chat-cc"): string {
 describe("worker cards in the chat that asked", () => {
   it("draw take job as a full card with its yes in the chat, in cents", () => {
     const html = chat({ workAsks: [quote("claim", "work_1")], chats: { work_1: "chat-cc" } });
-    expect(html).toContain("Take job for $0.90");
+    expect(html).toContain("Take job, put down $0.90");
     expect(html).toContain("Decline");
     expect(html).toContain("Reward");
     expect(html).toContain("$0.10");

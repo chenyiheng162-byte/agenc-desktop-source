@@ -2,8 +2,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { BotStatus, LimitsView } from "../contract.js";
 import { centsWords } from "../money.js";
+import { why, type App } from "./app.js";
 import type { Status } from "./pages.js";
-import { why, type App } from "./yes.js";
 
 /** What is at risk now and at most, for the line that is always in view. Null while nobody knows: the wallet service has still to start. */
 export function riskWords(limits: LimitsView | null, purse: BotStatus["purse"]): string | null {

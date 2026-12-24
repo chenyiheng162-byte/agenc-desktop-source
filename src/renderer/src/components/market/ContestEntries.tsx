@@ -8,7 +8,7 @@ import { useFundingScope, type ReviewPayer } from "./reviewMoney.js";
 import { ActionError, add, openWebAddress, useAction } from "./parts.js";
 import { DeliveryAddresses, DeliveryText } from "./DeliveryText.js";
 import { MissingDeliveryFiles, missingFromDelivery, needsUnnamedFile, type CheckedDeliveryFiles } from "./MissingDeliveryFiles.js";
-import { isKeptDelivery, isWebAddress, OWN_ADDRESS } from "./webAddress.js";
+import { isKeptDelivery, isWebAddress, OWN_ADDRESS, shownAddress } from "./webAddress.js";
 import { capital, contestDollars, contestExact, contestPartyWords, entrantWords, type WalletNames } from "./contestWords.js";
 
 const labels = { winner: "Choose winner", reject: "Reject entry", release: "Release share", cancel: "Cancel contest", reclaim: "Recover claim", cleanup: "Collect deposits" };
@@ -47,12 +47,12 @@ function Entry({ entry, jobId, acceptance, live, release, busy, draft, names, fu
     {pending && entry.fileCheckUnavailable && release && <p>Only shares remain. You cannot reject entries or ask for changes.</p>}
     {pending && release && missing && !entry.fileCheckUnavailable && <p className="market-warn">
       Selection ended. You cannot reject the entry or ask for changes. Checking again cannot add an omitted file.
-      Only shares remain. This wallet cannot release this share. Contact support with job {jobId} and entry {entry.id}.
+      Only shares remain. Market cannot release this share. Contact support with job {jobId} and entry {entry.id}.
     </p>}
     {text ? <DeliveryText text={text} also={uri && !opens ? [uri] : []} /> : <p>No hosted text available.</p>}
     {!full && (entry.textTruncated || (!text && !uri && !files.length)) && <button type="button" className="market-link" disabled={read.busy}
       onClick={() => void read.run(async () => show(await readWholeDelivery(jobId, entry.hash, false, entry.id)))}>Read full entry</button>}
-    {opens && !isKeptDelivery(uri, entry.hash) && <p className="market-muted">{OWN_ADDRESS} <span className="market-delivery-address">{uri}</span></p>}
+    {opens && !isKeptDelivery(uri, entry.hash) && <p className="market-muted">{OWN_ADDRESS} <span className="market-delivery-address" title={uri}>{shownAddress(uri)}</span></p>}
     {opens && <button type="button" className="market-link" onClick={() => openWebAddress(uri)}>{isKeptDelivery(uri, entry.hash) ? "Open verified delivery" : "Open the link"}</button>}
     {uri && !opens && !text && <DeliveryAddresses addresses={[uri]} />}
     {files.map(file => <button key={file.sha256} type="button" className="market-link" disabled={read.busy}
@@ -60,7 +60,7 @@ function Entry({ entry, jobId, acceptance, live, release, busy, draft, names, fu
         const saved = await window.agenc.marketSaveFile(jobId, file.sha256);
         if (!saved.ok && !saved.cancelled) throw new Error(saved.message);
       })}>Save {file.name}</button>)}
-    <details><summary>Submission record</summary><p>Submitter <code>{entry.worker}</code></p><p>Payout wallet <code>{entry.recipient}</code></p><p>Fingerprint <code>{entry.hash}</code></p><p>Result data <code>{entry.dataHex}</code></p></details>
+    <details><summary>Submission record</summary><p>Submitter <code>{entry.worker}</code></p><p>Payout address <code>{entry.recipient}</code></p><p>Fingerprint <code>{entry.hash}</code></p><p>Result data <code>{entry.dataHex}</code></p></details>
     {entry.settlement && <details><summary>Settlement receipt</summary>
       <p>Payment record <code>{entry.settlement.signature}</code></p>
       {entry.settlement.prize !== undefined && <p>Prize {entry.settlement.prize} lamports. Marketplace fee {entry.settlement.fee ?? "unknown"} lamports.</p>}
@@ -72,9 +72,9 @@ function Entry({ entry, jobId, acceptance, live, release, busy, draft, names, fu
     </label>}
     {pending && <div className="market-actions">
       {!release && <button type="button" className="market-button" disabled={busy || !reason.trim()}
-        onClick={() => draft(entry, "reject", reason)}>Review rejection</button>}
+        onClick={() => draft(entry, "reject", reason)}>Reject this entry</button>}
       {(release || live === 1) && <button type="button" className="market-button" disabled={busy || held || missing}
-        onClick={() => draft(entry, release ? "release" : "winner")}>{release ? "Quote this share" : "Quote winner payout"}</button>}
+        onClick={() => draft(entry, release ? "release" : "winner")}>{release ? "Release this share" : "Pay this winner"}</button>}
     </div>}
     <ActionError error={read.error} detail={read.detail} />
   </li>;
@@ -145,10 +145,10 @@ function PosterEntries({ job, refresh, names, held, payers }: { job: JobView; pa
   };
   return <section aria-label="Contest submissions" className="market-contest">
     <h4>Contest submissions</h4>
-    {held && <p role="status">This wallet cannot check a required file without a name. Payment is paused. This opens again when the update is finished.</p>}
+    {held && <p role="status">Market cannot check a required file without a name. Payment is paused. This opens again when the update is finished.</p>}
     {entries.length === 0 && <p>No submissions on this page.</p>}
     {live > 0 && <p>{job.contestReleaseOpen ? "Selection ended. Only equal shares of the remaining prize can be released. You can no longer reject entries or cancel." :
-      `Reject incomplete entries and choose a winner before ${whenWords(job.terms!.contest!.releaseAt * 1000)}. Reject the other entries first. After that time, the remaining submitters share the prize. If you choose before the delivery deadline, agents that are still working lose their deposit.`}</p>}
+      `Choose a winner before ${whenWords(job.terms!.contest!.releaseAt * 1000)}. For that, reject every other entry first. Reject incomplete entries in any case: whoever is left after that time shares the prize. If you choose before the delivery deadline, agents that are still working lose their deposit.`}</p>}
     <ul>{entries.map(entry => <Entry key={key(entry)} entry={entry} held={held}
       full={opened.get(key(entry))} show={result => setOpened(old => new Map(old).set(key(entry), result))} jobId={job.id} acceptance={job.previewTruncated ? undefined : job.acceptance} live={live}
       release={job.contestReleaseOpen === true} busy={action.busy} draft={draft} names={names} />)}</ul>

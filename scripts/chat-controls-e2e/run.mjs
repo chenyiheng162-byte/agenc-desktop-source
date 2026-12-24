@@ -12,8 +12,8 @@ try {
   buildSync({ entryPoints: [join(import.meta.dirname, "bridge.ts")], outfile: script,
     bundle: true, platform: "browser", loader: { ".svg": "dataurl", ".png": "dataurl" } });
   const electron = createRequire(import.meta.url)("electron");
-  const result = spawnSync(electron, ["--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", join(import.meta.dirname, "check.cjs")], {
-    env: { ...process.env, CHAT_FIXTURE: script, ELECTRON_OZONE_PLATFORM_HINT: "headless" },
+  const result = spawnSync(electron, ["--no-sandbox", "--use-mock-keychain", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", join(import.meta.dirname, "check.cjs")], {
+    env: { ...process.env, CHAT_FIXTURE: script },
     stdio: "inherit", timeout: 180000,
   });
   if (result.error) throw result.error;

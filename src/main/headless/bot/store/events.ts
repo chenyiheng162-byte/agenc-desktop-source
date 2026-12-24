@@ -3,8 +3,8 @@ import type { BotEvent, BotEventBody, EventStore } from "../contract.js";
 import { Lines } from "./lines.js";
 
 const KEEP = 2_000;
-/** Payments stay for good: their keys are what keeps them from being told twice. */
-const forGood = (event: BotEvent) => event.type === "paid" || event.type === "spent" || (event.type === "run" && event.what === "notes_begun");
+/** Payments stay for good: their keys are what keeps them from being told twice. And so does the one offer of a routine. */
+const forGood = (event: BotEvent) => event.type === "paid" || event.type === "spent" || (event.type === "run" && ["notes_begun", "routine_offered"].includes(event.what));
 
 export function openEvents(file: string, now: () => number = Date.now): EventStore & { close(): void; all(): readonly BotEvent[] } {
   const { lines, rows } = Lines.open<BotEvent>(file);

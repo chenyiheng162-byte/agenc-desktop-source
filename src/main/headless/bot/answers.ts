@@ -21,7 +21,7 @@ export function walletWords(message: string, instead = "AgenC could not do this 
   // This bot works by hand and has no room. What fails then is the short check whether it is there, on a computer under load.
   if (/\broom (?:cannot take|is not ready|needs its)\b/i.test(message)) return "This computer is too busy right now. Nothing was sent. Try again in a minute.";
   const left = message.split(/(?<=[.!?])\s+/).filter(sentence => !ONLY_IN_DESKTOP.test(sentence)).join(" ")
-    .replace(/ in Market\b/g, "").replace(/(?<!AgenC )\bMarket\b/g, "AgenC");
+    .replace(/ in (?:Market|Jobs)\b(?!')/g, "").replace(/\ba (?=Market\b)/g, "an ").replace(/(?<!AgenC )\bMarket\b/g, "AgenC");
   return /^(?:$|(?:try|submit|take|give) )/i.test(left) ? instead : left;
 }
 

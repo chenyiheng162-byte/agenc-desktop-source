@@ -284,10 +284,10 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
       if (method==="business.resume") {
         const restoredAt=(params as {restoredAt?:number})?.restoredAt;
         if (!Number.isSafeInteger(restoredAt) || !restoredAt || host.callScope()!=="mainnet")
-          return {ok:false,error:{code:"BAD_REQUEST",message:"Choose the restored wallet."}};
+          return {ok:false,error:{code:"BAD_REQUEST",message:"Choose the restored work."}};
         try {
           const state=await host.call("business.status",{});
-          if(!state.ok || (state.result as {restoredAt?:number} | null)?.restoredAt!==restoredAt) throw new Error("The restored wallet changed.");
+          if(!state.ok || (state.result as {restoredAt?:number} | null)?.restoredAt!==restoredAt) throw new Error("The restored work changed.");
           await rehearseRestoredBusiness(join(app.getPath("userData"),"wallet","mainnet"),restoredAt,async source=>{
             const {entry,outputs,seconds}=parseBusinessManifest(JSON.parse(source.manifestBytes.toString()));
             const result=await peers().rehearse(source.agentId,{files:source.files,entry,outputs,seconds,referenceFiles:source.files.length>1},"Restored service check");
@@ -328,7 +328,7 @@ export function registerMarketIpc(host: MarketHost, isTrustedShellDocument: Trus
       }
       if (method === "market.find" && host.callScope() === "mainnet") {
         try { return {ok:true,result:await host.publicSearch(params as import("../../vendor/agenc-wallet/discovery.js").DiscoveryQuery)}; }
-        catch { return {ok:false,error:{code:"NETWORK",message:"Public search is unavailable. Try again."}}; }
+        catch { return {ok:false,error:{code:"NETWORK",message:"The list of services could not be read. Try again."}}; }
       }
       return panelCall(host, method as WalletMethod, params ?? {});
     },

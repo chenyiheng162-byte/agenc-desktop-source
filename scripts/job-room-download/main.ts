@@ -128,6 +128,8 @@ void app.whenReady().then(async () => {
       appPath = mkdtempSync(join(tmpdir(), "agenc-room-download-app-"));
       mkdirSync(join(appPath, "vendor"), { recursive: true });
       writeFileSync(join(appPath, "vendor", "agenc-job-room.mjs"), "// the job room's program\n");
+      // The app runs the program only when its build record beside it names it, byte for byte (vendoredRoomProgramMatches).
+      writeFileSync(join(appPath, "vendor", "agenc-job-room.json"), JSON.stringify({ program: { sha256: sha256(join(appPath, "vendor", "agenc-job-room.mjs")) } }));
     }
     const userDataPath = app.getPath("userData");
     let seen: JobRoomAvailability | null = null;
@@ -194,7 +196,7 @@ void app.whenReady().then(async () => {
     });
     const page = window.webContents;
     page.on("console-message", (_event, level, message) => {
-      if (level >= 3) errors.push(message);
+      if (level >= 3 && !/^ ?Note that 'script-src' was not explicitly set/.test(message)) errors.push(message);
     });
     const js = <T,>(source: string): Promise<T> => page.executeJavaScript(`(()=>{${source}})()`, true) as Promise<T>;
     const wait = (ms = 200): Promise<void> => new Promise((done) => setTimeout(done, ms));

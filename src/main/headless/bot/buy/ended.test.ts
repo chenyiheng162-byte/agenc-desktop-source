@@ -30,7 +30,8 @@ describe.skipIf(worldMissing).each([["2.00 USDC", { reward_usdc: "2.00" }], ["0.
     await until(bot, made.order, "disputed");
     return made;
   }
-  const back = [`Money back: ${price} for "Ten names for a cat" is in the bot's wallet again. It is final.`];
+  // One piece of news with its receipt.
+  const back = [expect.stringMatching(new RegExp(`^Money back: ${price.replace(".", "\\.")} for "Ten names for a cat" is in the bot's wallet again\\. It is final\\.\nReceipt for "Ten names for a cat"\nBack: ${price.replace(".", "\\.")}\n(?:Network fee: .+\n)?Status: final on Solana\nWhen: .+ UTC\nTransaction: \\[Solana transaction\\]\\(https:`))];
   const told = async (start: string) => {
     await eventually(() => said(bot).some(text => text.startsWith(start)), "the notice", 30_000);
     return said(bot).filter(text => text.startsWith("Money back") || text.startsWith("Payment sent"));

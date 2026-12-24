@@ -29,7 +29,9 @@ html:root .market-workspace-panel { min-height: 0; overflow: auto; padding-top: 
 .market-button:active:not(:disabled) { box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); }
 .market-button-primary { background: var(--text); color: var(--bg); border-color: transparent; font-weight: 500; }
 .market-button.market-purchase-decision { min-width: 0; max-width: 100%; flex-shrink: 1; white-space: normal; overflow-wrap: anywhere; }
-.market-purchase-check { overflow-wrap: anywhere; }
+.market-purchase-check { overflow-wrap: anywhere; margin-bottom: 10px; }
+/* A line above Hire's search about something that is over, with the way to put it away. */
+.market-workspace p.market-hire-over { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 10px; }
 .market-button-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--bg)); border-color: transparent; }
 .market-button-danger { border-color: color-mix(in srgb, var(--err) 55%, transparent); color: var(--err); }
 .market-button-danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
@@ -711,7 +713,16 @@ html:has(.tl-ask-panel) .market-toast { max-height: max(64px, calc(50vh - 88px))
 /* The star picker with a visible pick (rt6 tester A): spaced buttons, the picked one filled. */
 .market-star-pick { margin: 0 4px; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; }
 .market-star-pick[aria-pressed="true"] { border-color: currentColor; font-weight: 650; background: var(--hover, rgba(127, 127, 127, 0.15)); }
-.market-star-picked { margin-left: 6px; }
+/* As wide for every choice, so the row never wraps in another place. */
+.market-star-picked { display: inline-block; min-width: 5em; margin-left: 6px; }
+/* The stars stand above the buttons they belong to, and all that choosing adds stands under them. A long button takes
+   more lines: in a narrow window its end was cut off, with the fee and who pays it. */
+.market-job-panel > .market-actions { flex-wrap: wrap; }
+.market-job-panel > .market-actions > .market-button { flex-shrink: 1; max-width: 100%; white-space: normal; }
+.market-rating { display: contents; }
+.market-rating > div { flex: 1 0 100%; min-width: 0; }
+.market-rating-cost { order: 1; }
+.market-rating-cost:empty { display: none; }
 
 /* A checkbox and its words (product decision, 2026-12-03): the box centred on the first line, one gap, and the whole label
    takes the click. The box's own line height is the label's, so 1lh is that line. */

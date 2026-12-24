@@ -14,8 +14,11 @@ export const FUNDING_QUOTE_MS = 3 * 60_000;
 /**
  * The socket client's own sentences for an answer that never came (the
  * connection went, the call was stopped): they are not the wallet's words.
+ * Both spellings: those of today, and "The wallet service ..." of the versions
+ * before. Today's are named whole, because what the wallet itself refuses
+ * begins with "Market" too ("Market could not confirm this step.").
  */
-const CLIENT_SENTENCE = /^(?:The wallet service |The request was cancelled\.)/;
+const CLIENT_SENTENCE = /^(?:Market (?:did not answer|is not connected|closed the connection)\.|Market cannot be reached \(|Something else answered in Market's place\.|The wallet service |The request was cancelled\.)/;
 
 /**
  * Whether a refused quote carries the wallet's own words, which are said as

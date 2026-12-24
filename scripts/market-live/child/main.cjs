@@ -162,7 +162,7 @@ async function check() {
     };
     await win.loadFile(join(profile, "index.html"));
     await visible("Approve supplier hire");
-    await visible("Maximum debit");
+    await visible("In all, at most");
     const approved = new Promise((ok) => {
       notify = ok;
     });

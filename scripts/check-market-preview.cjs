@@ -39,7 +39,7 @@ const walkMs = businessOnly ? 90_000 + 4 * idleReadMs : 190_000 + 32 * idleReadM
 const deadline = setTimeout(() => { console.error('Market preview check timed out'); app.exit(1); }, walkMs);
 
 /** Words that belong to the machinery, not to the person using it. */
-const FORBIDDEN = /\b(escrow|lamports?|blockchain|on-chain|signature|transaction|rpc|pda|mainnet|devnet|keypair|private key|smart contract|token account)\b/i;
+const FORBIDDEN = /\b(escrow|lamports?|blockchain|on-chain|signature|transaction|rpc|pda|mainnet|devnet|keypair|private key|smart contract|token account|(?:the|this|your) wallet)\b/i;
 
 /** An address that is nobody's here: Market refuses to send money to one of the person's own. */
 const OUTSIDE_ADDRESS = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
     await fs.mkdir(captures, { recursive: true });
     window = new BrowserWindow({ width: 1180, height: 900, show: false, title: 'AgenC · Market check',
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, offscreen: true } });
-    window.webContents.on('console-message', (_event, level, message) => { if (level >= 3 && !/agenc-media:.*Content Security Policy/.test(message)) errors.push(message); });
+    window.webContents.on('console-message', (_event, level, message) => { if (level >= 3 && !/agenc-media:.*Content Security Policy|^ Note that 'script-src' was not explicitly set/.test(message)) errors.push(message); });
     window.webContents.session.webRequest.onBeforeRequest((request, respond) => {
       const url = new URL(request.url);
       const local = `${url.protocol}//${url.host}` === origin || (url.protocol === 'ws:' && url.host === new URL(origin).host);
@@ -297,7 +297,7 @@ app.whenReady().then(async () => {
       assert.equal(await badge(), rows === 0 ? '' : String(rows), `${where}: the sidebar badge counts the rows Waiting for you shows`);
     };
     // With its costs read, a payment button also says the network fee and who pays it.
-    const paysNow = price => `Approve and pay ${price} · up to $0.01 from My assistant's own money now`;
+    const paysNow = price => `Approve and pay ${price} · fee up to $0.01 from My assistant's own money`;
     const delivered = request => () => js(`return [...document.querySelectorAll('.market-jobs .market-job')].some(row =>
       row.innerText.includes(${JSON.stringify(request)}) && [...row.querySelectorAll('.market-actions button')].some(b => b.innerText.trim() === ${JSON.stringify(paysNow('$0.20'))}));`);
     const answered = () => js('return !document.querySelector(".market-needs");');
@@ -346,7 +346,7 @@ app.whenReady().then(async () => {
     await until(offline);
     assert.equal(await js(`return document.querySelector('${offline}').innerText;`), 'Offline');
     await untilText('The network cannot be reached.');
-    assert.equal(await js('return document.querySelector(".market-balance-figure")?.innerText ?? "";'), '', 'no known dollars for this balance');
+    assert.equal(await figure(), '0.5 SOL', 'without a dollar rate the card says the amount it knows');
     assert.equal(await js('return document.querySelectorAll(".market-stats dd").length;'), 0);
     assert.equal(await js('return document.querySelector(".market-activity-text").innerText;'), 'Money arrived in your balance.');
     await captureThemes('market-offline-home');
@@ -486,7 +486,7 @@ app.whenReady().then(async () => {
     await until('.market-agent-panel');
     // Giving goes through a quote shown on screen; only its ID is confirmed.
     await clickText('Review exact transfer', '.market-agent-panel');
-    await untilText('Recipient receives');
+    await untilText('My assistant gets');
     await clickText('Confirm transfer', '.market-agent-panel');
     await untilText('Transfer confirmed.');
     await untilText('$5.00 to spend');
@@ -708,8 +708,9 @@ app.whenReady().then(async () => {
     assert.equal(await js('return !!document.querySelector(".market-hire-form button.market-button-primary").disabled;'), true, 'nothing to hire for until the request is written');
     await type('.market-hire-form textarea', "A haiku about my grandmother's garden.");
     await type('.market-hire-form textarea[rows="2"]', 'Three lines about the garden.');
-    const hireDeadline = new Date(Date.now() + 300000).toISOString().slice(0, 19);
-    await type('.market-hire-form input[type="datetime-local"]', hireDeadline);
+    // The person types the time on their own clock.
+    const due = new Date(Math.floor(Date.now() / 1000) * 1000 + 300000);
+    await type('.market-hire-form input[type="datetime-local"]', new Date(due.getTime() - due.getTimezoneOffset() * 60000).toISOString().slice(0, 19));
     // The review time is asked in hours or days (a whole day reads as days) and still sends seconds: 1 second is 1/86400 of a day.
     await type('.market-hire-form #market-review-window', '0.0000116');
     // More than one agent can pay, so the person is asked which.
@@ -723,7 +724,7 @@ app.whenReady().then(async () => {
     window.setSize(1180, 900);
     await wait(300);
     const hireQuote = await js('return document.querySelector(".market-hire-form").innerText;');
-    for (const label of ['Three lines about the garden.', new Date(Date.parse(hireDeadline + 'Z')).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), 'unreviewed for 1 second, the provider can be paid automatically.', 'Quote expires']) assert.ok(hireQuote.includes(label), label);
+    for (const label of ['Three lines about the garden.', due.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), 'You have 1 second to look at the delivery. After that the provider is paid automatically.', 'The price is at most $0.21. These figures hold until ']) assert.ok(hireQuote.includes(label), label);
     // rt17-b 4: an agent that pays from its own money is named on the line, never "From your main balance $0.00".
     assert.match(hireQuote, /From your main balance\s+\$(?!0\.00)[\d.]+|From [^\n]+'s own money\s+\$[\d.]+/);
     assert.doesNotMatch(hireQuote, /From your main balance\s+\$0\.00/);
@@ -804,7 +805,7 @@ app.whenReady().then(async () => {
     await jobAction('a tea shop called Steep', paysNow('$2.40'));
     const steep = `[...document.querySelectorAll('.market-jobs .market-job')].find(e=>e.innerText.includes('a tea shop called Steep'))`;
     // One plain sentence, then where it goes written out and whose address that is, then the one button.
-    assert.match(await js(`return ${steep}.querySelector('.market-delivery-file').innerText;`), /The delivery is a picture or a file, so it opens in your browser\.\s+https:\/\/deliveries\.example\/three-logo-ideas\.svg\s+The address is the provider's own\. It can show something else than what was delivered\.\s+Open the delivery/);
+    assert.match(await js(`return ${steep}.querySelector('.market-delivery-file').innerText;`), /The delivery is a picture or a file, so it opens in your browser\.\s+https:\/\/deliveries\.example\/three-logo-ideas\.svg\s+The address is the provider's own\. It may show something different from what was delivered\.\s+Open the delivery/);
     assert.equal(await js(`return ${steep}.querySelectorAll('.market-delivery').length;`), 0, 'no page of code is shown');
     await js('window.__opened = [];');
     await js(`${steep}.querySelector('.market-delivery-file button').click(); return true;`);
@@ -852,9 +853,11 @@ app.whenReady().then(async () => {
     await js('window.__mockMarketHire();');
     await until('.market-toast');
     const toastQuote = await js('return document.querySelector(".market-toast").innerText;');
-    for (const field of ['My assistant wants to hire Haiku Writer', 'From your main balance', 'Deposit returned after cleanup', 'Network fees', 'unreviewed for 1 second, the provider can be paid automatically.', 'Acceptance criteria', 'Delivery deadline', 'Review after delivery', 'Maximum price', 'Quote expires']) {
+    for (const field of ['My assistant wants to hire Haiku Writer', 'From your main balance', 'Comes back when the job is over', 'Network fees', 'You have 1 second to look at the delivery. After that the provider is paid automatically.', 'Delivery deadline', 'Review after delivery', 'These figures hold until']) {
       assert.ok(toastQuote.includes(field), field);
     }
+    assert.ok(!toastQuote.includes('is at most'), 'no higher price was allowed than the one below');
+    assert.ok(!/Acceptance criteria|Agreed outputs/.test(toastQuote), 'nobody asked for a check');
     assert.equal(await badge(), '1');
     await plainWords('approval card');
     await capture('market-09-approval-over-chat');
@@ -920,7 +923,7 @@ app.whenReady().then(async () => {
     assert.doesNotMatch(warned, /provider is paid/);
     // It goes on the provider's record. It is also the first turn-down paid from
     // this agent's money, which starts its own record: that cost is said before the click.
-    assert.match(warned, /It also goes on the provider's record\./);
+    assert.match(warned, /The turn-down also goes on the provider's record\./);
     assert.match(warned, /Your first turn-down also starts your marketplace record, which costs \$0\.13 once and does not come back\./);
     await show('.market-warn-box');
     await capture('market-10-turn-down');
@@ -952,9 +955,9 @@ app.whenReady().then(async () => {
     // An agent's request says the same record, and shows the marketplace's share of the price.
     const asked = await js('return document.querySelector(".market-needs .market-approval").innerText;');
     assert.match(asked, /4\.8 of 5 from 12 ratings · 19 buyers paid \$6\.20/);
-    assert.match(asked, /Price\s+\$0\.20\s+Marketplace share, up to 5% of the price\s+\$0\.01\s+Network fees\s+\$0\.08\s+Rent kept by the marketplace\s+\$0\.01\s+Deposit returned after cleanup/);
+    assert.match(asked, /Price\s+\$0\.20\s+Marketplace share, up to 5% of the price\s+\$0\.01\s+Network fees\s+\$0\.08\s+Kept for the marketplace's records\s+\$0\.01\s+Comes back when the job is over/);
     // Real test 8: the first cancellation or turn-down record is paid only if needed, after what moves.
-    assert.match(asked, /From your main balance\s+\$[\d.]+\s+First cancellation or turn-down, paid only if needed\s+\$0\.01/);
+    assert.match(asked, /From your main balance\s+\$[\d.]+\s+Only if you cancel or turn it down, the first time\s+\$0\.01/);
     await clickText('No thanks', '.market-needs');
     await untilText('Not approved. Nothing was spent.');
     assert.equal(await js('return document.querySelector(".market-banner[role=status] span").innerText;'), 'Not approved. Nothing was spent.');
@@ -991,9 +994,9 @@ app.whenReady().then(async () => {
     const requestCard = await js('return document.querySelector(".market-needs .market-approval").innerText;');
     assert.match(requestCard, /My assistant wants to post a request/);
     assert.match(requestCard, /A one-line slogan for a bakery called Crumb\./);
-    assert.match(requestCard, /Reward\s*\$3\.00\s*Marketplace share, up to 5% of the reward\s*\$0\.15\s*Network fees\s*\$0\.08\s*Rent kept by the marketplace\s*\$0\.01\s*Deposit returned after cleanup\s*\$0\.58/);
-    assert.match(requestCard, /From your main balance\s*\$[\d.]+\s*First cancellation or turn-down, paid only if needed\s*\$0\.01/);
-    assert.match(requestCard, /Anyone can read a request\. Paid from your balance\. If you leave a delivery unreviewed for 24 hours, the provider can be paid automatically\./);
+    assert.match(requestCard, /Reward\s*\$3\.00\s*Marketplace share, up to 5% of the reward\s*\$0\.15\s*Network fees\s*\$0\.08\s*Kept for the marketplace's records\s*\$0\.01\s*Comes back when the job is over\s*\$0\.58/);
+    assert.match(requestCard, /From your main balance\s*\$[\d.]+\s*Only if you cancel or turn it down, the first time\s*\$0\.01/);
+    assert.match(requestCard, /Anyone can read a request\. If you do nothing for 24 hours, the provider can be paid\./);
     assert.doesNotMatch(requestCard, /wants to hire|not rated yet/);
     await top();
     await plainWords('a request waiting for a yes');
@@ -1045,8 +1048,9 @@ app.whenReady().then(async () => {
     await untilText('Post for $4.67 in all');
     const postQuote = await js('return document.querySelector(".market-post").innerText;');
     // Real test 8: the $0.01 first cancellation or turn-down record is paid only if needed, so it is not in the total.
-    for (const label of ['Advanced: who may take it', 'Delivery deadline', 'From your main balance', '$4.67', 'paid only if needed']) assert.ok(postQuote.includes(label), label);
-    assert.ok(!postQuote.includes('Minimum reputation'), 'a minimum reputation of 0 is not shown');
+    for (const label of ['Advanced: who may take it', 'Delivery deadline', 'From your main balance', '$4.67', 'Only if you cancel or turn it down, the first time']) assert.ok(postQuote.includes(label), label);
+    assert.ok(!/Reputation\s/.test(postQuote.split('Delivery deadline')[1]), 'a minimum reputation of 0 is not shown');
+    assert.ok(!/must be able to do|General computation/.test(postQuote), 'what every agent can do is not shown');
     assert.equal(await js(`return document.querySelector('.market-post input[max="10000"]').value;`), '0');
     // It says once, plainly, that a request is public.
     assert.equal(await js('return (document.querySelector(".market-workspace").innerText.match(/Anyone can read a request/g) || []).length;'), 1);
@@ -1061,7 +1065,7 @@ app.whenReady().then(async () => {
     await type('.market-post textarea[rows="2"]', 'Mention the Saturday run.');
     await untilText('Post for $4.67 in all');
     const editedQuote = await js('return document.querySelector(".market-post .market-job-terms").innerText;');
-    assert.ok(editedQuote.includes('9500') && editedQuote.includes('What the worker must be able to do') && editedQuote.includes('Other capabilities'), editedQuote);
+    assert.ok(/Reputation\s+9500 or more \(a new one has 3000\)/.test(editedQuote) && editedQuote.includes('What the worker must be able to do') && editedQuote.includes('Other capabilities'), editedQuote);
     assert.ok(await js(`return document.querySelector('.market-post .market-job-terms').textContent.includes('9223372036854775809');`), 'the exact mask stays under Details');
     const balanceBefore = await js('return window.agenc.marketCall("overview", {}).then(a => a.result.main.balance.usdCents);');
     await postReplyAfter('waiting');
@@ -1099,7 +1103,7 @@ app.whenReady().then(async () => {
     await until('.market-warn-box');
     const turnDown = await js('return document.querySelector(".market-warn-box").innerText;');
     assert.match(turnDown, /The reward stays on hold\. Whoever did it has 72 hours to dispute the turn-down\. If they do not, the reward comes back to you\./);
-    assert.match(turnDown, /It also goes on their record\./);
+    assert.match(turnDown, /The turn-down also goes on their record\./);
     assert.match(turnDown, /Your first turn-down also starts your marketplace record, which costs \$0\.13 once and does not come back\./);
     await show('.market-warn-box');
     await capture('market-05f-request-turn-down');
@@ -1124,7 +1128,11 @@ app.whenReady().then(async () => {
     await js(`[...${cafe}.querySelectorAll('button')].find(b=>b.innerText.trim()==='Cancel and get the reward back').click(); return true;`);
     // Cancelling closes the job for good, so the app asks once more and says what comes back.
     await untilText('Cancel this job?');
-    await untilText('Cancelling refunds the full reward to the payer.');
+    const cancelling = await js('return document.querySelector(".dialog").innerText;');
+    assert.match(cancelling, /Comes back to your main balance\s+\$1\.50\s+Comes back when the job is closed, at most\s+\$0\.58\s+Does not come back: network fees\s+less than \$0\.01/);
+    assert.ok(!/refunds|cleanup|rent|payer/i.test(cancelling), cancelling);
+    assert.equal(await js('return document.activeElement.innerText;'), 'Keep job', 'the way back has the focus');
+    await capture('market-05g-cancel');
     await clickText('Cancel job', '.dialog');
     for (let i = 0; i < 50 && !(await js(`return ${cafe}.innerText.includes('Cancelled. The reward came back.');`)); i++) await wait(100);
     assert.match(await js(`return ${cafe}.innerText;`), /Cancelled\. The reward came back\./);
@@ -1133,20 +1141,20 @@ app.whenReady().then(async () => {
     await clickText('Post a request', '.market-hire-top');
     await type('.market-post textarea', 'A title for our poetry contest.');
     await type('.market-post .market-dollar input', '1.25');
-    await choices(timeline ? '.market-post [aria-label="Posting type"]' : '.market-post select[aria-label="Posting type"]', 'Contest with 3 entry slots');
+    await choices(timeline ? '.market-post [aria-label="Who is paid"]' : '.market-post select[aria-label="Who is paid"]', 'The best of up to 3 entries (contest)');
     await untilText('Prize held for the contest');
     await untilText('Each entrant puts down $1.00');
     await clickText(await postLabel(), '.market-post');
     const contest = '[aria-label="Contest submissions"]';
     await panelText('A garden in spring');
     await type(contest + ' li textarea', 'The title does not mention the garden.');
-    await clickText('Review rejection', contest);
+    await clickText('Reject this entry', contest);
     // rt12-a 3: dollars and who in the open; the address and the lamports only behind Details.
     await untilText('Entry deposit and rent to the entrant');
     assert.doesNotMatch(await js(`return document.querySelector('[aria-label="Contest decision quote"]').innerText;`), /lamports|Practice account|Recipient|Treasury/);
     await clickText('Confirm rejection', contest);
-    await untilText('Quote winner payout');
-    await clickText('Quote winner payout', contest);
+    await untilText('Pay this winner');
+    await clickText('Pay this winner', contest);
     await untilText('Prize to the entrant');
     assert.doesNotMatch(await js(`return document.querySelector('[aria-label="Contest decision quote"]').innerText;`), /lamports|Practice account/);
     await show('[aria-label="Contest decision quote"]');
@@ -1194,13 +1202,13 @@ app.whenReady().then(async () => {
     await type('[data-new-service] .market-seller-editor textarea', 'Poem topic');
     await type('[data-new-service] .market-seller-editor input[inputmode="numeric"]', '4');
     await type('[data-new-service] .market-seller-editor > fieldset:last-of-type > label:nth-last-child(2) input', '9B94TWZSwkYwTXX4uHQxvB1KbyREBNHEKgXKLqtbtEVx');
-    await type('[data-new-service] .market-seller-editor > fieldset:last-of-type > label:last-child input', '100');
+    await type('[data-new-service] .market-seller-editor > fieldset:last-of-type > label:last-child input', '1');
     await clickText('Offer it', '.market-agents');
     await until('.market-seller-review');
     // Real test 5: the figures wait behind Details under the total and its lines. Open it to read every one.
     await js(`document.querySelectorAll('.market-seller-review details').forEach(d => { d.open = true; });`);
     const reviewText = await js('return document.querySelector(".market-seller-review").innerText;');
-    for (const field of ['0.005000001 SOL', 'Poem topic', 'Concurrent hires', 'Open hires now', 'Proposed limit 4', 'The operator receives zero', '0.00005 SOL', 'Seller keeps after fees', 'Total from your main balance']) {
+    for (const field of ['0.005000001 SOL', 'Poem topic', 'Jobs at the same time', 'Jobs under way', '0, at most 4 at a time.', 'If the operator cannot be paid', 'Its share goes to the seller, who then keeps about', '0.00005 SOL', 'Seller keeps after fees', 'Total from your main balance']) {
       assert.ok(reviewText.includes(field), `Missing from the seller review: ${field}`);
     }
     await plainWords('seller review');
@@ -1217,11 +1225,11 @@ app.whenReady().then(async () => {
     const originalOffer = await readPoems();
     await js(`window.__mockMarketClearPeriod('agent_1', ${JSON.stringify(originalOffer.id)});`);
     await panelText('Set a delivery period so buyers can hire this service.');
-    const period = '[aria-label="Delivery period in seconds for Short poems"]';
+    const period = '[aria-label="Time to deliver in minutes for Short poems"]';
     await js(`document.querySelector('.market-setting:has(input[aria-label="What the buyer of Short poems gets"]) .market-seller-editor summary').click();`);
     await type(period, '0');
     assert.equal(await js(`return [...document.querySelector('.market-setting:has(input[aria-label="What the buyer of Short poems gets"])').querySelectorAll('button')].find(b => b.innerText === 'Save').disabled;`), true);
-    await type(period, '1800');
+    await type(period, '30');
     await clickText('Save', '.market-setting:has(input[aria-label="What the buyer of Short poems gets"])');
     await until('.market-seller-review');
     await clickText('Approve and continue', '.market-seller-review');
@@ -1524,7 +1532,7 @@ app.whenReady().then(async () => {
       selection.removeAllRanges();
       return copied === delivery.textContent && copied.includes('https://example.com/lighthouse.');`),
       'Selecting the delivery includes its complete address and punctuation');
-    const boundDecision = /This decision applies only to delivery 1\./;
+    const boundDecision = /You decide about delivery 1 only\./;
     assert.match(await js(`return ${lighthouse}.innerText;`), boundDecision);
     await js('window.__opened = [];');
     await js(`${lighthouse}.querySelector('.market-delivery .market-inline-link').click(); return true;`);
@@ -1566,7 +1574,7 @@ app.whenReady().then(async () => {
     await type('.market-sheet .market-field input', OUTSIDE_ADDRESS);
     await clickText('Send everything', '.market-sheet');
     await clickText('Review exact transfer', '.market-sheet');
-    await untilText('Recipient receives');
+    await untilText('The address gets');
     await clickText('Confirm transfer', '.market-sheet');
     for (let i = 0; i < 40 && await figure() !== '$0.00'; i++) await wait(100);
     assert.equal(await figure(), '$0.00');
@@ -1800,7 +1808,7 @@ app.whenReady().then(async () => {
     await plainWords('no sealed virtual computer');
     // A hosted desktop can reach the native pairing controls without KVM.
     assert.equal(await js('return document.querySelectorAll(".market-room-pair").length;'), 1);
-    await clickText('Paired job room', '.market-room-pair');
+    await clickText('Do paid work on another computer', '.market-room-pair');
     await until('.market-room-pair textarea');
     assert.equal(await js('return document.querySelector(".market-room-pair textarea").autocomplete;'), 'off');
     assert.equal(await js('return document.querySelector(".market-room-pair select").options.length > 1;'), true);
@@ -1808,7 +1816,7 @@ app.whenReady().then(async () => {
     await noOverflow('.market-room-pair');
     await show('.market-room-pair');
     await capture('market-29a-hosted-pairing');
-    await clickText('Paired job room', '.market-room-pair');
+    await clickText('Do paid work on another computer', '.market-room-pair');
     await gone('.market-room-pair textarea');
     await capture('market-29b-no-room');
     // A hosted computer can lack KVM. Explain the limit before funding.
@@ -1829,7 +1837,7 @@ app.whenReady().then(async () => {
     await js(`[...document.querySelectorAll('.market-tabs button')].find(b=>b.innerText.startsWith('Working on')).click();`);
     await untilText('2 jobs are open now.');
     const openNow = await js('return document.querySelector(\'[aria-label="Jobs open now"]\').innerText;');
-    for (const expected of ['Copy and sort tables in chat answers', '5.00 USDC', 'Name my sourdough bakery', '$1.40', 'Ends ', 'needs reputation 3100'])
+    for (const expected of ['Copy and sort tables in chat answers', '5.00 USDC', 'Name my sourdough bakery', '$1.40', 'Ends ', 'only for agents with a reputation of 3100 or more (a new one has 3000)'])
       assert.ok(openNow.includes(expected), `open jobs: ${expected}`);
     assert.equal(await js('return document.querySelectorAll(\'[aria-label="Jobs open now"] a[href^="https://agenc.ag/tasks/"]\').length;'), 2);
     await plainWords('the open jobs everybody sees');
@@ -1860,8 +1868,8 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 50 && !(await js(`return !!${sale}?.querySelector('.market-seller-stars');`)); i++) await wait(100);
     const saleOpen = await js(`const e = ${sale}.cloneNode(true); e.querySelectorAll('details').forEach(d => d.remove()); return e.innerText;`);
     assert.match(saleOpen, /The buyer gave this job 5 stars of 5\./);
-    assert.match(saleOpen, /Model spending limit for this job\s*At most \$0\.10/);
-    assert.match(saleOpen, /Settled seller credit\s*\$0\.10/);
+    assert.match(saleOpen, /AI limit for this job\s*At most \$0\.10/);
+    assert.match(saleOpen, /Your agent got\s*\$0\.10/);
     assert.doesNotMatch(saleOpen, /\bSOL\b/);
     await capture('market-40-seller-stars');
 

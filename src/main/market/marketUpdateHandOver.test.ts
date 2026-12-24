@@ -1,4 +1,5 @@
 import { hasShippedSource, shippedMarketHost } from "../../../tests/fixtures/shipped-025/marketHost.js";
+import app from "../../../package.json";
 import walletPin from "../../../packaging/wallet-service.json";
 import { walletHello } from "../../../tests/helpers/wallet-hello.mjs";
 import { USDC_MINT } from "../../vendor/agenc-wallet/format.js";
@@ -30,6 +31,8 @@ type Job = "busy" | "idle" | "unreadable" | "silent";
 const PIN_031 = "05084d786762f042edbafb260b2b5e546393b7d1de18a752d0e5ed0df81f8c1e";
 const PIN_025 = "9bc296b9314117c3d9d35359fbe36bd7f6db1eab6d8d6ad123966ffa5fcfd361";
 /** The wallet programs released since, newest first (marketHost.ts). */
+const PIN_041 = "22131a7397519aeaccac8521e1033e629abc0c60db27fb524213bb1d9462a679";
+const PIN_039 = "c5e158073cda32669301d03234c4dd529016a3c40df5845b1d3b700337568161";
 const PIN_038 = "96067575640ec5859473ed1d1c30364fd2221e34ee06704bb02142552511be99";
 const PIN_037 = "6a44d0052f24d07446c6d51504b6f6eb5bfa305f2c9a04a4e8283915d8bb904a";
 const PIN_036 = "b3012ae6dd9ec304ca298df7dba6dc6003d180a7cec8a42bb2b0aaa18e2b8526";
@@ -37,7 +40,7 @@ const PIN_035 = "f47af632e5d6b4e73677577e21f35ba458bcfa6c4839b84ed3e7c01d5353a7f
 const PIN_034 = "c94358e7503c9ecf1d08ed4eaf61b049495e87d74bfc11878d2d904b9029dce0";
 const PIN_033 = "b608bcd894587bc13842fcdab99595ebe755f0e27f881641f5800e0223b365fa";
 const PIN_032 = "8e6a4f0cf7f9b82059828dd37f4dcbd0ae642568e4e3161ac90983a50648cfcb";
-const RELEASED = [PIN_038, PIN_037, PIN_036, PIN_035, PIN_034, PIN_033, PIN_032, PIN_031];
+const RELEASED = [PIN_041, PIN_039, PIN_038, PIN_037, PIN_036, PIN_035, PIN_034, PIN_033, PIN_032, PIN_031];
 const ROTATED = "-12345678-1234-1234-1234-123456789abc";
 type Fault = "locked" | "bad hello" | "bad proof" | "wrong socket" | "wrong owner";
 
@@ -549,7 +552,7 @@ wallets("decisions while the previous wallet finishes work", () => {
   it("explains missing capabilities to both callers without sending a decision", async () => {
     const { host, old } = await previous({ capabilities: [EARN_FINISHING, "chosen-work"] });
     const { client } = await host.agentConnection();
-    const message = expect.stringMatching(/previous wallet.*(after|once).*update/i);
+    const message = expect.stringMatching(/previous version of Market.*(after|once).*update/i);
     for (const method of ["jobs.reviewRecord", "jobs.confirmReview", "jobs.quoteContest", "jobs.decideContest", "wallet.creditQuote"] as const) {
       expect(await host.call(method, { jobId: "buyer", approve: true })).toMatchObject({ ok: false, error: { message } });
     }
@@ -698,6 +701,12 @@ wallets("decisions while the previous wallet finishes work", () => {
   });
 });
 
+it("knows its own wallet by this version, and the released wallet of every version before it", () => {
+  const rows = [...readFileSync(new URL("./marketHost.ts", import.meta.url), "utf8").matchAll(/^ {2}\["(\d+\.\d+\.\d+)", (.+)\],$/gm)];
+  expect(rows.map(([, , pin]) => pin)).toEqual(["walletPin.bundle.sha256", ...RELEASED.map(pin => JSON.stringify(pin))]);
+  expect(rows[0]![1]).toBe(app.version);
+});
+
 wallets("opening an older app over a newer wallet", () => {
   async function tryOlder(test: Awaited<ReturnType<typeof profile>>, entry: MarketServiceEntry) {
     const host = await test.open("closed", entry, "0.1.36");
@@ -716,10 +725,28 @@ wallets("opening an older app over a newer wallet", () => {
     return host.state;
   }
 
+  it.each(["", ROTATED])("identifies 0.1.41 from its proven socket on registration '%s' without using it", async suffix => {
+    const test = await profile(() => "busy", { resident: { digest: PIN_041 }, suffix });
+    const state = await tryOlder(test, { ...test.bundle("previous"), sha256: PIN_039 });
+    expect(state).toMatchObject({ status: "unavailable", message: "Market from AgenC 0.1.41 is running. Open AgenC 0.1.41 or newer to use it." });
+    expect(test.builds[0]!.frames).toEqual(["hello", "prove"]);
+    expect(test.builds[0]!.calls).toEqual([]);
+    expect(test.steps).toEqual([]);
+  });
+
+  it.each(["", ROTATED])("identifies 0.1.39 from its proven socket on registration '%s' without using it", async suffix => {
+    const test = await profile(() => "busy", { resident: { digest: PIN_039 }, suffix });
+    const state = await tryOlder(test, { ...test.bundle("previous"), sha256: PIN_038 });
+    expect(state).toMatchObject({ status: "unavailable", message: "Market from AgenC 0.1.39 is running. Open AgenC 0.1.39 or newer to use it." });
+    expect(test.builds[0]!.frames).toEqual(["hello", "prove"]);
+    expect(test.builds[0]!.calls).toEqual([]);
+    expect(test.steps).toEqual([]);
+  });
+
   it.each(["", ROTATED])("identifies 0.1.38 from its proven socket on registration '%s' without using it", async suffix => {
     const test = await profile(() => "busy", { resident: { digest: PIN_038 }, suffix });
     const state = await tryOlder(test, { ...test.bundle("previous"), sha256: PIN_037 });
-    expect(state).toMatchObject({ status: "unavailable", message: "The wallet from AgenC 0.1.38 is running. Open AgenC 0.1.38 or newer to use Market." });
+    expect(state).toMatchObject({ status: "unavailable", message: "Market from AgenC 0.1.38 is running. Open AgenC 0.1.38 or newer to use it." });
     expect(test.builds[0]!.frames).toEqual(["hello", "prove"]);
     expect(test.builds[0]!.calls).toEqual([]);
     expect(test.steps).toEqual([]);
@@ -728,7 +755,7 @@ wallets("opening an older app over a newer wallet", () => {
   it.each(["", ROTATED])("identifies 0.1.37 from its proven socket on registration '%s' without using it", async suffix => {
     const test = await profile(() => "busy", { resident: { digest: PIN_037 }, suffix });
     const state = await tryOlder(test, { ...test.bundle("previous"), sha256: PIN_036 });
-    expect(state).toMatchObject({ status: "unavailable", message: "The wallet from AgenC 0.1.37 is running. Open AgenC 0.1.37 or newer to use Market." });
+    expect(state).toMatchObject({ status: "unavailable", message: "Market from AgenC 0.1.37 is running. Open AgenC 0.1.37 or newer to use it." });
     expect(test.builds[0]!.frames).toEqual(["hello", "prove"]);
     expect(test.builds[0]!.calls).toEqual([]);
     expect(test.steps).toEqual([]);
@@ -745,17 +772,17 @@ wallets("opening an older app over a newer wallet", () => {
 
   it("names a later release without probing its unknown socket and forgets it on process replacement", async () => {
     const test = await profile(() => "busy", { suffix: ROTATED });
-    const newer = await test.open(true, test.bundle("future"), "0.1.40");
+    const newer = await test.open(true, test.bundle("future"), "0.1.43");
     expect(newer.state.status).toBe("ready");
     await newer.stop();
     const before = [...test.builds[0]!.frames];
     const previous = test.bundle("previous");
     const state = await tryOlder(test, previous);
-    expect(state).toMatchObject({ status: "unavailable", message: "The wallet from AgenC 0.1.40 is running. Open AgenC 0.1.40 or newer to use Market." });
+    expect(state).toMatchObject({ status: "unavailable", message: "Market from AgenC 0.1.43 is running. Open AgenC 0.1.43 or newer to use it." });
     expect(test.builds[0]!.frames).toEqual(before);
     await test.restartResident();
     const other = await tryOlder(test, previous);
-    expect(other.message).not.toContain("0.1.40");
+    expect(other.message).not.toContain("0.1.43");
     expect(test.builds[1]!.frames).toEqual([]);
   });
 });
@@ -948,7 +975,7 @@ wallets("a change of wallet pin", () => {
     expect(test.steps).toEqual([]);
     expect(await host.roomWalletPid()).toBeNull();
     if (practice) {
-      expect(host.state).toMatchObject({ network: "sandbox", message: "Open Market on mainnet to resume earning after the update." });
+      expect(host.state).toMatchObject({ network: "sandbox", message: "Switch Market to real money to resume earning after the update." });
       expect(existsSync(flag)).toBe(true);
       await host.setNetwork("mainnet");
       await until(test.claims.held, "paid hold on mainnet");
@@ -1224,7 +1251,7 @@ wallets("the background wallet at an update (0.1.20 D5)", () => {
     const host = await test.open();
     const lines: string[] = [];
     expect((await host.handOverForUpdate(undefined, line => lines.push(line))).ok).toBe(false);
-    expect(lines).toContain("Waiting for the previous wallet to confirm whether a paid job is open.");
+    expect(lines).toContain("Waiting for the previous version to confirm whether a paid job is open.");
     expect(test.stops()).toBe(0);
     expect(test.claims.held()).toBe(false);
   });
@@ -1234,7 +1261,7 @@ wallets("the background wallet at an update (0.1.20 D5)", () => {
     const host = await test.open("closed");
     const lines: string[] = [];
     const install = host.handOverForUpdate(undefined, line => lines.push(line));
-    await until(() => lines.some(line => line.includes("previous wallet")), "wallet still starting");
+    await until(() => lines.some(line => line.includes("previous version")), "wallet still starting");
     test.claims.job("restoreConsent");
     linkSync(test.claims.lock, test.claims.owner);
     expect(await install).toEqual({ ok: false, message: HANDOVER_WORDS.restoreConsent });
@@ -1930,7 +1957,7 @@ wallets("showing a decision held by the previous wallet", () => {
 wallets("Market update boundaries", () => {
   it("does not bind or stop a newer wallet during installation, even if Market was never opened", async () => {
     const test = await profile(() => "idle");
-    const newer = await test.open(true, test.bundle("later"), "0.1.40");
+    const newer = await test.open(true, test.bundle("later"), "0.1.43");
     expect(newer.state.status).toBe("ready");
     await newer.stop();
     const older = await test.open("closed", test.bundle("earlier"), "0.1.38");
@@ -1938,26 +1965,26 @@ wallets("Market update boundaries", () => {
     expect(test.stops()).toBe(0);
     expect(test.steps).toEqual(["start"]);
     expect(test.claims.held()).toBe(false);
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("0.1.40") });
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("0.1.43") });
     await older.ensureStarted();
-    expect(older.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.40") });
+    expect(older.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.43") });
   });
 
   it("respects the newer owner's version across restarts even with an unchanged wallet program", async () => {
     const test = await profile(() => "idle");
     const entry = test.bundle("shared");
-    const later = await test.open(true, entry, "0.1.40");
+    const later = await test.open(true, entry, "0.1.43");
     await later.stop();
     const before = [...test.builds[0]!.frames];
     const earlier = await test.open(true, entry, "0.1.38");
-    expect(earlier.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.40") });
+    expect(earlier.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.43") });
     expect(test.builds[0]!.frames).toEqual(before);
     expect(test.stops()).toBe(0);
   });
 
   it("recognizes the packaged wallet from the next older pin on an idle registration", async () => {
     const test = await profile(() => "idle", { resident: { digest: walletPin.bundle.sha256 } });
-    const host = await test.open("closed", { ...test.bundle("old"), sha256: PIN_038 }, "0.1.38");
+    const host = await test.open("closed", { ...test.bundle("old"), sha256: PIN_041 }, "0.1.41");
     const opening = vi.spyOn(unlock, "openBackgroundWallet");
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
@@ -1965,7 +1992,7 @@ wallets("Market update boundaries", () => {
       await until(() => opening.mock.calls.length > 1 || host.state.status === "unavailable", "probing a release");
       vi.setSystemTime(Date.now() + 31_000);
       await start;
-      expect(host.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.39") });
+      expect(host.state).toMatchObject({ status: "unavailable", message: expect.stringContaining("0.1.42") });
       expect(test.builds[0]!.calls).toEqual([]);
       expect(test.steps).toEqual([]);
     } finally { vi.useRealTimers(); opening.mockRestore(); }

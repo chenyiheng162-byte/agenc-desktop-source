@@ -73,6 +73,8 @@ describe.skipIf(worldMissing)("a service hired by its id", { timeout: 240_000 },
     await start(true);
     const id = await offered(wanted);
     await eventually(async () => (await listed()).includes(id), "the service on offer", 60_000);
+    // The first call after a start looks for news before its own step. From here on all three go at once.
+    await bot.tool("market_status");
     const { wallet } = bot.ctx, call = wallet.call.bind(wallet) as typeof wallet.call;
     let looks = 0;
     const slow = vi.spyOn(wallet, "call").mockImplementation((async (method: Parameters<typeof wallet.call>[0], ...rest: unknown[]) => {

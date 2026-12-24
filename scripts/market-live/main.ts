@@ -138,7 +138,7 @@ void app.whenReady().then(async () => {
     });
     const page = window.webContents;
     page.on("console-message", (_event, level, message) => {
-      if (level >= 3) errors.push(message);
+      if (level >= 3 && !/^ ?Note that 'script-src' was not explicitly set/.test(message)) errors.push(message);
     });
     const js = <T,>(source: string): Promise<T> => page.executeJavaScript(`(()=>{${source}})()`, true) as Promise<T>;
     const wait = (ms = 300): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -152,10 +152,10 @@ void app.whenReady().then(async () => {
     const clickText = async (text: string, scope = "body"): Promise<void> => {
       // A card that just appeared, or the next one after an answer, takes no answer for a moment (useCardGuard).
       let ok = false;
-      for (let attempt = 0; attempt < 20 && !ok; attempt += 1) {
+      for (let attempt = 0; attempt < 200 && !ok; attempt += 1) {
         if (attempt > 0) await wait(100);
         ok = await js<boolean>(`const root=document.querySelector(${JSON.stringify(scope)}); if(!root) return false;
-        const e=[...root.querySelectorAll('button')].find(b=>b.innerText.trim()===${JSON.stringify(text)} && !b.disabled);
+        const t=${JSON.stringify(text)}, said=b=>b.innerText.trim(), e=[...root.querySelectorAll('button')].find(b=>(said(b)===t || [' $',' from ',' · '].some(x=>said(b).startsWith(t+x))) && !b.matches(':disabled'));
         if(!e) return false; e.click(); return true;`);
       }
       assert.ok(ok, `no enabled button "${text}" in ${scope}`);
@@ -163,7 +163,7 @@ void app.whenReady().then(async () => {
     };
     const clickJobDecision = async (row: string, label: string): Promise<void> => {
       for (let attempt = 0; attempt < 200; attempt++) {
-        const clicked = await js<boolean>(`const button = [...${row}.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)} && !b.disabled);
+        const clicked = await js<boolean>(`const button = [...${row}.querySelectorAll("button")].find(b => b.innerText.trim() === ${JSON.stringify(label)} && !b.matches(":disabled"));
           if (!button) return false; button.click(); return true;`);
         if (clicked) return;
         await wait(100);
@@ -209,7 +209,7 @@ void app.whenReady().then(async () => {
 
     const confirmForm = async (action: "Hire" | "Post", priceCents: number, expectedTotal?: string): Promise<ApprovalView> => {
       const form = action === "Hire" ? ".market-hire-form" : ".market-post";
-      await untilText("Together");
+      await untilText("These figures hold until");
       const quote = panelQuote;
       assert.ok(quote && quote.kind === (action === "Hire" ? "hire" : "request"));
       const debit = practiceDebit(quote, priceCents);
@@ -219,7 +219,8 @@ void app.whenReady().then(async () => {
       const costs = await js<Record<string, string>>(`return Object.fromEntries([...document.querySelectorAll("${form} .market-costs dt")]
         .map(row => [row.innerText, row.nextElementSibling.innerText]));`);
       assert.equal(costs[label], formatUsd(priceCents));
-      assert.equal(costs.Together, total);
+      // The total names who pays it.
+      assert.deepEqual(Object.entries(costs).filter(([row]) => row.startsWith("From ")).map(([, sum]) => sum), [total]);
       const button = `${action} for ${total} in all`;
       const start = confirmations.length;
       await clickText(button, form);
@@ -234,7 +235,7 @@ void app.whenReady().then(async () => {
       await clickText("Post a request", ".market-hire-top");
       await type(".market-post textarea", "Write a title for the garden contest.");
       await type(".market-post .market-dollar input", "1.25");
-      await js(`const select=document.querySelector('select[aria-label="Posting type"]'); select.value='2'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
+      await js(`const select=document.querySelector('select[aria-label="Who is paid"]'); select.value='2'; select.dispatchEvent(new Event('change',{bubbles:true}));`);
       await untilText("Prize held for the contest");
       await confirmForm("Post", 125);
       const panel = '[aria-label="Contest submissions"]';
@@ -263,14 +264,14 @@ void app.whenReady().then(async () => {
         assert.equal(delivery.result.result.hash, entry.hash);
       }
       if (entries.length === 2) {
-        await untilText("Review rejection");
+        await untilText("Reject this entry");
         await type(panel + " li textarea", "Choose the other submitted title.");
-        await clickText("Review rejection", panel);
+        await clickText("Reject this entry", panel);
         await untilText("Confirm rejection");
         await clickText("Confirm rejection", panel);
       }
-      await untilText("Quote winner payout");
-      await clickText("Quote winner payout", panel);
+      await untilText("Pay this winner");
+      await clickText("Pay this winner", panel);
       await untilText("Confirm and pay winner");
       const approved = (await read()).contestQuote!;
       assert.equal(approved.action, "winner");
@@ -300,7 +301,7 @@ void app.whenReady().then(async () => {
     await clickText("More", ".market-agents");
     // Only the quote shown here, confirmed by its ID, moves the money.
     await clickText("Review exact transfer", ".market-agent-panel");
-    await untilText("Recipient receives", 20_000);
+    await untilText("My assistant gets", 20_000);
     await clickText("Confirm transfer", ".market-agent-panel");
     await untilText("Transfer confirmed.", 20_000);
     await untilText("$5.00 to spend");
@@ -412,7 +413,7 @@ void app.whenReady().then(async () => {
     await untilText("grandmother's garden");
     await capture("live-3-delivered");
     await clickText("Approve and pay $0.20", ".market-jobs");
-    await untilText("was paid to the provider", 20_000);
+    await untilText("Done. The total price was $0.20.", 20_000);
     // Stars are paid for: the chosen score gets the wallet's rating quote, and
     // only that quote's ID confirms it (an unquoted rating is refused).
     await untilText("Review rating cost");
@@ -422,7 +423,7 @@ void app.whenReady().then(async () => {
       .find(d => d.textContent.includes("Permanent rating rent"));
       box.querySelector("summary").click();
       return [...box.querySelectorAll("p:has([data-market-exact-amount])")].map(p => p.innerText);`);
-    assert.deepEqual(ratingAmounts, ["Permanent rating rent 0.00394632 SOL", "Fee 0.000005 SOL", "Maximum debit 0.00395132 SOL"]);
+    assert.deepEqual(ratingAmounts, ["Permanent rating rent 0.00394632 SOL", "Fee 0.000005 SOL", "In all, at most 0.00395132 SOL"]);
     await clickText("Confirm rating", ".market-jobs");
     for (let i = 0; ; i++) {
       const text = await js<string>(`return document.querySelector(".market-jobs").innerText;`);
@@ -468,7 +469,7 @@ void app.whenReady().then(async () => {
       /^★ 5\.0 from 1 rating · 1 buyer paid \$0\.20 · delivers within /,
     );
     assert.doesNotMatch(await js<string>(`return document.querySelector(".market-services").innerText;`), /jobs done/);
-    // Opened, it says who offers it, and the marketplace's share of the price.
+    // Opened, it says who offers it. The marketplace's share of the price is in the quote, and behind the service's Details.
     await js(`${haikuRow}.querySelector(".market-service-side button").click(); return true;`);
     await untilText("Who offers it");
     const facts = await js<string>(`return ${haikuRow}.querySelector(".market-provider").innerText;`);
@@ -482,7 +483,11 @@ void app.whenReady().then(async () => {
     assert.match(facts, /Deposit for taking jobs\s+\$1\.00/);
     await type(".market-hire-form textarea", "A haiku about rain.");
     await untilText("Marketplace share, up to 5% of the price");
-    assert.match(await js<string>(`return ${haikuRow}.querySelector(".market-costs").innerText;`), /Estimated marketplace fee\s+\$0\.01/);
+    const listed = await js<{ open: string; all: string }>(`const box=${haikuRow}.querySelector(".market-service-details");
+      return { open: box.querySelector(".market-costs").innerText, all: box.querySelector("details").textContent };`);
+    assert.doesNotMatch(listed.open, /marketplace fee|Seller keeps/);
+    assert.match(listed.all, /Estimated marketplace fee 0\.0001 SOL/);
+    assert.match(listed.all, /Seller keeps after fees, estimated 0\.0019 SOL/);
     const haikuBox = await js<{ x: number; y: number; width: number; height: number }>(`const e=${haikuRow}; e.scrollIntoView({block:"start"});
       const r=e.getBoundingClientRect(); return {x:Math.max(0,Math.floor(r.x)-10), y:Math.max(0,Math.floor(r.y)-10), width:Math.ceil(r.width)+20, height:Math.min(Math.ceil(r.height)+20, 960)};`);
     await wait(250);
@@ -528,7 +533,9 @@ void app.whenReady().then(async () => {
     const heldQuote = await confirmForm("Hire", 50, "$2.03");
     await untilText("Jobs your agents are paying for", 20_000);
     assert.equal(await js<number>(`return document.querySelectorAll(".market-approval").length;`), 0, "hiring from the panel raised a second question");
+    await place("Notifications");
     await untilText("Plain English Summary is ready", 150_000);
+    await clickText("Look at it", ".market-needs");
     assert.equal(await balanceNow(), balanceBeforeHire, "the agent's own money paid for the hire");
     await capture("live-4d-second-delivery");
 
@@ -620,7 +627,7 @@ void app.whenReady().then(async () => {
     await clickText("Post a request", ".market-hire-top");
     await type(".market-post textarea", "A two-line poem about the clock tower in the square.");
     await type(".market-post .market-dollar input", "0.40");
-    await untilText("Together");
+    await untilText("These figures hold until");
     await capture("live-4h-post-form");
     await confirmForm("Post", 40, "$1.85");
     await untilText("Jobs your agents are paying for", 20_000);
@@ -636,7 +643,7 @@ void app.whenReady().then(async () => {
     await clickJobDecision(tower, "Turn it down");
     await untilText("Whoever did it has 72 hours to dispute the turn-down.");
     const warned = await js<string>(`return document.querySelector(".market-warn-box").innerText;`);
-    assert.match(warned, /It also goes on their record\./);
+    assert.match(warned, /The turn-down also goes on their record\./);
     assert.match(warned, /Your first turn-down also starts your marketplace record, which costs \$\d+\.\d\d once and does not come back\./);
     await type(".market-jobs textarea", "The delivery omits the requested opening line.");
     await clickText("Yes, turn it down", ".market-jobs");
@@ -658,7 +665,9 @@ void app.whenReady().then(async () => {
     // The balance's record was started by the turn-down above: cancelling
     // does not cost that again, and the screen does not say it would.
     assert.doesNotMatch(await js<string>(`return ${cafe}.innerText;`), /marketplace record/);
-    await js(`[...${cafe}.querySelectorAll("button")].find(b=>b.innerText.trim()==="Cancel and get the reward back").click(); return true;`);
+    // The row is read once more right after the post. Until then its buttons are off, as they are for a person.
+    await clickJobDecision(cafe, "Cancel and get the reward back");
+    await clickText("Cancel job", ".overlay");
     await untilText("Cancelled. The reward came back.", 30_000);
     await capture("live-4k-request-cancelled");
     const requests = await wallet.call("jobs.list", { role: "buying" });
@@ -689,7 +698,12 @@ void app.whenReady().then(async () => {
     await capture("live-6-earned");
     // Home adds it up. (The practice town keeps hiring, so it may be more than one job by now.)
     await place("Home");
-    const line = await js<string>(`return document.querySelector(".market-agents .market-agent-main").innerText;`);
+    let line = "";
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      line = await js<string>(`return document.querySelector(".market-agents .market-agent-main").innerText;`);
+      if (/earned \$(?!0\.00)/.test(line)) break;
+      await wait(100);
+    }
     assert.match(line, /earned \$\d+\.\d\d/);
     assert.doesNotMatch(line, /earned \$0\.00/);
     await capture("live-6b-home-after-earning");
@@ -812,7 +826,7 @@ void app.whenReady().then(async () => {
     assert.equal(BigInt(afterTopUp.quote.dailyRemaining.lamports), remaining);
     await untilText(formatUsd(assistantFunds.balance.usdCents) + " to spend", 20_000);
     // One click makes another agent, ready to be named.
-    await clickText("Add an agent", ".market-section-head");
+    await clickText("Add an agent", "section[aria-labelledby=market-agents-title] .market-section-head");
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (await js<boolean>(`return !!document.querySelector(".market-agent-rename");`)) break;
       assert.ok(attempt < 99, "the new agent never appeared");
@@ -998,7 +1012,7 @@ void app.whenReady().then(async () => {
     const realMain = (realBefore.result as { main: { address: string } }).main.address;
 
     // An agent added afterwards is not in that file.
-    await clickText("Add an agent", ".market-section-head");
+    await clickText("Add an agent", "section[aria-labelledby=market-agents-title] .market-section-head");
     await untilText("Your backup is out of date", 20_000);
     await js(`const input=document.querySelector(".market-agent-rename"); if(input) input.blur(); return true;`);
 

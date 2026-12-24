@@ -423,7 +423,7 @@ export class MarketConnections {
       this.#generations.delete(agent);
       const before = this.#stored.agents[agent];
       if (before?.brokerNetwork) {
-        if (!this.#deps.revokePaired) throw new Error("Open the original wallet to disconnect this client.");
+        if (!this.#deps.revokePaired) throw new Error("Open Market with the money this client was paired with, then disconnect it.");
         await this.#deps.revokePaired(before.installation,before.brokerNetwork);
       }
       const { [agent]: _gone, ...rest } = this.#stored.agents;

@@ -57,7 +57,7 @@ async function main() {
   // Half of it would refuse what the stand-in still has to do: all of it from the service, or nothing.
   const ownerGuard = process.env.AGENC_TEST_GUARD === "1" && ownerGuarded(bootstrap);
   const wallet = await AgencWallet.openConfigured({ dataDir, unlockSecret: Buffer.from(bootstrap.unlockSecret, "base64"), create: true, ownerGuard }, () => ({
-    chain: market.chain, services: market.services, prices: market.prices,
+    chain: market.chain, services: market.services, prices: market.prices, reviewRelay: market.reviewRelay,
     polls: new PollPolicy(), shared: new SharedReads({ enabled: false }),
     earn: { ...withAgentExecutors(earnOptions(bootstrap), bootstrap.earn?.agentExecutors,
       executor => earnOptions({ ...bootstrap, earn: { executor } }).executor), ...(pollIntervalMs && { pollIntervalMs, maxIdlePollIntervalMs: pollIntervalMs }) },

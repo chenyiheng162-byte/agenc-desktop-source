@@ -6,9 +6,8 @@ import { createHash } from "node:crypto";
 import type { TransferQuote } from "../../../../vendor/agenc-wallet/money-operations.js";
 import { nothingSent } from "../background/asks.js";
 import { BotFailure, type Amount, type AskEnd, type AskHandler, type BotContext, type Quote } from "../contract.js";
-import { amountOf, sum, sumWords, words } from "../money.js";
+import { amountOf, refusedWords, sum, sumWords, words } from "../money.js";
 import { beside } from "./beside.js";
-import { refusedWords } from "./module.js";
 
 const move = (ctx: BotContext, { asset, units }: Amount, all = false): Promise<TransferQuote> => ctx.reader.call("wallet.transferQuote", asset === "USDC"
   ? { kind: "fund", agentId: ctx.agentId, asset, amount: { units } } : { kind: "fund", agentId: ctx.agentId, asset, amount: all ? "all" : { lamports: units } });

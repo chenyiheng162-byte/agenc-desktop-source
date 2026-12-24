@@ -7,11 +7,10 @@
 import type { PaymentOutcome, TransferQuote, TransferRequest } from "../../../../vendor/agenc-wallet/money-operations.js";
 import type { Money, WalletOverview } from "../../../../vendor/agenc-wallet/types.js";
 import { BotFailure, type Amount } from "../contract.js";
-import { amountOf, sum, words } from "../money.js";
+import { amountOf, refusedWords, sum, words } from "../money.js";
 import { addresses } from "./address.js";
 import { afterChange } from "./bar.js";
 import { MOST_EVER, readSol } from "./limits.js";
-import { refusedWords } from "./module.js";
 import { Interrupted, type Body, type Line } from "./pages.js";
 import { LostAnswer } from "./talk.js";
 import { shortAddress, span } from "./text.js";

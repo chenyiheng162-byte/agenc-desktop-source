@@ -9,8 +9,8 @@ import type { ApprovalView, JobResult, JobView } from "../../../../vendor/agenc-
 import { BotFailure, NoAnswer, type Amount, type Ask, type AskHandler, type BotContext, type Quote, type QuoteAnswer } from "../contract.js";
 import { amountOf, sol, sumWords, words as amountText } from "../money.js";
 import { plain, quoted, when } from "../words.js";
-import { ASKED, brief, costsOf, FOR_A_DECISION, FOR_AN_ORDER, digestOf, failure, orderPrint, reviewPrint, whenIn, type Desk, type ReviewKind } from "./desk.js";
-import type { Order } from "./orders.js";
+import { ASKED, brief, costsOf, FOR_A_DECISION, FOR_AN_ORDER, failure, moreSol, needsMore, orderPrint, reviewPrint, whenIn, type Desk, type ReviewKind } from "./desk.js";
+import { digestOf, type Order } from "./orders.js";
 
 export interface OrderAsk { order: string }
 export interface ReviewAsk extends OrderAsk {
@@ -28,7 +28,7 @@ const line = (label: string, value: string | null | undefined): Line[] => value 
 const own = (checks: readonly string[] | undefined): string[] => (checks ?? []).filter(check => !check.startsWith("Agreed outputs v1: ")).map(check => plain(check, 300));
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function split(price: Amount, bps: number | undefined): string | null {
+export function split(price: Amount, bps: number | undefined): string | null {
   if (bps === undefined) return null;
   const fee = BigInt(price.units) * BigInt(bps) / 10_000n;
   return `${amountText({ ...price, units: (BigInt(price.units) - fee).toString() })} to the worker, ${amountText({ ...price, units: fee.toString() })} to the marketplace`;
@@ -54,12 +54,14 @@ async function orderQuote(ctx: BotContext, desk: Desk, order: Order, approval: A
   const back = BigInt(approval.refundableDeposit?.lamports ?? "0");
   const checks = own(approval.acceptance);
   const lacks = await desk.lacks(costs, FOR_AN_ORDER);
+  const contest = terms?.contest, once = BigInt(approval.contestCosts?.registrationRent.lamports ?? 0) + BigInt(approval.contestCosts?.registrationStake.lamports ?? 0);
   return {
     quoteId: approval.id, expiresAt: approval.expiresAt, fingerprint: orderPrint(order, approval),
-    heading: wish.kind === "hire" ? `Hire ${quoted(service?.name ?? wish.title)}` : `Post ${quoted(wish.title, 60)} as a public job`,
+    heading: wish.kind === "hire" ? `Hire ${quoted(service?.name ?? wish.title)}` : contest ? `Hold the contest ${quoted(wish.title, 60)}` : `Post ${quoted(wish.title, 60)} as a public job`,
     lines: [
+      ...line("Contest", contest && `up to ${contest.maxEntries} can deliver until ${when(terms.deadline * 1_000)}. The one you choose gets the prize. Without a choice until ${when(contest.releaseAt * 1_000)} everybody who delivered gets an equal share of it.`),
       // The screen repeats this one right above the passphrase.
-      ...line("To", wish.kind === "hire" ? `the provider of ${quoted(service?.name ?? wish.title)}, once you accept the delivery`
+      ...line("To", contest ? null : wish.kind === "hire" ? `the provider of ${quoted(service?.name ?? wish.title)}, once you accept the delivery`
         : "whoever takes the job, once you accept the delivery"),
       // Anybody can give a service any name. The address is only its provider's.
       ...line("Provider", wish.kind === "hire" ? service?.provider : null),
@@ -67,9 +69,10 @@ async function orderQuote(ctx: BotContext, desk: Desk, order: Order, approval: A
       ...line("Of that", split(price, approval.marketFee?.bps)),
       ...line("Operator", terms?.hire && terms.hire.operatorFeeBps > 0 ? `up to ${amountText(amountOf(terms.hire.operatorFee))} of the price` : null),
       ...line("Network", `up to ${amountText(sol(approval.fees.lamports))} for fees and for the job's record, not returned`),
-      ...line("Deposit", back > 0n ? `${amountText(sol(back))}, comes back when the job is done` : null),
+      ...line("Registration", once > 0n ? `${amountText(sol(once))} once, the same that the bot needs for paid work` : null),
+      ...line("Deposit", back > 0n ? `${amountText(sol(back))}, comes back when the ${contest ? "contest is over" : "job is done"}` : null),
       ...line("Deliver by", terms && whenIn(terms.deadline * 1_000, ctx.now())),
-      ...line("Your review", `${span(wish.reviewSecs)} after the delivery. Then it is paid by itself.`),
+      ...line("Your review", contest ? null : `${span(wish.reviewSecs)} after the delivery. Then it is paid by itself.`),
       ...line("Files", wish.files.join(", ")),
       ...line("Public", wish.kind === "post" ? "Everybody can read the text and take the job." : null),
       ...line("Its record", service && (service.record === "ready" ? record(service) : "could not be read just now")),
@@ -113,13 +116,11 @@ function within<T>(ms: number, read: Promise<T>): Promise<T> {
 
 /** `textMs`: how long the text of the delivery is waited for. 0: it is not read. */
 async function review(ctx: BotContext, desk: Desk, id: string, textMs: number): Promise<Review | { gone: string }> {
-  // `look` takes its own turn, so a payment that happened meanwhile is known before anything is shown.
-  const order = await desk.look(id);
+  // This look takes its own turn, so a payment that happened meanwhile is known before anything is shown.
+  const { order, job: now } = await desk.lookAt(id);
   if (order.state !== "delivered") return { gone: desk.say(order) };
   const jobId = order.tries.at(-1)!.job!;
-  const [{ job }, { quote }] = await Promise.all([
-    ctx.reader.call("jobs.get", { jobId }), ctx.reader.call("jobs.reviewRecord", { jobId, termsOnly: true }),
-  ]).catch(error => { throw failure(error); });
+  const [job, { quote }] = await Promise.all([now ?? desk.job(order), ctx.reader.call("jobs.reviewRecord", { jobId, termsOnly: true })]).catch(error => { throw failure(error); });
   if (!quote) throw new NoAnswer("The terms of this delivery could not be read. Try again in a minute.");
   let delivery: JobResult | null = null, unread: string | null = null;
   if (textMs > 0) try { delivery = await within(textMs, desk.delivery(order, job)); }
@@ -184,7 +185,10 @@ export function reviewAsk(kind: ReviewKind, deskOf: DeskOf): AskHandler<ReviewAs
     const possible = { pay: delivery !== null && terms.canPay === true, turn_down: terms.actions.includes("reject"), changes: terms.actions.includes("change") };
     const instead = WAYS.filter(({ choice }) => choice !== kind && possible[choice]).map(way => ({ ...way }));
     const whole = delivery ? plain(delivery.text, 300_000) : "", text = kind === "pay" ? whole : beginning(whole);
-    const warning = await desk.lacks([cost], FOR_A_DECISION) ?? (terms.textAsFile ? `The worker sent one text in place of the file.${text === whole ? " Read all of it." : ""}` : unread);
+    // With its terms the wallet service says what the bot's wallet lacks for each decision. An older one does not.
+    const short = terms.missing?.[({ pay: "approve", changes: "change", turn_down: "reject" } as const)[kind]];
+    const lacks = terms.missing ? short ? needsMore(moreSol(BigInt(short.lamports))) : null : await desk.lacks([cost], FOR_A_DECISION);
+    const warning = lacks ?? (terms.textAsFile ? `The worker sent one text in place of the file.${text === whole ? " Read all of it." : ""}` : unread);
     return {
       quoteId: reviewId(kind, seen, reason), expiresAt: Math.min(ctx.now() + 5 * 60_000, terms.reviewEndsAt), fingerprint: reviewPrint(order, kind, reason, ask.data.again),
       heading: { pay: `Pay for ${quoted(order.wish.title, 60)}`, changes: `Ask for changes to ${quoted(order.wish.title, 60)}`, turn_down: `Turn down ${quoted(order.wish.title, 60)}` }[kind],
@@ -241,7 +245,7 @@ export function reviewAsk(kind: ReviewKind, deskOf: DeskOf): AskHandler<ReviewAs
       const desk = deskOf(ctx);
       const known = await desk.reviewed(order, kind).catch(() => "open" as const);
       if (known === "open") return null;
-      if (known) return { state: "done", outcome: desk.say(desk.see(order, known)), ref: order.id };
+      if (known) return { state: "done", outcome: desk.say(await desk.paid(desk.see(order, known), known)), ref: order.id };
       return { state: "failed", outcome: `The decision did not reach the network. Nothing was sent. ${desk.payLine(order)}`.trim(), ref: order.id };
     }),
   };

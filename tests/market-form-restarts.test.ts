@@ -1,5 +1,5 @@
 import { act, createElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installDraftDB } from "./helpers/market-draft-db.js";
 import { installMiniDom, MiniEvent, type MiniElement } from "./helpers/mini-dom.js";
 import type { SavedForm } from "../src/renderer/src/components/market/marketDraftStore.js";
@@ -102,12 +102,13 @@ async function windows() {
   const agents = (await marketCall("overview", {})).agents;
   const { MarketHire } = await import("../src/renderer/src/components/market/MarketHire.js");
   const { createRoot } = await import("react-dom/client");
+  const hired = vi.fn();
   async function open() {
     const box = dom.document.body.appendChild(dom.document.createElement("div"));
     const root = createRoot(box as unknown as Element);
     disposals.push(() => root.unmount());
     const render = (shown = true) => act(async () => root.render(createElement(MarketHire, {
-      walletScope: scope, shown, agents, chatAgentId: agents[0]!.id, postCost: null, onHired() {}, refresh() {},
+      walletScope: scope, shown, agents, chatAgentId: agents[0]!.id, postCost: null, onHired: hired, refresh() {},
       search: { services, hold() {}, filters: {}, query: "", readAt: null, fee: null, error: null, total: 1, nextOffset: 1 } as never,
     })));
     await render();
@@ -116,7 +117,7 @@ async function windows() {
     const submit = () => box.querySelector(".market-hire-form")!.querySelector(".market-button-primary")!;
     return { box, button, field, submit, render, leave: () => act(async () => root.render(null)) };
   }
-  return { dom, open, call, decisions: () => call.mock.calls.filter(([m]) => m === "approvals.decide") };
+  return { dom, open, call, hired, decisions: () => call.mock.calls.filter(([m]) => m === "approvals.decide") };
 }
 
 it("keeps typing on a full disk and does not report Cancel until the clear commits", async () => {
@@ -532,7 +533,7 @@ it("shows only the two check buttons after a lost answer while the quote is stil
     ? { ok: false, error: { code: "UNKNOWN", message: "Reply lost." } } as never : read(method, params));
   await click(a.submit());
   const card = a.box.querySelector(".market-purchase-check")!;
-  expect(card.textContent).toContain("The purchase is unconfirmed.");
+  expect(card.textContent).toContain("It is not known yet whether this went through.");
   expect(card.querySelectorAll(".market-button").map(b => b.textContent)).toEqual(["Check again", "Check later"]);
   await click(a.button("Check again")!);
   expect(f.decisions()).toHaveLength(1);
@@ -687,4 +688,126 @@ it("does not restore a new form when the previous wallet refreshed the held appr
   expect(db.books.get(scope)?.pending).toBeNull();
   expect(db.books.get(scope)?.drafts.post).toBeUndefined();
   expect(f.decisions()).toHaveLength(0);
+});
+
+// "Unconfirmed purchase" stood above the services for three days, for a request that had been posted, delivered and turned
+// down, because nobody had pressed "Check result" (0.1.39).
+describe("a purchase set aside", () => {
+  type Outcome = { status: string; approval?: object; job?: object };
+  const asked = "unsure";
+  const answer = (status: string, job: object, approval: object = {}): Outcome => ({ status, approval: { id: asked, ...approval }, job: { id: "job", kind: "request", title: "Ten names for a garden cafe", ...job } });
+  /** Hire with one purchase set aside. `say` is what the wallet answers about it, null for no answer. */
+  async function hire(say: () => Outcome | null | Promise<Outcome | null>, at?: number) {
+    db.books.set(scope, { drafts: {}, pending: null, checks: [{ id: asked, slot: "post", draft: post, ...(at !== undefined && { at }) }] });
+    const f = await windows(), times: number[] = [], read = f.call.getMockImplementation()!;
+    f.call.mockImplementation(async (method, params) => {
+      if (method !== "approvals.outcome") return read(method, params);
+      expect(params).toEqual({ approvalId: asked });
+      times.push(Date.now() - post.at);
+      const result = await say();
+      return (result ? { ok: true, result } : { ok: false, error: { code: "NETWORK", message: "No reply." } }) as never;
+    });
+    const tab = await f.open();
+    const card = () => tab.box.querySelector(".market-purchase-check");
+    const kept = () => db.books.get(scope)?.checks?.length ?? 0;
+    return { ...f, tab, card, kept, times };
+  }
+  /** Nothing here may ever post, pay or bring the words back into a form. */
+  const nothingSent = (f: Awaited<ReturnType<typeof hire>>) => {
+    expect(f.decisions()).toEqual([]);
+    expect(f.call.mock.calls.filter(([method]) => method.startsWith("wallet."))).toEqual([]);
+    expect(db.books.get(scope)).toMatchObject({ drafts: {}, pending: null });
+  };
+
+  it.each([
+    ["the yes arrived", answer("approved", { status: "in_review" })],
+    ["it went ahead on a new quote", answer("expired", { status: "waiting", role: "buying", publicationVerified: true }, { jobId: "job" })],
+  ])("goes by itself when Hire opens and %s", async (_what, outcome) => {
+    const f = await hire(() => outcome);
+    expect(f.card()).toBeNull(); // It does not flash up before the answer.
+    await tick(1);
+    expect(f.card()).toBeNull();
+    expect(f.kept()).toBe(0);
+    expect(f.hired).not.toHaveBeenCalled(); // The person stays where they are. The job is in Jobs.
+    expect(f.times).toEqual([0]);
+    nothingSent(f);
+  });
+
+  it.each([["expired", "The quote ran out"], ["declined", "It was declined"]])("says in a line that nothing was paid when its quote %s, until the person closes it", async (status, why) => {
+    const f = await hire(() => answer(status, { status: "declined" }));
+    await tick(1);
+    expect(f.card()).toBeNull();
+    const line = f.tab.box.querySelectorAll("p").find(node => node.textContent.startsWith("Not posted"))!;
+    expect(line.textContent).toBe(`Not posted: Ten names for a garden cafe. ${why} and nothing was paid. Close`);
+    await tick(600_000);
+    expect(f.times).toHaveLength(1);
+    expect(f.kept()).toBe(1);
+    await click(line.querySelector("button")!);
+    expect(f.kept()).toBe(0);
+    expect(f.tab.box.textContent).not.toContain("Ten names");
+    nothingSent(f);
+  });
+
+  it.each([
+    ["no answer comes", () => null],
+    ["the quote still waits for a yes", () => answer("pending", { status: "needs_approval" })],
+    ["the answer is about another purchase", () => answer("approved", {}, { id: "another" })],
+  ])("stays as it is while %s, asks at the pace of the panel's reads, and goes once it is known", async (_what, unknown) => {
+    let known = false;
+    const f = await hire(() => known ? answer("approved", { status: "delivered" }) : unknown());
+    await tick(1);
+    expect(f.card()!.textContent).toContain("Unconfirmed purchase");
+    expect(f.card()!.textContent).toContain(post.fields.request);
+    expect(f.card()!.querySelectorAll("button").map(b => b.textContent)).toEqual(["Check result"]);
+    await tick(600_000);
+    // 10 s apart at first, then twice as long each time, up to two minutes.
+    expect(f.times.map(at => Math.round(at / 1000))).toEqual([0, 10, 20, 40, 80, 160, 280, 400, 520]);
+    expect(f.card()!.textContent).toContain("Unconfirmed purchase");
+    await f.tab.render(false);
+    await tick(600_000);
+    expect(f.times).toHaveLength(9);
+    known = true;
+    await f.tab.render();
+    await tick(1);
+    expect(f.card()).toBeNull();
+    expect(f.kept()).toBe(0);
+    nothingSent(f);
+  });
+
+  it("is not asked about in its first three minutes, and shows at once then", async () => {
+    const f = await hire(() => answer("approved", {}), post.at);
+    expect(f.card()!.textContent).toContain("Unconfirmed purchase");
+    await tick(179_000);
+    expect(f.times).toEqual([]);
+    await tick(1_001);
+    expect(f.times).toHaveLength(1);
+    expect(f.card()).toBeNull();
+  });
+
+  it("shows after a second when the answer takes its time, and goes when it comes", async () => {
+    const late = Promise.withResolvers<Outcome>();
+    const f = await hire(() => late.promise);
+    await tick(900);
+    expect(f.card()).toBeNull();
+    await tick(200);
+    expect(f.card()!.textContent).toContain("Unconfirmed purchase");
+    await act(async () => late.resolve(answer("approved", {})));
+    expect(f.card()).toBeNull();
+    expect(f.kept()).toBe(0);
+  });
+
+  it("leaves the answer to a press on screen until the person goes on", async () => {
+    let known = false;
+    const f = await hire(() => known ? answer("approved", {}) : null);
+    await tick(1);
+    known = true;
+    await click(f.tab.button("Check result")!);
+    expect(f.card()!.textContent).toContain("Market already received your approval.");
+    await tick(600_000);
+    expect(f.times).toHaveLength(2);
+    await click(f.tab.button("View job")!);
+    expect(f.hired).toHaveBeenCalledOnce();
+    expect(f.kept()).toBe(0);
+    nothingSent(f);
+  });
 });

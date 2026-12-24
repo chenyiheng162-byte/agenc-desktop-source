@@ -17,7 +17,7 @@ import { useId, useState, type ReactNode } from "react";
 import type { JobLink, RecoveryView, JobAction } from "../../../../vendor/agenc-wallet/business.js";
 import { formatUsd, formatWait, USDC_MINT } from "../../../../vendor/agenc-wallet/format.js";
 import type { ApprovalView, JobView, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
-import { setupCardId, type MarketOfferAsk, type WorkerSetupCard } from "../../../../shared/market.js";
+import { setupCardId, versionWords, type MarketOfferAsk, type WorkerSetupCard } from "../../../../shared/market.js";
 import { marketDollars, marketMessage, setEarning, useNow, type EarnsNotBackRow, type MarketData } from "../../market.js";
 import { deliveryReadWarning, missingFileWords } from "../../../../shared/deliveryUnread.js";
 import { askedBySelf, forgetAsked, lookedAtAsked } from "./askedBySelf.js";
@@ -118,7 +118,7 @@ function workRow(quote: WorkerQuote, name: string, refresh: () => void, onNotice
   return {
     key: `work:${workSlot(quote)}`,
     work: quote,
-    title: `${quote.job.cleanup ? "Close an expired claim" : WORK_TITLES[quote.action]}: ${jobTitle(quote.job.title)}`,
+    title: `${quote.job.cleanup ? "Close an overdue job" : WORK_TITLES[quote.action]}: ${jobTitle(quote.job.title)}`,
     meta: [`${name} asks`, reward === null ? null : `${reward} pay`],
     // A card that comes back after a try that did not go through says so first (0.1.23).
     note: lastTryWords(quote.lastTry) ?? (quote.action !== "submit" ? null
@@ -267,6 +267,8 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
   for (const quote of data.workAsks ?? []) rows.push(workRow(quote, names.get(quote.agentId) ?? quote.agentId, refresh, onNotice));
   for (const row of data.earnsNotBack ?? []) rows.push(earnsRow(row, onHome, refresh));
   const delivered = data.buying.filter((entry) => entry.status === "delivered");
+  // rt14-c: the wallet names the main balance "", so what the person ordered is not "for your agent".
+  const whose = (job: JobView) => job.agentId === "" ? "For you" : `For ${names.get(job.agentId) ?? "your agent"}`;
   for (const job of delivered) {
     const price = marketDollars(job.price);
     // rt12-a 3: two jobs of one service read the same; the request (or the time) tells them apart.
@@ -277,8 +279,7 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
     rows[urgent ? "unshift" : "push"]({
       key: `delivery:${job.id}`,
       title: readyTitle(job),
-      // rt14-c: the wallet names the main balance "", so a post paid from it is not "for your agent".
-      meta: [twin ? apartWords(job, delivered) : null, job.agentId === "" ? "From your main balance" : `For ${names.get(job.agentId) ?? "your agent"}`, job.canApprove && price !== null ? `${price} to pay` : null],
+      meta: [versionWords(job), twin ? apartWords(job, delivered) : null, whose(job), job.canApprove && price !== null ? `${price} to pay` : null],
       note: choice ?? deliveryReadWarning(job) ?? (job.canApprove ? wait : jobStatusText(job)),
       action: { label: "Look at it", run: () => onLook(job) },
     });
@@ -303,7 +304,7 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
     rows.push({
       key: `asked:${job.id}`,
       title: `Asked for changes: ${jobTitle(job.title)}`,
-      meta: [job.agentId === "" ? "From your main balance" : `For ${names.get(job.agentId) ?? "your agent"}`],
+      meta: [whose(job)],
       note: notice,
       action: { label: "Look at it", run: () => { lookedAtAsked(job); onLook(job); } },
     });

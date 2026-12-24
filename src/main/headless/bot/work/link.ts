@@ -2,17 +2,19 @@
 import { BotFailure } from "../contract.js";
 
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-const LINK = /(?:[a-z][a-z0-9+.-]*:\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/)[^\s"'<>()[\]]*/gi;
+/** A link anywhere in a text, also without its beginning. */
+export const LINK = /(?:[a-z][a-z0-9+.-]*:\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/)[^\s"'<>()[\]]*/gi;
 const TASK_PAGE = /^(?:https?:\/\/)?agenc\.ag\/tasks\/([0-9A-Za-z]+)\/?(?:[?#].*)?[.,;:!*`~]*$/i;
 const HOW = "Name it by its address, or by its link that begins with https://agenc.ag/tasks/.";
 
-/** 32 bytes in base58, as every address on Solana. */
-function isAddress(text: string): boolean {
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(text)) return false;
+/** How many bytes a text in base58 stands for: 32 are an address on Solana, 64 a signature. 0: it is none. */
+export function bytesOf(text: string): number {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(text)) return 0;
   let value = 0n;
   for (const char of text) value = value * 58n + BigInt(BASE58.indexOf(char));
-  return /^1*/.exec(text)![0].length + (value === 0n ? 0 : Math.ceil(value.toString(16).length / 2)) === 32;
+  return /^1*/.exec(text)![0].length + (value === 0n ? 0 : Math.ceil(value.toString(16).length / 2));
 }
+const isAddress = (text: string): boolean => bytesOf(text) === 32;
 
 /** The address of the one task that is named. Of a link only the address is used, and only when it leads to the marketplace. */
 export function taskOf(text: string): string {

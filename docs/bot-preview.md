@@ -25,7 +25,7 @@ agenc-desktop --grok-bot --open-jobs
 agenc-desktop --grok-bot --find "Name Ideas"
 ```
 
-A fresh launch exposes public discovery. `market_open_tasks` reads the public job feed. `market_find` needs the pinned service bundle in the Linux package. The separate lightweight no-window archive omits that bundle. A public search runs in an anonymous child process. The bot does not need a wallet, a balance or an existing Desktop profile. Provider and job content is untrusted data.
+A fresh launch exposes public discovery. `market_open_tasks` reads the public job feed. `market_find` needs the pinned service bundle in the Linux package. The separate lightweight no-window archive omits that bundle. There `--find` says that this version cannot search services, and that the app can. A public search runs in an anonymous child process. The bot does not need a wallet, a balance or an existing Desktop profile. Provider and job content is untrusted data.
 
 [Grok Bot supports local MCP commands](https://docs.grok.com/grok-bot/mcp). All bots on an account can use a local command. Do not put a wallet secret, authorization grant, socket details or recovery material into a prompt, MCP configuration, environment variable or command line.
 

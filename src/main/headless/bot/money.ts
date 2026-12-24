@@ -1,5 +1,6 @@
 /** Amounts, written one way everywhere: "1.00 USDC", "0.0021 SOL". */
 import { exactAmount, parseUsdc, USDC_MINT } from "../../../vendor/agenc-wallet/format.js";
+import type { PaymentOutcome } from "../../../vendor/agenc-wallet/money-operations.js";
 import type { Money } from "../../../vendor/agenc-wallet/types.js";
 import type { Amount } from "./contract.js";
 
@@ -20,6 +21,10 @@ export function words(amount: Amount): string {
     : { lamports: amount.units, usdCents: null });
 }
 
+/** Refused on the chain, which costs its fee, or never taken by it. The wallet service names the fee only when one was spent. */
+export const refusedWords = ({ actualFee }: PaymentOutcome): string => actualFee === undefined ? "The network did not take it. The money is where it was."
+  : `The network refused it. The money is where it was, only the network cost of ${words(amountOf(actualFee))} was spent.`;
+
 /** One sum per currency, USDC first. A currency that comes to zero is left out. */
 export function sum(amounts: readonly Amount[]): Amount[] {
   return (["USDC", "SOL"] as const).flatMap(asset => {
@@ -32,6 +37,17 @@ export function sum(amounts: readonly Amount[]): Amount[] {
 export function sumWords(amounts: readonly Amount[]): string {
   return sum(amounts).map(words).join(" and ") || "nothing";
 }
+
+/**
+ * SOL as a person reads it: four decimals at most, never more than there is, and never nothing where there is something. It is for
+ * what a wallet has and for what something has cost. What a yes sends or pays stays exact, and so does every figure in `data`.
+ */
+export const shortSol = (text: string): string => text.replace(/\b(\d+)\.(\d{4})\d+(?= SOL\b)/g, (_, whole: string, part: string) =>
+  whole === "0" && part === "0000" ? "less than 0.0001" : `${whole}.${part}`.replace(/\.?0+$/, ""));
+/** Whole cents, never more than it is worth. Undefined: the price is not known, or it is less than a cent. */
+export const worth = ({ usdCents }: Money): string | undefined => usdCents !== null && usdCents >= 1 ? `$${(Math.floor(usdCents) / 100).toFixed(2)}` : undefined;
+/** What a purse has in SOL, for a person. */
+export const solRead = ({ sol, solWorth }: { sol: string; solWorth?: string | undefined }): string => shortSol(sol) + (solWorth ? ` (about ${solWorth})` : "");
 
 /** What a person or a bot typed, as USDC. Null when it is not a plain positive amount. */
 export function readUsdc(text: string): Amount | null {

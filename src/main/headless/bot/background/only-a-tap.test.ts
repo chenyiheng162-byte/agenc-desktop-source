@@ -25,7 +25,7 @@ async function words(kind: AskKind, cards: "shown" | "tapped"): Promise<boolean>
       decline: async () => ({ state: "declined", outcome: "" }) };
     const book = openAsks(join(dir, "asks.json")), desk = askDesk([{ name: "m", tools: [], asks: [handler as never] }], book, async () => async () => { sent++; return {} as never; });
     const chat = openChat({ desk, now: () => now, secret: async () => "", alone: work => work() });
-    const ctx = { now: () => now, paths: { home: dir }, events: { has: () => true, add: () => {} } } as unknown as BotContext, call = { session: "s", call: "", signal: new AbortController().signal, cards };
+    const ctx = { now: () => now, paths: { home: dir }, events: { has: (key: string) => !key.startsWith("routine_goes:"), add: () => {} } } as unknown as BotContext, call = { session: "s", call: "", signal: new AbortController().signal, cards };
     const { id } = book.open({ kind, subject: "s", title: "One step", reason: "", by: "s", data: null });
     const { card } = await chat.answer(ctx, { ask: id, answer: "show" }, call);
     now += SOON_MS + 1;
@@ -38,7 +38,7 @@ async function words(kind: AskKind, cards: "shown" | "tapped"): Promise<boolean>
 }
 
 it("is asked for by every kind that costs money, gives some back to a buyer, or lets the bot spend alone", { timeout: 60_000 }, async () => {
-  for (const kind of ASK_KINDS) expect([kind, await words(kind, "tapped")]).toEqual([kind, ["changes", "turn_down", "deliver", "register", "retire_service", "top_up"].includes(kind)]);
+  for (const kind of ASK_KINDS) expect([kind, await words(kind, "tapped")]).toEqual([kind, ["changes", "turn_down", "deliver", "register", "retire_service", "top_up", "rate", "collect"].includes(kind)]);
   for (const kind of ASK_KINDS) expect([kind, await words(kind, "shown")]).toEqual([kind, true]);
 });
 

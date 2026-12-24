@@ -86,7 +86,7 @@ describe("the words for a decision that was not sent", { timeout: 30_000 }, () =
     expect(words({ ...UNSENT, published: [] }, true)).toContain("Evidence may already be public. The dispute was not sent. Try again.");
     // A decision whose outcome is not known yet is not one to send again.
     const pending = words({ action: "dispute", confirmed: false, hashes: [EVIDENCE], published: [EVIDENCE], signature: "Sig1111" }, true);
-    expect(pending).toContain("Transaction awaiting confirmation");
+    expect(pending).toContain("Waiting for the network to confirm");
     expect(pending).not.toMatch(/not sent|Try again/);
     const filed = { action: "dispute" as const, confirmed: true, evidencePending: true, hashes: [], signature: "Sig2222" };
     expect(words(filed, false)).toContain("The dispute was filed. The evidence upload is pending.");
@@ -180,7 +180,7 @@ describe("a dispute that was not sent can be sent again", { timeout: 30_000 }, (
     const publication = { action: "dispute" as const, confirmed, evidencePending: confirmed, hashes: [], signature: "Sig2222" };
     const state = wallet({ terms: true, publication });
     const view = await mount();
-    expect(view.text()).toContain(confirmed ? "The evidence upload is pending." : "Transaction awaiting confirmation");
+    expect(view.text()).toContain(confirmed ? "The evidence upload is pending." : "Waiting for the network to confirm");
     expect(buttonNamed(dom, "Dispute this turn-down")).toBeUndefined();
     expect(state.sends).toEqual([]);
     await view.unmount();
@@ -205,7 +205,7 @@ describe("a dispute that was not sent can be sent again", { timeout: 30_000 }, (
       usdcBalance: usdc("599999"), balanceKnown: true, earn: {} }]);
     await press("Dispute this turn-down");
     expect(view.text()).toContain("0.60 USDC");
-    expect(view.text()).toContain("after the dispute is confirmed");
+    expect(view.text()).toContain("once the dispute is confirmed");
     expect(disabled("Yes, dispute it")).toBe(true);
     await press("Add 0.000001 USDC to Writer");
     expect(state.transfers).toEqual([]);
@@ -236,7 +236,7 @@ describe("a dispute that was not sent can be sent again", { timeout: 30_000 }, (
     await press("Try again");
     expect(state.termsReads).toBeGreaterThan(reads);
     expect(view.text()).not.toContain("could not be read yet");
-    expect(view.text()).toContain("Total needed now");
+    expect(view.text()).toContain("Together now");
     expect(disabled("Yes, dispute it")).toBe(false);
     // The send fails again the same way: it says so, and the yes works again.
     state.fail = true;
@@ -320,7 +320,7 @@ describe("a dispute that was not sent can be sent again", { timeout: 30_000 }, (
     release();
     await settle(200);
     expect(view.text()).not.toContain("reading the costs");
-    expect(view.text()).toContain("Total needed now");
+    expect(view.text()).toContain("Together now");
     await press("Yes, dispute it");
     expect(state.sends).toEqual([{ jobId: turnedDown().id, review: { action: "dispute", quoteId: QUOTE.id, note: NOTE, attachments: [], files: [] } }]);
     await view.unmount();

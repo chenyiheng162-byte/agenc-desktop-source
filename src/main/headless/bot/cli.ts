@@ -20,7 +20,8 @@ agenc-market owner      for a wallet with a passphrase of your own: setup, limit
 agenc-market owner --open   the same in a window on the visible display. Everything else is decided in the chat
 agenc-market status     what is going on
 agenc-market stop       stop AgenC on this computer. Jobs in hand go on at the next start
-agenc-market room <job> -- <command>   run a command that sees only the folder of a job
+agenc-market room <job> -- <command>   run a command that sees only the folder of a job, without internet
+agenc-market room <job> --packages -- <command>   the same, and it reaches npm, PyPI, GitHub and other package sites
 agenc-market version`;
 
 /** Which money and which wallet service: the main network from main.ts, a local chain in tests. */

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 const root = process.env.AGENC_PROTOCOL_DIR;
 const { AgencWallet, startSandbox } = await import(pathToFileURL(resolve(root, "packages/agenc-wallet/dist/index.js")));
@@ -28,7 +28,11 @@ const w = { wallet: await AgencWallet.open(config), sandbox, listing,
 sandbox.fund(w.wallet.mainAddress, 5n * SOL);
 async function confirmPayout(wallet, jobId) {
   const { quote } = await wallet.reviewRecord(jobId, undefined, { termsOnly: true });
-  return wallet.approveJob(jobId, undefined, true, undefined, quote.id);
+  // The wallet pays only for the delivery the person was shown, named by its text and files.
+  const full = await wallet.jobDelivery(jobId, true);
+  const shown = { jobId, claim: quote.claim, generation: quote.claimGeneration, round: quote.submissionCount, hash: full.hash,
+    displayHash: createHash("sha256").update(JSON.stringify([full.text, full.files.map(f => [f.name, f.type, f.bytes, f.sha256])])).digest("hex") };
+  return wallet.approveJob(jobId, undefined, true, undefined, quote.id, undefined, undefined, shown);
 }
 const buyer = await w.wallet.createAgent("Writer");
 await w.wallet.fundAgent(buyer.id, { lamports: String(SOL) });

@@ -13,6 +13,7 @@
  */
 import { usdcWork } from "../../shared/usdcWork.js";
 import { paysFirstOnly, receiptAmount } from "../../shared/market.js";
+import { AGENT_RECORD, HELD_UNTIL_OVER } from "../../shared/workLabels.js";
 import type { Money, WorkerJobView, WorkerQuote } from "../../vendor/agenc-wallet/types.js";
 import { centsOf, centsText, said, type CardFigures, type FigureLine } from "./answerFigures.js";
 
@@ -61,8 +62,8 @@ function depositWords(quote: WorkerQuote): string {
 /**
  * A take, submit or give back card's figures: exactly its open lines, with
  * its labels and cents (ChatWorkCards.tsx `shortWorkCard`, rt14-b bug 1): the
- * reward, and for a take what the agent gets after fees, the deposit, the
- * claim rent and the first worker record, then what comes from the agent's
+ * reward, and for a take what the agent gets after fees, the deposit, what is
+ * held until the job is over and the agent's first record, then what comes from the agent's
  * own money; and the card's note on when the deposit comes back. The network
  * fee and each transfer stay behind Details, as on the card.
  */
@@ -81,8 +82,8 @@ export function workFigures(quote: WorkerQuote): CardFigures | null {
     positive(job.reward) ? lineOf("Reward", job.reward) : null,
     take && positive(job.payout) ? lineOf(job.contest ? "Prize after fees if selected" : paysFirstOnly(job) ? "Your agent gets after fees if it delivers first" : "Your agent gets after fees", job.payout) : null,
     take && positive(job.deposit) ? lineOf(job.contest ? "Entry deposit, returned at settlement" : "Deposit, back on delivery", job.deposit) : null,
-    take && positive(job.rent) ? lineOf("Claim rent", job.rent) : null,
-    take && positive(job.recordRent) ? lineOf("First worker record cost", job.recordRent) : null,
+    take && positive(job.rent) ? lineOf(HELD_UNTIL_OVER, job.rent) : null,
+    take && positive(job.recordRent) ? lineOf(AGENT_RECORD, job.recordRent) : null,
     positive(quote.charge) ? lineOf("From your agent's own money", quote.charge) : null,
   ].filter((line): line is FigureLine => line !== null);
   const words = [

@@ -4,6 +4,9 @@ import {Place} from './place.mjs';
 import {JOURNEYS} from './journeys.mjs';
 import './rehearsal.mjs';
 import './page.mjs';
+import './chat.mjs';
+import './more.mjs';
+import './code.mjs';
 
 const spec=JSON.parse(process.argv[2]),{journey,at,who,what}=spec,{env}=process;
 const p=await Place.open({say:t=>{if(env.TALK)console.error(t);}}),{bench}=p,{kit,sdk}=bench.p;
@@ -17,6 +20,8 @@ async function strike(){
   struck=true;
   const c=bench.computers.get(who)??[...bench.computers.values()].at(-1);
   p.say(`FAULT ${what} on ${c.name} at ${at}`);
+  // From here on the first answers of this computer are written down (chat.mjs).
+  p.over=c;
   if(what==='sleep')await bench.nap(c,3*3600_000);
   else if(what==='short sleep')await bench.nap(c,15*60_000);
   else if(what==='cut'){c.cut();await p.wait(40_000);c.restore();}
@@ -61,10 +66,11 @@ p.before=(event,work)=>bench.fault({computer:who??'grok',rpc:'sendTransaction',t
 if(what==='busy'){struck=true;bench.limit(who??'grok',{perSecond:Number(env.BUSY??1.25)*p.fast,burst:10});}
 if(what==='sleepy')struck=true;
 let row;
-try{row={...spec,struck,...await JOURNEYS[journey](p)};row.struck=struck;}
+try{row={...spec,struck,...await JOURNEYS[journey](p)};row.struck=struck;if(p.after)row.after=p.after;}
 catch(error){
   row={...spec,struck,ok:false,stopped:error.message.slice(0,900),screen:[...bench.computers.values()].map(c=>c.owner?.w?.open?c.owner.picture().slice(0,900):'').join('\n')};
   row.said=Object.fromEntries((p.chats??[]).map((b,i)=>[b.c.name+' '+(i+1),b.said]));
+  if(p.after)row.after=p.after;
   if(p.sheet)Object.assign(row,{rows:p.sheet.rows,pages:p.sheet.pages});
   if(env.TALK)console.error(error.stack);
 }
@@ -82,6 +88,7 @@ row.requests={};
 for(const r of bench.log)if(!r.trouble){
   const n=row.requests[r.computer]??={reads:0,sends:0,market:0},kind=r.what==='sendTransaction'?'sends':/ /.test(r.what)?'market':'reads';
   n[kind]++;
+  if(r.status===429)n.refused=(n.refused??0)+1;
 }
 row.minutes=Math.round((bench.clock.now()-p.t0)/60_000);
 row.odd=bench.log.filter(r=>r.trouble).slice(0,3).map(r=>r.what+' '+r.trouble.split('\n')[0]);

@@ -6,7 +6,7 @@
  * The launcher's detect step points at a wrapper that adds `-p` and a prompt,
  * so the CLI ends by itself. No real wallet, no money.
  *
- *   AGENC_OUTSIDE_AGENT_LIVE=claude-code ELECTRON_DISABLE_SANDBOX=1 ELECTRON_OZONE_PLATFORM_HINT=headless \
+ *   AGENC_OUTSIDE_AGENT_LIVE=claude-code ELECTRON_DISABLE_SANDBOX=1 \
  *     npx vitest run tests/outside-agent-electron.live.test.ts
  */
 import { spawn } from "node:child_process";

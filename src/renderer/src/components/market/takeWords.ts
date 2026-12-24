@@ -11,7 +11,7 @@
  */
 import type { JobView, WorkAction, WorkerQuote } from "../../../../vendor/agenc-wallet/types.js";
 
-export const JOB_TAKEN = "Job taken. The room will prepare a result for you to submit.";
+export const JOB_TAKEN = "Job taken. Your agent works on it now, and you hand in the result.";
 /** The wallet's words for a take that never reached the network (its card comes back by itself). */
 export const TAKE_NOT_SENT = "The take did not reach the network. Nothing was sent and nothing was spent. Take it again.";
 /** The wallet's words for a take the network refused. */
@@ -21,14 +21,14 @@ export const TAKE_REFUSED = "The network refused the claim. Only its network fee
 export function sendingWords(action: WorkAction, cleanup = false): string {
   if (action === "claim") return "Taking the job. Waiting for the network to confirm.";
   if (action === "submit") return "Submitting. Waiting for the network to confirm.";
-  return cleanup ? "Closing the expired claim. Waiting for the network to confirm." : "Giving the job back. Waiting for the network to confirm.";
+  return cleanup ? "Closing the overdue job. Waiting for the network to confirm." : "Giving the job back. Waiting for the network to confirm.";
 }
 
 /** What a yes that went through says, by its step. */
 export function doneWords(action: WorkAction, cleanup = false): string {
   if (action === "claim") return JOB_TAKEN;
   if (action === "submit") return "Result submitted.";
-  return cleanup ? "Expired claim closed." : "Job given back.";
+  return cleanup ? "Overdue job closed." : "Job given back.";
 }
 
 /** A take whose yes did not answer "taken", followed until Market knows what became of it. */

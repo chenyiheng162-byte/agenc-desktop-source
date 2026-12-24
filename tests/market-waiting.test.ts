@@ -90,11 +90,22 @@ describe("what waits for the person in Market", () => {
     expect(shown).not.toContain("Dismiss reminder");
   });
 
-  it("names the main balance for a post paid from it, never your agent (rt14-c minor)", () => {
+  it("says of a post the person made that it is for them, never for your agent (rt14-c minor)", () => {
     const fromMain = { ...delivered, id: "job_main", agentId: "", kind: "request" } as unknown as JobView;
     const shown = visible(renderToStaticMarkup(createElement(WaitingList, { rows: rows(data({ buying: [fromMain] })) })));
-    expect(shown).toContain("From your main balance");
+    expect(shown).toContain("Delivered: A haiku about a garden For you · $0.20 to pay");
     expect(shown).not.toContain("your agent");
+    // One that cannot be paid yet names no price.
+    const unread = { ...fromMain, canApprove: false } as unknown as JobView;
+    expect(visible(renderToStaticMarkup(createElement(WaitingList, { rows: rows(data({ buying: [unread] })) })))).toContain("Delivered: A haiku about a garden For you ");
+  });
+
+  it("tells a delivery that came back after changes from the first one", () => {
+    const line = (more: Partial<JobView>) => visible(renderToStaticMarkup(createElement(WaitingList, { rows: rows(data({ buying: [{ ...delivered, ...more } as unknown as JobView] })) })));
+    expect(line({})).not.toMatch(/version/i);
+    expect(line({ round: 1 })).toContain("A haiku about a garden is ready Second version · For My assistant · $0.20 to pay");
+    expect(line({ round: 2 })).toContain("Third version · For My assistant");
+    expect(line({ round: 1, kind: "request", agentId: "" })).toContain("Delivered: A haiku about a garden Second version · For you · $0.20 to pay");
   });
 
   it("counts renewable lapses but excludes dismiss-only cards from both badges", () => {

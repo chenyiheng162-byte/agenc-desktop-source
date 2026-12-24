@@ -80,7 +80,7 @@ describe.skipIf(worldMissing)("nothing is sent for", () => {
     const { to, send, writes, taps, gone } = await answers(), first = await send(to, "2"), next = await send(to, "3");
     expect(next.ask).not.toBe(first.ask);
     expect(await taps(first.ask, first.mark)).toMatchObject({ ok: false, error: "gone", message: "Another request took its place: Send 3.00 USDC out. Nothing was sent." });
-    expect(wordsOf(await writes(first.ask))).toMatch(/^This changed since the question, so nothing was sent\.\nSend 3\.00 USDC out/);
+    expect(wordsOf(await writes(first.ask))).toMatch(/^This changed since the question, so nothing was sent\. It costs at most 3\.00 USDC and 0\.0022 SOL now, and it was at most 2\.00 USDC and 0\.0022 SOL\.\nSend 3\.00 USDC out/);
     expect(await gone()).toBe(0n);
     // The last wish counts.
     expect(await taps(next.ask, next.mark)).toMatchObject({ ok: true, data: { state: "done" } });
@@ -92,8 +92,8 @@ describe.skipIf(worldMissing)("nothing is sent for", () => {
     const first = await send(to), next = await send(other);
     expect([first.text.includes(to), next.text.includes(other), next.text.includes(to)]).toEqual([true, true, false]);
     const said = await taps(next.ask, first.mark);
-    expect(wordsOf(said)).toMatch(new RegExp(`^This changed since the question, so nothing was sent\\.\nSend 2\\.00 USDC out of the bot's wallet\\?\nTo: ${other}\n`));
-    expect(wordsOf(await writes(first.ask))).toContain(`so nothing was sent.\nSend 2.00 USDC out of the bot's wallet?\nTo: ${other}\n`);
+    expect(wordsOf(said)).toMatch(new RegExp(`^This changed since the question, so nothing was sent\\. The sum is the same, but the terms are not\\.\nSend 2\\.00 USDC out of the bot's wallet\\?\nTo: ${other}\n`));
+    expect(wordsOf(await writes(first.ask))).toContain(`so nothing was sent. The sum is the same, but the terms are not.\nSend 2.00 USDC out of the bot's wallet?\nTo: ${other}\n`);
     expect([await gone(), await theirs()]).toEqual([0n, 0n]);
     expect(await taps(next.ask, next.mark)).toMatchObject({ ok: true, data: { state: "done" } });
     expect([await gone(), await theirs()]).toEqual([0n, 2_000_000n]);

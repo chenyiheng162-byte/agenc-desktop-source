@@ -146,7 +146,7 @@ it("lists the chat's agent's own commands in the one menu, says nothing before i
     `);
     const output = await new Promise<string>((resolveOutput, reject) => {
       const child = spawn(electron, ["--no-sandbox", join(directory, "main.cjs")], { env: {
-        ...process.env, ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless",
+        ...process.env, ELECTRON_DISABLE_SANDBOX: "1",
         COMPOSER_PROFILE: join(directory, "profile"), COMPOSER_DIR: directory,
       } });
       let stdout = "", stderr = "";

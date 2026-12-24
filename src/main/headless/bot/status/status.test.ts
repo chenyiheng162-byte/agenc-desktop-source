@@ -28,12 +28,16 @@ describe("what is going on, in words for the person in the chat", () => {
       expect(both).not.toContain("ask-1");
       const purse = { usdc: "5.00 USDC", sol: "0 SOL", heldUsdc: "0.00 USDC", heldSol: "0 SOL", known: true };
       const said = statusWords(now({ purse, registered: false }), at).split("\n");
-      expect(said.slice(0, 3)).toEqual(["Nothing new.", "The bot's wallet has 5.00 USDC and 0 SOL.", "Before it can work it needs about 0.05 SOL for the network. The person sends it on Solana to BotsWallet, the bot's own wallet."]);
+      expect(said.slice(0, 3)).toEqual(["Nothing new.", "The bot's wallet has 5.00 USDC and 0 SOL.", "Before it can work it needs about 0.06 SOL for the network. The person sends it on Solana to BotsWallet, the bot's own wallet."]);
       // The registration is a small step that comes by itself, and an empty wallet needs no backup.
       expect(said.join(" ")).not.toMatch(/may not take paid jobs|computer/);
       expect(statusWords(now({ purse: { ...purse, usdc: "0.00 USDC" }, backup: null }), at)).not.toContain("backup");
-      expect(statusWords(now({ purse, backup: null }), at)).toContain("There is no backup of this wallet yet. market_wallet with action backup makes one.");
+      expect(statusWords(now({ purse, backup: null }), at)).toContain("There is no backup of this wallet yet. market_wallet with action backup makes one: a file and its code, both for the person here in the chat.");
+      // Whether it is safe on another device stands nowhere here, so nobody says so at every look.
+      expect(statusWords(now({ purse, backup: { file: "/b", madeAt: 1, safe: false, older: false } }), at)).not.toMatch(/backup/i);
       expect(statusWords(now({ purse: { ...purse, heldUsdc: "2.00 USDC" } }), at)).toContain("Held for orders: 2.00 USDC and 0 SOL.");
+      // A person reads four decimals and the dollars. The exact figure stands in data.
+      expect(statusWords(now({ purse: { ...purse, sol: "0.086049677 SOL", solWorth: "$11.18", heldSol: "0.020000001 SOL" } }), at)).toContain("The bot's wallet has 5.00 USDC and 0.086 SOL (about $11.18). Held for orders: 0.00 USDC and 0.02 SOL.");
     } finally { decideInChat(false); }
   });
   it("says that nothing is new only when the marketplace said so in time", async () => {
@@ -128,7 +132,7 @@ describe("what is going on, in words for the person in the chat", () => {
   });
   it("tells every bot when to offer a routine and what a run is told, and never cuts the question", () => {
     const { description } = status.tools[0]!;
-    expect(description).toMatch(/offer a routine once, in one sentence with the time between two runs, .* Set it up only after their yes, with this instruction, their language put in: /);
+    expect(description).toMatch(/An answer asks you once to offer a routine, never offer one by yourself\. Set it up only after the person's yes or when they want one, .* with this instruction, their language put in: /);
     expect(description).toContain(ROUTINE);
     expect(ROUTINE).toMatch(/market_status with routine true\. .* This is no yes to a payment\. /);
     const long = Array.from({ length: 3 }, (_, at) => ({ service: `s${at}`, name: "N".repeat(60), state: "x".repeat(700), price: "", text: "", waits: false }));
@@ -141,14 +145,17 @@ describe("what is going on, in words for the person in the chat", () => {
   });
   it("says first that a job in hand has to be done, with the minutes left, also when everything else is long", () => {
     const row = { order: "o", title: "A long title of an order that fills its line", state: TO_DECIDE, price: "2.00 USDC", until: null };
-    const words = statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "in work", deliverBy: at + 37 * 60_000 + 5_000, pay: "1.90 USDC" }], asks: [ask],
+    const words = statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "in work", deliverBy: at + 37 * 60_000 + 5_000, pay: "1.90 USDC", deposit: "0.30 USDC" }], asks: [ask],
       orders: [row, row, row], limits: limits("on"), backup: null, services: [{ service: "s", name: "Haiku", state: "is on offer", price: "2.00 USDC", text: "", waits: true }] }), at);
     expect(words).toMatch(/^"Three ropes" is in hand and not handed in\. That has to happen within 37 minutes, by Dec 22, 13:57 UTC, or its pay and its deposit can be lost\. The limits allow it and its deposit is paid, so do it before you answer: call market_work with action read and job job-1\.\n3 orders are delivered and not decided\. .*\n1 request waits /);
     expect(words).toContain("call market_status and go on.");
     expect(words.length).toBeLessThanOrEqual(2_000);
     // Taken after a yes for this one job, or in the last minutes of the limits.
-    expect(statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "taken, not started", deliverBy: at + 600_000, pay: "1.90 USDC" }], limits: { limits: null, state: "off", endedBy: null, left: null } }), at))
+    expect(statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "taken, not started", deliverBy: at + 600_000, pay: "1.90 USDC", deposit: "0.30 USDC" }], limits: { limits: null, state: "off", endedBy: null, left: null } }), at))
       .toMatch(/can be lost\. Its deposit is paid, so do it before you answer: /);
+    // The buyer wants changes: the deposit came back with the first delivery, and there are days for it.
+    expect(statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "the buyer wants changes", deliverBy: at + 50 * 3_600_000 + 5_000, pay: "1.90 USDC" }], limits: limits("on") }), at))
+      .toMatch(/^"Three ropes" is in hand and not handed in\. That has to happen within 50 hours, by Dec 24, 15:20 UTC, or its pay can be lost\. Do it before you answer: call market_work with action read and job job-1\.\n/);
     expect(statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "with the buyer", deliverBy: null, pay: "1.90 USDC" }] }), at)).not.toContain("before you answer");
     // Somebody does it right now: a second conversation leaves it alone.
     expect(statusWords(now({ jobs: [{ job: "job-1", title: "Three ropes", state: "in work", deliverBy: at + 600_000, pay: "1.90 USDC", atWork: true }] }), at)).toMatch(/can be lost\. A conversation is at work on it\. If that is this one, go on now: call market_work with action read and job job-1, then hand it in\. AgenC never sends it twice, also when an answer was lost\.\n/);

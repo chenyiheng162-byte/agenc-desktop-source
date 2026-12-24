@@ -99,11 +99,18 @@ for (const name of ["findSettlementSignature", "findEndSignature"]) {
 }
 
 const openJobs = new Map();
+/** What buyers wrote about posted jobs, by the page it stands on. One for each job, as on the site. */
+const reviews = new Map();
+let siteAway = 0;
 const world = {
+  reviews: () => [...reviews.values()],
+  siteAway(times) { siteAway = times; },
   fund(address, amount) { sandbox.fund(address, BigInt(amount)); },
   /** Exactly this much, also less than before: for tests at the edge of what is enough. */
   setBalance(address, amount) { svm.setAccount({ ...svm.getAccount(address), lamports: lamports(BigInt(amount)) }); },
   async fundUsdc(address, amount) { await setUsdc(address, units(await ata(address)) + BigInt(amount)); },
+  /** The USDC account of this wallet is gone, with what was in it. What comes then stays with the marketplace. */
+  async loseUsdc(address) { put(await ata(address), Buffer.alloc(0), SYSTEM, 0n); },
   balance: address => BigInt(svm.getBalance(address) ?? 0n),
   usdc: async address => units(await ata(address)),
   exists: address => svm.getAccount(address).exists === true,
@@ -181,6 +188,13 @@ async function answer(who, target, method, args, flags) {
   if (fault.cut) throw lost("connect ECONNREFUSED");
   if (fault.busyUntil > Date.now()) throw new RpcBusyError(fault.busyUntil);
   if (target === "prices") return usdPerSol;
+  if (target === "site") {
+    const [url, body] = args, packet = JSON.parse(body), { review } = packet;
+    if (url !== `https://agenc.ag/api/task-reviews/${review.task}` || !review.text) return { verified: false };
+    if (siteAway > 0) { siteAway--; throw lost("connect ECONNREFUSED"); }
+    if (!reviews.has(url)) reviews.set(url, packet);
+    return { verified: reviews.get(url).signature === packet.signature };
+  }
   if (target === "send") {
     const [tx] = args;
     if (fault.dropSends > 0) { fault.dropSends--; throw lost("connect ECONNREFUSED"); }

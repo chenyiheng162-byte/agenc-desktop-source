@@ -72,7 +72,7 @@ export function PublicMarketEntry({
           />
       )}
       <button className="market-button" onClick={() => select()}>
-        Open my wallet
+        Open Market
       </button>
     </section>
   );

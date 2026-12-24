@@ -21,7 +21,7 @@ import { dirname } from "node:path";
 import { formatMoney, formatUsd } from "../../vendor/agenc-wallet/format.js";
 import type { WalletEvent, WalletMethod } from "../../vendor/agenc-wallet/protocol.js";
 import { unreadableDeliveryWords, type ApprovalView, type JobView, type WorkerQuote } from "../../vendor/agenc-wallet/types.js";
-import type { MarketCallResult, MarketNoticeLink, MarketOfferAsk } from "../../shared/market.js";
+import { versionWords, type MarketCallResult, type MarketNoticeLink, type MarketOfferAsk } from "../../shared/market.js";
 
 /** Small port so the policy is unit tested without Electron. */
 export interface MarketNoticePort {
@@ -97,15 +97,16 @@ export function jobNotice(
     };
   }
   if (job.role === "buying" && job.status === "delivered") {
+    const version = versionWords(job);
     return {
       // A second delivery, after changes were asked for, is news again.
       id: `delivered:${job.id}:${job.result?.hash ?? ""}`,
       // A request's title is its first words, not a name.
       title: job.kind === "request" ? `Delivered: ${jobTitle(job.title)}` : `${jobTitle(job.title)} is ready`,
-      body: "finalMissingFile" in job && job.finalMissingFile && job.autoApproveAt !== null
+      body: (version === null ? "" : `${version}. `) + ("finalMissingFile" in job && job.finalMissingFile && job.autoApproveAt !== null
         ? lastFileWords(job, job.autoApproveAt, nowMs) : job.autoApproveAt !== null
           ? `Look at it and approve it to pay ${formatMoney(job.price)}. If nobody looks, it is paid by itself ${plainWait(job.autoApproveAt, nowMs)}.`
-          : `Look at it and approve it to pay ${formatMoney(job.price)}.`,
+          : `Look at it and approve it to pay ${formatMoney(job.price)}.`),
     };
   }
   if (job.role === "working" && job.status === "paid") {
@@ -329,7 +330,7 @@ export function createMarketNotifier(deps: MarketNotifierDeps) {
       const quote = answer.ok && (answer.result as WorkerQuote[]).find(q => q.id === approvalId);
       if (quote) await announceOnce({ id: quote.id, title: "Your agent has a job request", link: "notifications",
         body: "Open Market to review the transfers and decide whether to " +
-          ({ claim: "take the job.", submit: "send the result.", release: quote.job.cleanup ? "close the expired claim." : "give the job back." })[quote.action] });
+          ({ claim: "take the job.", submit: "send the result.", release: quote.job.cleanup ? "close the overdue job." : "give the job back." })[quote.action] });
       return;
     }
     if (approvalId.startsWith("offer_")) return;

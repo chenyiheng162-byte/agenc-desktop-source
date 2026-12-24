@@ -1,5 +1,6 @@
 /** Money out of the bot's wallet, asked for in the chat: what the question says, and what goes. */
 import { afterEach, describe, expect, it } from "vitest";
+import { AS_IT_STANDS } from "../receipt.js";
 import { stopBots } from "../testing/bot.js";
 import { newBot, wordsOf } from "../testing/chat.js";
 import { startWorld, worldMissing, type World } from "../testing/world.js";
@@ -22,6 +23,29 @@ describe.skipIf(worldMissing)("money out", { timeout: 120_000 }, () => {
     expect([await world.market.balance(to) - before, await world.market.usdc(to)]).toEqual([10_500_000_000n, 10_000_000n]);
     // This address has USDC now, so only the fee is left.
     expect(wordsOf(await talk("market_wallet", { action: "send", to, amount: "10", asset: "USDC" }))).toContain("\nTogether: 10.00 USDC\n");
+  });
+
+  it("comes with its receipt in the answer to the yes, once, and the one asked for later has what the network took", async () => {
+    world = await startWorld();
+    const { main: to } = await world.party("somebody", { sol: 1 }), { bot, talk, yes } = await newBot(world, { sol: 0.4, usdc: 5 }), short = `${to.slice(0, 5)}…${to.slice(-5)}`;
+    // Nothing is final before the answer is out.
+    await world.market.finalize(false);
+    const { data: { ask } } = await talk("market_wallet", { action: "send", to, amount: "2.50", asset: "USDC" });
+    // It waits behind no other news.
+    for (let i = 0; i < 4; i++) bot.ctx.notices.add({ id: `news:${i}`, kind: "attention", text: `News ${i}.` });
+    const answer = await yes(ask), lines = answer.notices!.at(-1)!.text.split("\n");
+    expect(answer.notices).toHaveLength(5);
+    await bot.ask("notice.shown", { ids: answer.notices!.map(({ id }) => id) });
+    expect(lines).toEqual([`Receipt for "Money out to ${short}"`, "Sent: 2.50 USDC", "Status: confirmed on Solana", expect.stringMatching(/^When: \w+ \d+, \d{4}, \d\d:\d\d UTC$/),
+      expect.stringMatching(/^Transaction: \[Solana transaction\]\(https:\/\/explorer\.solana\.com\/tx\/[1-9A-HJ-NP-Za-km-z]{80,88}\)$/), AS_IT_STANDS]);
+    expect(wordsOf(answer)).toMatch(new RegExp(`^2\\.50 USDC went out to ${short}\\. The bot's wallet still has 2\\.50 USDC and `));
+    for (let i = 0; i < 2; i++) expect((await talk("market_status")).notices ?? []).toEqual([]);
+    // The same payment, with what is in the records by now. It says final only when it is.
+    const fee = "Network fee: 0.000005 SOL, and 0.00203928 SOL because this address never had USDC", transaction = lines[4]!, again = async (which?: string) => wordsOf(await talk("market_wallet", { action: "receipt", ...(which && { which }) })).split("\n");
+    expect(await again()).toEqual([...lines.slice(0, 2), fee, "Status: confirmed on Solana", expect.stringMatching(/^When: /), transaction, AS_IT_STANDS]);
+    await world.market.finalize(true);
+    for (const which of ["2.50", "money out", short]) expect((await again(which)).slice(0, 6), which).toEqual([...lines.slice(0, 2), fee, "Status: final on Solana", expect.stringMatching(/^When: /), transaction]);
+    expect(bot.ctx.notices.unsaid()).toBe(0);
   });
 
   it("is no question where it cannot go: the answer says what can, and nothing waits for a yes afterwards", async () => {

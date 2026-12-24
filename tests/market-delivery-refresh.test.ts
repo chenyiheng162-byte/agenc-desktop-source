@@ -386,6 +386,16 @@ it("names the fee payer and separates the exact debit from held money on the pay
   expect(f.calls).toEqual([]);
 });
 
+it("names one limit for the fee on the pay button, however small the fee is", async () => {
+  const f = await jobs();
+  for (const [usdCents, fee] of [[0.05, "fee less than $0.01"], [2, "fee up to $0.02"]] as const) {
+    f.costs.id = `fee-${usdCents}`;
+    f.costs.fee = { lamports: String(usdCents * 100_000), usdCents };
+    await f.draw({ updatedAt: f.job.updatedAt + usdCents });
+    expect(f.pay().textContent).toMatch(new RegExp(`^Approve and pay [^·]+ · ${fee.replace("$", "\\$")} from your main balance$`));
+  }
+});
+
 it.each(["Ask for changes", "Turn it down", "Approve and pay"])("keeps %s usable through estimates and binds the next press to fresh costs", async label => {
   const f = await jobs();
   const pay = label === "Approve and pay";

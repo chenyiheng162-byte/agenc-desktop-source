@@ -23,9 +23,11 @@ export const LOOK_THEMES = {
  *
  * With `widths`, the window's page is made each of those widths in turn (so the stylesheets' own width
  * queries apply) and measured at each: the results are then keyed "<theme> <width>", as "light 380".
+ *
+ * An offscreen window has no focus, so `:focus` matches nothing in it. With `focused` its page believes it has.
  */
 export async function measureInLook<T>(fixture: string, themes: Readonly<Record<string, string>> = LOOK_THEMES,
-  options: { disableSecureStorage?: boolean; widths?: readonly number[] } = {}): Promise<Record<string, T>> {
+  options: { disableSecureStorage?: boolean; widths?: readonly number[]; focused?: boolean } = {}): Promise<Record<string, T>> {
   const directory = await mkdtemp(join(tmpdir(), "agenc-look-page-"));
   try {
     await build({
@@ -57,6 +59,10 @@ export async function measureInLook<T>(fixture: string, themes: Readonly<Record<
         const js = source => win.webContents.executeJavaScript("(async () => {" + source + "})()", true);
         try {
           await win.loadFile(process.env.LOOK_PAGE_HTML);
+          if (process.env.LOOK_PAGE_FOCUSED === "yes") {
+            win.webContents.debugger.attach("1.3");
+            await win.webContents.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
+          }
           const out = {};
           const widths = JSON.parse(process.env.LOOK_PAGE_WIDTHS || "null");
           for (const [name, classes] of Object.entries(JSON.parse(process.env.LOOK_PAGE_THEMES))) {
@@ -79,9 +85,9 @@ export async function measureInLook<T>(fixture: string, themes: Readonly<Record<
       });
     `);
     const output = await new Promise<string>((resolveRun, reject) => {
-      const child = spawn(electron, [...(process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? ["--ozone-platform=headless", "--no-sandbox"] : []), join(directory, "main.cjs")], { cwd: repo, env: { ...process.env, ELECTRON_RUN_AS_NODE: "",
+      const child = spawn(electron, [...(process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY ? ["--ozone-platform=headless", "--ozone-override-screen-size=1600,1200", "--no-sandbox"] : []), join(directory, "main.cjs")], { cwd: repo, env: { ...process.env, ELECTRON_RUN_AS_NODE: "",
         LOOK_PAGE_CUSTODY: options.disableSecureStorage ? "off" : "default", LOOK_PAGE_PROFILE: join(directory, "profile"), LOOK_PAGE_HTML: join(directory, "index.html"), LOOK_PAGE_THEMES: JSON.stringify(themes),
-        LOOK_PAGE_WIDTHS: JSON.stringify(options.widths ?? null) },
+        LOOK_PAGE_WIDTHS: JSON.stringify(options.widths ?? null), LOOK_PAGE_FOCUSED: options.focused ? "yes" : "" },
       stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "", stderr = "";
       const timer = setTimeout(() => child.kill("SIGKILL"), 50_000);

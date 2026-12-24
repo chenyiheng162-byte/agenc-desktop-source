@@ -42,6 +42,10 @@ export function publishedJob({title,summary,details,acceptance=[],deliverables=[
 export class Market{
   files=new Map();
   checked=[];
+  /** What the site of packages has, by its path. Only the closed room asks there. */
+  packages=new Map();
+  /** What buyers wrote about their posted jobs, by the job. */
+  reviews=new Map();
   /** Words the safety check refuses, for the runs with a "no" from it. */
   refuse=null;
   constructor({chain}){this.chain=chain;this.p=chain.p;}
@@ -70,6 +74,16 @@ export class Market{
     const hash=sha(req.body);
     this.files.set('/artifacts/'+hash,Buffer.from(req.body));
     return {body:{sha256:hash,bytes:req.body.length,uri:`${STORE}/artifacts/${hash}`}};
+  }
+  /** Stars and words about a paid job, signed by whoever paid it. One for each job, and never without words. */
+  #review(task,{body}){
+    const {review:r,signature}=JSON.parse(body),before=this.reviews.get(task);
+    const key=createPublicKey({format:'der',type:'spki',key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(this.p.kit.getAddressEncoder().encode(r.creator))])});
+    if(r.task!==task||r.network!=='mainnet'||r.program!==this.chain.program||!(r.stars>=1&&r.stars<=5)||!r.text||r.text!==r.text.trim()||
+      !verifyBytes(null,Buffer.from(JSON.stringify([r.domain,r.network,r.program,r.task,r.creator,r.worker,r.creation,r.settlement,r.stars,r.text])),key,Buffer.from(signature,'base64')))return {status:400,body:{verified:false}};
+    if(!before)this.reviews.set(task,{review:r,signature});
+    const same=!before||before.signature===signature;
+    return {status:before?same?200:409:201,body:{verified:same}};
   }
   /** The checker signs its record and hands the transaction to the payer, who pays the deposit behind it. */
   async #attest(kind,{task,listing,jobSpecHash,spec,payer,computeBudget}){
@@ -155,6 +169,7 @@ export class Market{
   // ---- the way in
   async answer(req){
     const url=new URL(req.url,'https://'+req.host),{pathname:path,searchParams:q}=url,{method,host}=req;
+    if(host==='registry.npmjs.org'&&this.packages.has(path))return {body:this.packages.get(path),headers:{'content-type':'application/octet-stream'}};
     if(host===new URL(STORE).host){
       const file=this.files.get(path);
       return file?{body:file,headers:{'content-type':path.endsWith('.json')?'application/json':'application/octet-stream'}}:{status:404,body:{error:'not found'}};
@@ -167,6 +182,7 @@ export class Market{
     if(host==='agenc.ag'){
       if(method==='POST'&&path==='/api/jobspecs')return this.#jobspecs(req);
       if(method==='POST'&&path==='/api/artifacts')return this.#artifact(req);
+      if(method==='POST'&&path.startsWith('/api/task-reviews/'))return this.#review(path.split('/')[3],req);
       if(path==='/api/listings'){
         const all=(await this.#listings({hireable:q.get('hireable')==='1',provider:q.get('providerAgent')})).map(r=>r.item);
         const page=Number(q.get('page')??1),size=Number(q.get('pageSize')??50);

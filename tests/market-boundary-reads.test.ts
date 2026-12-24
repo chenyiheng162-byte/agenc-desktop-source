@@ -105,7 +105,7 @@ it("checks each new release boundary and task promptly, then stops at cleanup", 
   await advance(120_000);
   expect(state.reads).toEqual([3000, 13_000, 16_000, 21_000, 31_000, 32_000]);
   expect(state.tasks.at(-1)).toBe("second");
-  expect(dom.document.body.textContent).toContain("This claim is over.");
+  expect(dom.document.body.textContent).toContain("This job is over for your agent.");
 });
 
 it("waits for visibility and for focus when background polling is off, then catches up once", async () => {

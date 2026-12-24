@@ -19,7 +19,7 @@ const open: { close(): unknown }[] = [];
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "agenc-check-test-")));
   mkdirSync(join(root, "home"), { mode: 0o700 });
-  standIn('case " $* " in *" --unshare-all "*" --bind "*"/out /job/out "*" -- /usr/bin/true ") exit 0 ;; *) exit 9 ;; esac');
+  standIn('case " $* " in *" --unshare-all "*" --bind "*"/out /job/out "*" /usr/bin/true ") ;; *) exit 9 ;; esac\nwhile [ "$1" != "--" ]; do shift; done; shift; exec "$@"');
   silent = [];
   skew = 0;
   solana = { status: 200, body: '{"jsonrpc":"2.0","id":1,"result":{"context":{"slot":1},"value":{"blockhash":"x","lastValidBlockHeight":2}}}' };
@@ -177,7 +177,16 @@ it("says what an old Node.js means and what to do", async () => {
   expect(shown).toContain("  NO  Node.js 24.9.0 is too old");
   expect(shown.join(" ").replace(/\s+/g, " ")).toContain("AgenC needs Node.js 24.24 or newer. Install it, then run the AgenC installer again.");
   expect(shown.at(-1)).toBe("One thing does not work. See above.");
-  expect(await lines({ nodeVersion: "26.5.0" })).toContain("  ok  Node.js 26.5.0");
+  expect(await lines({ nodeVersion: "25.1.0" })).toContain("  ok  Node.js 25.1.0");
+});
+
+it("refuses a Node.js that lacks an important security repair", async () => {
+  for (const nodeVersion of ["26.0.0", "26.12.1", "26.15.0"]) {
+    const shown = await lines({ nodeVersion });
+    expect(shown).toContain(`  NO  Node.js ${nodeVersion} lacks a security repair`);
+    expect(shown.join(" ").replace(/\s+/g, " ")).toContain("AgenC needs Node.js 26.15.1 or newer. Install it, then run the AgenC installer again.");
+  }
+  for (const nodeVersion of ["26.15.1", "26.16.0", "27.0.0"]) expect(await lines({ nodeVersion })).toContain(`  ok  Node.js ${nodeVersion}`);
 });
 
 describe("the closed room for programs", () => {

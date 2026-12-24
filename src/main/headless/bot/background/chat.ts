@@ -9,16 +9,17 @@
  */
 import { answerOf } from "../answers.js";
 import { BotFailure, type Ask, type AskKind, type BotContext, type Card, type ChatWord, type Quote, type ToolAnswer, type ToolCall } from "../contract.js";
-import { sol, sum, words as inWords } from "../money.js";
-import { inRun, offerRoutine, onceMore } from "../routine.js";
-import { KEEP_WAITING, namesAddress, others, plain, quoted } from "../words.js";
+import { sol, sum, sumWords, words as inWords } from "../money.js";
+import { inRun, onceMore } from "../routine.js";
+import { readTold, writeTold, type Told } from "../store/told.js";
+import { namesAddress, others, plain, quoted, waitFor } from "../words.js";
 import type { askDesk, Shown } from "./asks.js";
 
 /** Up to this nobody is asked about a step that the person's words named already: a job's deposit, the registration, handing in. */
 const SMALL = { USDC: 1_000_000n, SOL: 20_000_000n };
-const SMALL_STEPS: readonly AskKind[] = ["claim", "register", "deliver", "give_back"];
+const SMALL_STEPS: readonly AskKind[] = ["claim", "register", "deliver", "give_back", "rate"];
 /** Requests that are nothing without the call that made them. An order or a job goes on by itself. */
-const OF_THE_CALL: readonly AskKind[] = ["send", "stop"];
+const OF_THE_CALL: readonly AskKind[] = ["send", "stop", "rate"];
 /** A person reads a question before they answer it. What comes sooner was written by the model itself. */
 export const SOON_MS = 5_000;
 /** `at`: when the question was made. It came into the chat only later where its call waited for a tap. */
@@ -41,24 +42,32 @@ const MAX_THEIRS = 4_000;
 const THEN: Partial<Record<AskKind, string>> = {
   register: "Go on with what the person wanted: call the same tool once more.",
   claim: "Call market_work with action read now and do the job.",
-  hire: "Later market_status says whether it is delivered.",
-  post: "Later market_status says whether somebody delivered.",
   pay: "That money was held for this order already, so what the wallet had beside it is still the same.",
-  changes: "Later market_status says whether the next delivery is there.",
-  offer: KEEP_WAITING,
-  offer_change: KEEP_WAITING,
   limits: "Go on with what the person wanted. To find a job, call market_work with action next now.",
   stop: "What is in the wallet goes out with market_wallet, action send, when the person wants it.",
 };
 /** All of one kind of money went out. Whoever named a sum wanted no more than that. */
 const ALL_OUT = "When they wanted everything out and something is still here, call send for that now. Do not ask before, the answer is the next question.";
-const thenOf = ({ kind, data }: Ask): string | undefined => kind === "send" && (data as { units?: string } | null)?.units === "all" ? ALL_OUT : THEN[kind];
+function thenOf({ kind, data }: Ask): string | undefined {
+  const { units, order } = (data ?? {}) as { units?: string; order?: string };
+  if (kind === "send" && units === "all") return ALL_OUT;
+  return order !== undefined && ["hire", "post", "changes"].includes(kind) ? waitFor(order) : THEN[kind];
+}
+/** The yes to a service is for everything it takes to sell (sell/asks.ts). The question says each of these that stands above it, so that nothing is asked after it and nothing is made up. */
+const SOLD: Readonly<Record<string, string>> = {
+  Price: "the new price", "Time to deliver": "the time to deliver and that the deposit goes to the buyer after it", Text: "that the words are new", "Buyers pay": "the service and its price", "The bot gets": "what the bot gets of it",
+  "On offer": "whether it stays on offer while you sleep and how often a routine looks then", "While asleep": "what becomes of it while you sleep", Deposit: "the deposit for each order", "Without asking": "how many orders you take without asking",
+};
+const SOLD_BY: readonly AskKind[] = ["offer", "offer_change"];
 /** What belongs into the one question, where that is not simply what it is and what it costs. */
 const SAY: Partial<Record<AskKind, string>> = {
   changes: "what the worker is asked to do better, and that the money stays held", turn_down: "that it is refused for good, when the money comes back, and what that costs",
-  offer: "the service and its price, what the bot gets of it, and what putting it on offer costs once",
-  limits: "how many jobs or orders you may do alone, the most they can cost or put down together, and until when", send: "how much goes to which address, the whole of it", stop: "that it is for good and what comes back",
+  limits: "what you may do alone: how many jobs, or how many orders when that is in it, the most that can be put down or spent together, and until when", send: "how much goes to which address, the whole of it", stop: "that it is for good and what comes back",
+  choose: "which delivery gets how much, and which get nothing",
+  rate: "the stars and the words exactly as they stand here, and that anybody can read them for good",
 };
+/** An answer that is a yes to something else, such as "4 dollars" or "ok, but only while you are awake". */
+const OTHERWISE = " When they want it different, such as another price, more time or only while you are awake, that is no yes: call market_sell once more with the same action, all its fields and that change. The answer is the new question.";
 /** Ends every question. */
 export const TELL = (id: string, say = "what it is and what it costs") => `Put this to the person now as one question that yes or no answers, one or two short sentences. It says ${say}, amounts exactly. ` +
   `The other figures only when they ask. Then stop, without another call. When they have written, bring their answer with market_answer, ask ${id}. Never answer for them.`;
@@ -66,10 +75,10 @@ export const TELL = (id: string, say = "what it is and what it costs") => `Put t
 export const TELL_WITH_IT = (id: string, price: string, final = false) => `Show the person the delivery now, all of it when it is short. Under it put this one question: Shall I pay ${price} for it${final ? "? Changes were asked for twice, so say that no more are possible and that it can only be turned down instead" : ", or what should be different? No list and no third way"}. Then stop, without another call. ` +
   `Yes, ok or pay it then pays: bring it with market_answer, ask ${id}, answer yes, and do not ask once more. ${final ? "A wish such as shorter or in blue is always about the delivery and never about your message: tell them once more that no changes are possible, and what is. To refuse it, call market_buy with action turn_down and their words as reason."
     : "What should be different, such as shorter or in blue, is always about the delivery and never about your message: call market_buy with action changes and their words as reason at once. To refuse it, action turn_down."} Thanks or praise is no yes. Never answer for them.`;
-/** Some bots bring the yes as a call to pay. */
+/** Some bots bring the yes as a call to pay, or look at the question or the delivery once more before they bring it. */
 const HEARD = (id: string) => `This question stands in this conversation already. If the person read it and said yes to it since then, bring that now with market_answer, ask ${id}, answer yes, and do not ask again. If not: `;
 /** Money, what gives the buyer a deposit or a price back, and what lets the bot spend alone. Where a person has tapped on a card before, only a tap is a yes to one of these. */
-const TAPPED: readonly AskKind[] = ["send", "gather", "limits", "hire", "post", "pay", "offer", "offer_change", "dispute", "stop", "claim", "give_back", "accept_turn_down"];
+const TAPPED: readonly AskKind[] = ["send", "gather", "limits", "hire", "post", "pay", "choose", "offer", "offer_change", "dispute", "stop", "claim", "give_back", "accept_turn_down"];
 /** Whether a tap is the only yes to this in this chat. `kind` missing: the wallet as a whole (owner/keeping.ts). */
 export const onlyTapped = ({ cards }: ToolCall, kind?: AskKind): boolean => cards === "tapped" && (!kind || TAPPED.includes(kind));
 /** The same question on a card, where the chat shows them. `text`: our own lines alone. `words`: what the answer says before it tells what to do. */
@@ -81,8 +90,11 @@ export function onCard(call: ToolCall, ask: string, text: string, mark: object, 
 }
 /** What a person hears before they answer. The other figures stand in `data`, for when they ask. A kind that is not here tells all of them. */
 const FIRST: Partial<Record<AskKind, readonly string[]>> = {
-  hire: [], post: [], pay: [], changes: ["Your words"], turn_down: ["Your words", "What follows"], claim: ["Pays you", "Deposit"], offer: ["Buyers pay", "The bot gets"], limits: ["Work", "Buying", "Until"], send: ["To", "Then left"],
+  hire: [], post: ["Contest"], pay: [], choose: ["The others", "What follows"], changes: ["Your words"], turn_down: ["Your words", "What follows"], claim: ["Pays you", "Deposit"], offer: Object.keys(SOLD), offer_change: Object.keys(SOLD),
+  limits: ["Work", "Buying", "Until"], send: ["To", "Then left"],
 };
+/** The time to deliver of a service that is there is news only where it changes. */
+const asBefore = (kind: AskKind, { label, value }: Quote["lines"][number]): boolean => kind === "offer_change" && label === "Time to deliver" && !value.includes("(was ");
 /** A network fee under 0.0001 SOL is a hundredth of a cent. In a question to a person it only hides the price. */
 const withoutDust = (total: string): string => total.replace(/(?: and )?(?:up to )?(?<![\d.])0\.0000\d* SOL/, "") || "nothing but a tiny network fee";
 
@@ -107,19 +119,24 @@ export interface ChatDeps {
   /** One decision at a time, as on the screen. */
   alone<T>(work: () => Promise<T>): Promise<T>;
   now(): number;
+  /** Where it stands what was told, for after a restart. */
+  file?: string;
 }
 type Figures = Shown & { quote: Quote };
-/** What the person heard of one request, with the most it can cost, and when. */
-interface Told { fingerprint: string; costs: Quote["costs"]; at: number }
-/** Why a yes came to nothing. A person reads it on a card too. */
-const unsent = (same: boolean): string => same ? "This took too long, so nothing was sent." : "This changed since the question, so nothing was sent.";
 /** A yes is for the same thing, and for nothing above the most it can cost. */
 const agreed = (told: Omit<Told, "at">, { fingerprint, costs }: Quote): boolean => fingerprint === told.fingerprint &&
   sum(costs).every(({ asset, units }) => BigInt(units) <= BigInt(told.costs.find(cost => cost.asset === asset)?.units ?? 0));
+/** Why nothing was sent, and what changed since the person was `told`. They read it on a card too. */
+function unsent(same: boolean, quote: Quote, told?: Omit<Told, "at">): string {
+  if (same) return "This took too long, so nothing was sent.";
+  const is = sumWords(mostOf(quote).costs), was = told && sumWords(told.costs);
+  return `This changed since the question, so nothing was sent.${!was ? "" : is === was ? " The sum is the same, but the terms are not." : ` It costs at most ${is} now, and it was at most ${was}.`}`;
+}
 
-export function openChat({ desk, secret, alone, now }: ChatDeps) {
-  /** What was told last, by conversation and request. After a restart it is told once more before a yes counts. */
-  const told = new Map<string, Told>();
+export function openChat({ desk, secret, alone, now, file }: ChatDeps) {
+  /** What was told last, by conversation and request. On the disk stands what can still be answered (store/told.ts). */
+  const told = new Map<string, Told>(file ? readTold(file) : []);
+  const keep = () => { if (file) writeTold(file, [...told].filter(([name]) => desk.book.get(name.slice(name.lastIndexOf(" ") + 1))?.state === "open")); };
   /** Requests whose end the answer of an open call says. The others become a notice. */
   const here = new Set<string>();
   const saying = <T>(id: string, work: () => Promise<T>): Promise<T> => { here.add(id); return work().finally(() => here.delete(id)); };
@@ -138,24 +155,26 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
   /**
    * The question with its figures. Words of others and addresses stand in `data` alone, except where the person wants money
    * sent. `data`: what the call found, for example the delivery that this is about. `called`: a tool was called for this step.
+   * `shown`: somebody asked to see it.
    */
-  function question({ ask, quote }: Figures, call: ToolCall, before: string, { data = {}, mind = "", called = false }: { data?: Record<string, unknown>; mind?: string; called?: boolean } = {}): ToolAnswer {
+  function question({ ask, quote }: Figures, call: ToolCall, before: string, { data = {}, mind = "", called = false, shown = false }: { data?: Record<string, unknown>; mind?: string; called?: boolean; shown?: boolean } = {}): ToolAnswer {
     const most = mostOf(quote), heard = { fingerprint: quote.fingerprint, costs: most.costs }, name = nameOf(call, ask.id);
-    const shows = data.delivery !== undefined, known = called && ask.kind === "pay" && !shows ? told.get(name) : undefined;
+    const shows = data.delivery !== undefined, known = shown || (called && ask.kind === "pay") ? told.get(name) : undefined;
     // They read it a while ago already. Its time goes on, so that the yes they gave since then counts at once.
     const again = known && agreed(known, quote) && !tooSoon(known.at, now(), call) ? known : null;
     told.delete(name);
     told.set(name, again ?? { ...heard, at: now() });
     if (told.size > MAX_TOLD) told.delete(told.keys().next().value!);
+    keep();
     const ours = quote.lines.filter(line => !line.theirs), theirs = quote.lines.filter(line => line.theirs);
     const first = FIRST[ask.kind];
-    const lines = ours.filter(line => (!first || first.includes(line.label)) && (ask.kind === "send" || !namesAddress(line.value))).map(line => `${line.label}: ${line.value}`);
+    const needed = ours.filter(line => !line.idle && (!first || first.includes(line.label)) && !asBefore(ask.kind, line) && (ask.kind === "send" || !namesAddress(line.value))), lines = needed.map(line => `${line.label}: ${line.value}`);
     // A delivery that stands in this answer already is not written out a second time.
     const written = quote.textBy === "bot" || shows ? undefined : quote.text;
     // The larger part of what an order costs in SOL is a deposit.
     const back = ask.kind === "hire" || ask.kind === "post" ? ours.find(line => line.label === "Deposit")?.value : undefined;
-    const lead = [before, mind].filter(Boolean).join(" ");
-    const says = (total: string) => [`${quote.heading}?`, ...lines, `Together: ${total}${back ? `. Of that ${back.replace(",", "")}` : ""}`, quote.warning].filter(Boolean).join("\n"), tell = shows ? TELL_WITH_IT(ask.id, withoutDust(quote.total), data.no_more_changes === true) : `${again ? HEARD(ask.id) : ""}${TELL(ask.id, SAY[ask.kind])}`;
+    const lead = [before, mind].filter(Boolean).join(" "), sells = SOLD_BY.includes(ask.kind);
+    const says = (total: string) => [`${quote.heading}?`, ...lines, `Together: ${total}${back ? `. Of that ${back.replace(",", "")}` : ""}`, quote.warning].filter(Boolean).join("\n"), tell = shows ? `${again ? HEARD(ask.id) : ""}${TELL_WITH_IT(ask.id, withoutDust(quote.total), data.no_more_changes === true)}` : `${again ? HEARD(ask.id) : ""}${TELL(ask.id, sells ? [...needed.map(line => SOLD[line.label]), "and what it costs once"].join(", ") : SAY[ask.kind])}${sells ? OTHERWISE : ""}`;
     const words = [lead, says(withoutDust(quote.total))].filter(Boolean).join("\n");
     return {
       ok: true, text: `${words}\n${tell}`, ...onCard(call, ask.id, [call.tap && before, says(most.together), mind].filter(Boolean).join("\n"), { ...heard, what: quote.heading }, words, tell, onlyTapped(call, ask.kind)),
@@ -166,30 +185,32 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
     };
   }
 
-  /** What became of it, and what the bot does next. `answer`: what the person said just now. `offer`: a last line of its own. */
-  function ended(ask: Ask, answer?: ChatWord, offer = ""): ToolAnswer {
+  /** What became of it, and what the bot does next. `answer`: what the person said just now. */
+  function ended(ask: Ask, answer?: ChatWord): ToolAnswer {
     if (ask.state === "approved") return underWay(ask.id);
     const outcome = ask.outcome ?? "", data = { state: ask.state, ask: ask.id };
     if (ask.state === "failed") return { ok: false, error: "failed", message: outcome, again: "never", data };
     if (ask.state === "gone" || ask.state === "expired" || ask.state === "replaced") return { ok: false, error: "gone", message: outcome || "That question is over.", again: "never", data };
     const then = ask.state === "done" ? thenOf(ask) : ask.state === "unknown" ? "Do not repeat it. market_status says how it ended."
       : ask.state === "declined" && answer === "yes" ? "It was answered with no before. When the person wants it after all, call the tool that asked for it once more. That gives a new question." : undefined;
-    return { ok: true, text: [outcome, then].filter(Boolean).join(" ") + offer, data };
+    return { ok: true, text: [outcome, then].filter(Boolean).join(" "), data };
   }
   const late = (id: string, answer: ChatWord = "show"): ToolAnswer => ({ ok: true, data: { state: "asked", ask: id },
     text: `The marketplace takes long to give the figures. Nothing was sent. Call market_answer with ask ${id} and answer ${answer} in a moment.` });
+  /** What comes after a service was put on offer is for the bot to do, and this computer sleeps soon after its last answer. So it stays for the end of that one. */
   const underWay = (id: string): ToolAnswer => ({ ok: true, data: { state: "unknown", ask: id },
-    text: "It was answered with yes and is being carried out now. Do not repeat it. market_status says how it ended." });
+    text: `It was answered with yes and is being carried out now${SOLD_BY.includes(desk.book.get(id)?.kind as AskKind) ? `, which can take a minute more. Bring the same yes once more now with market_answer, ask ${id}: it waits for the end, says what comes next, and sends nothing twice.`
+      : ". Do not repeat it. market_status says how it ended."}` });
   /** A small step that takes longer than its call. Nobody was asked about it, so the bot goes on by itself: every minute lost is one for somebody faster. */
   const GOES_ON: ToolAnswer = { ok: true, data: { state: "looking" }, text: "AgenC is still at it, the marketplace answers slowly right now. Call the same tool once more now, with the same fields: it goes on from there. Do not tell the person that it is done yet." };
 
   /**
    * Reads the figures and sends exactly these when they fit, else it answers with them and nothing was sent. One at a time,
    * so that no other call asks for new ones in between. What is under way at the end of this call goes on, and a notice says how it ended.
-   * `tapped`: so does a tap that waits for its figures. Nobody would bring it again. `yes`: a person said it, and until its end no
-   * one is asked for it again.
+   * `tapped`: so does a tap that waits for its figures. Nobody would bring it again. `yes`: a person said it to this, and until its
+   * end no one is asked for it again.
    */
-  async function carryOut(ctx: BotContext, id: string, fit: (figures: Figures) => boolean, until: number, { yes = false, tapped = false } = {}): Promise<Shown | "late" | "under way"> {
+  async function carryOut(ctx: BotContext, id: string, fit: (figures: Figures) => boolean, until: number, { yes, tapped = false }: { yes?: Omit<Told, "at">; tapped?: boolean } = {}): Promise<Shown | "late" | "under way"> {
     const begun = now(), mark = { id };
     let sending = false, over = false;
     const work = alone(async () => {
@@ -209,7 +230,7 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
     over = !tapped;
     if (!sending && !tapped) { going.delete(mark); return "late"; }
     // This call said that it is on its way. When nothing came of it, no end of the request says so.
-    void work.then(left => left.quote ? unsent(fit(left as Figures)) : null, (error: unknown) => answerOf(error).message).then(why => {
+    void work.then(left => left.quote ? unsent(fit(left as Figures), left.quote, yes) : null, (error: unknown) => answerOf(error).message).then(why => {
       if (why !== null) ctx.notices.add({ id: `unsent:${id}:${begun}`, kind: "answered",
         text: `You said yes, but it did not go through: ${quoted(desk.book.get(id)?.title, 60)}. ${why} market_answer with ask ${id} and answer show puts the question again.` });
     }).catch(() => { /* it stays open, and the status names it */ });
@@ -224,6 +245,8 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
     if (sum(quote.costs).some(({ asset, units }) => BigInt(units) > SMALL[asset])) return false;
     if (ask.kind === "claim") return quote.ordered === true || (!inARun && !ctx.strange(ask.subject));
     if (ask.kind === "register") return !inARun && !quote.warning;
+    // Stars alone are what the person named. Words are read by them once more before anybody else can.
+    if (ask.kind === "rate") return !inARun && quote.costs.length > 0;
     return !quote.warning;
   }
 
@@ -231,6 +254,8 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
     /** Whether an open call says how this request ended. */
     tells: (id: string): boolean => here.has(id),
     goes,
+    /** The state of a request is another one now. */
+    changed: (id: string): void => { if ([...told.keys()].some(name => name.endsWith(` ${id}`))) keep(); },
 
     /** Goes on from an answer that waits for the person: a small step is taken, any other becomes a question. `again`: the same call once more. A look at a delivery (`unasked`) says what it found in any case. */
     async follow(ctx: BotContext, said: ToolAnswer, call: ToolCall, until: number, again: () => Promise<ToolAnswer>): Promise<ToolAnswer> {
@@ -254,9 +279,10 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
           else if (shown.ask.state !== "done" || !["register", "claim"].includes(kind)) return ended(shown.ask);
         } catch (error) {
           if (!look) {
-            // It was asked for just now and could not be put to anybody, so it waits for no answer.
-            if (OF_THE_CALL.includes(kind) && !told.has(nameOf(call, id))) await saying(id, async () => desk.book.close(id, { state: "gone", outcome: "It could not be asked. Nothing was sent." }));
-            return answerOf(error);
+            const refusal = answerOf(error);
+            // It was asked for just now and could not be put to anybody, so it waits for no answer. A service with too little money for it does wait.
+            if ((OF_THE_CALL.includes(kind) || (SOLD_BY.includes(kind) && ["bad_input", "failed"].includes(refusal.error))) && !told.has(nameOf(call, id))) await saying(id, async () => desk.book.close(id, { state: "gone", outcome: "It could not be asked. Nothing was sent." }));
+            return refusal;
           }
           // It cannot be paid now, or nobody could say what it costs. The delivery is there all the same.
           if (steps > 0 || desk.book.get(id)?.state === "open") return look;
@@ -285,21 +311,21 @@ export function openChat({ desk, secret, alone, now }: ChatDeps) {
       if (words && !only && heard && tooSoon(heard.at, now(), call)) {
         // The next one counts from here again, so that nothing is gained by trying twice.
         heard.at = now();
+        keep();
         throw new BotFailure("bad_input", "This came sooner than a person can answer, so nothing was sent. Ask the person, end your turn there and bring what they write.");
       }
       if (answer === "yes" && before && !only) {
-        const done = await carryOut(ctx, id, ({ quote }) => agreed(before, quote), until, { yes: true, tapped: !!call.tap });
+        const done = await carryOut(ctx, id, ({ quote }) => agreed(before, quote), until, { yes: before, tapped: !!call.tap });
         if (done === "late") return goes(id) ? underWay(id) : late(id, "yes");
         if (done === "under way") return underWay(id);
-        if (done.quote) return question(done as Figures, call, unsent(agreed(before, done.quote)));
+        if (done.quote) return question(done as Figures, call, unsent(agreed(before, done.quote), done.quote, before));
         told.delete(nameOf(call, id));
-        // From here on somebody else has the next step, and the bot hears of nothing while nobody writes.
-        return ended(done.ask, answer, done.ask.state === "done" && ["hire", "post", "changes"].includes(done.ask.kind) ? offerRoutine(ctx, call.session, "whether somebody delivered") : "");
+        return ended(done.ask, answer);
       }
       const shown = await inTime(desk.quote(ctx, id), until);
       if (!shown) return late(id);
       if (!shown.quote) return ended(shown.ask, answer);
-      return question(shown as Figures, call, only ? "Nothing was sent." : answer === "show" ? "" : "The person was not told these figures in this conversation yet, so nothing was sent.");
+      return question(shown as Figures, call, only ? "Nothing was sent." : answer === "show" ? "" : "The person was not told these figures in this conversation yet, so nothing was sent.", { shown: answer === "show" });
     }),
   };
 }

@@ -142,6 +142,8 @@ class DebUpdateTest(unittest.TestCase):
             if args[0] == "apt-get":
                 copy = args[-1]
                 self.assertIn("--no-remove", args)
+                # An update needs nothing from the network but the package it has already checked.
+                self.assertIn("--no-install-recommends", args)
                 self.assertNotEqual(copy, self.deb)
                 self.assertEqual(copy.read_bytes(), self.deb.read_bytes())
                 installs.append(copy)

@@ -22,7 +22,7 @@ export interface NeedsMoneyNote {
   /**
    * Those whole cents, which the transfer quote is asked for, so the button,
    * the quote and the record say one figure (rt6 tester A: "Add $0.83" opened
-   * "Recipient receives $0.82"). Null without a price: the exact lamports then.
+   * "... gets $0.82"). Null without a price: the exact lamports then.
    */
   readonly cents: number | null;
 }

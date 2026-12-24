@@ -17,7 +17,8 @@ app.whenReady().then(async () => {
   const contents = win.webContents;
   const js = body => contents.executeJavaScript('(() => {' + body + '})()', true);
   const until = async expr => {
-    for (let i = 0; i < 150; i++) { if (await js('return ' + expr)) return; await sleep(40); }
+    // A yes or no only: Electron 45 does not hand a page element over ("An object could not be cloned").
+    for (let i = 0; i < 150; i++) { if (await js('return !!(' + expr + ')')) return; await sleep(40); }
     throw Error('Missing ' + expr + ': ' + await js('return document.body.innerText.slice(-600)'));
   };
   const key = async (key, code, keyCode) => {

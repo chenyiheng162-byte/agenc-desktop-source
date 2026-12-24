@@ -70,7 +70,7 @@ describe("what a setup card says about an agent for paid jobs", () => {
     expect(plan).toMatchObject({ roomMissing: true, uses: "Paid jobs use your dsh login on this computer (DeepSeek Flash)." });
     expect((await h.host.setPaidAgent("dsh", "pasted")).ok).toBe(false);
     // This stub has no wallet capability. The same guard as the shared ACP room applies.
-    expect(await h.host.setUpPaidAgent("card", plan, new AbortController().signal, () => true)).toMatch(/Update the wallet/);
+    expect(await h.host.setUpPaidAgent("card", plan, new AbortController().signal, () => true)).toMatch(/^This agent's room needs a Market update\. Market updates itself when paid jobs are idle\.$/);
     expect(h.downloads()).toBe(1);
     expect(h.saved).toEqual([]);
     const blocked = host({ profiles: [{ id: "dsh", saved: false, unavailable: "Check dsh." }] });

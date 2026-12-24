@@ -224,7 +224,7 @@ export function requiredFileSettlementNote(approval: Pick<ApprovalView, "accepta
   if (approval.terms?.contest) {
     return "Review entries before winner selection closes. Contest shares can still be collected if required files are missing.";
   }
-  return "The wallet may pay a network fee to ask for changes. Payment can still go through after the review window if required files are missing.";
+  return "Market may pay a network fee to ask for changes. Payment can still go through after the review window if required files are missing.";
 }
 
 /** Below this the time to look at a delivery stands on the card itself. The wallet asks for every such order of an agent. */
@@ -365,7 +365,7 @@ function splitApprovalCard(approval: ApprovalView, split: readonly SplitLine[], 
 }
 
 /** The line for the buyer's first cancellation or turn-down record: set aside, not moved. */
-export const IF_NEEDED_LABEL = "First cancellation or turn-down, paid only if needed";
+export const IF_NEEDED_LABEL = "Only if you cancel or turn it down, the first time";
 
 function minus(money: Money, part: Money): Money {
   let lamports = 0n;

@@ -116,7 +116,7 @@ import { plainJobFailure, stoppedJobLine, withFailureReasons } from "./jobFailur
 import { providerName } from "./jobKeys.js";
 import { practiceOfferRefusal, presentRoomStates, roomCheckText, roomPassedSince, RoomNotReadyLines, roomNotReadyText, roomTakeRefusal, withTakeWords } from "./roomNotReady.js";
 import { redactForLog } from "../logRedaction.js";
-import { ROOM_CHECK_UNKNOWN, roomCheckWords, selfTestFailure } from "./roomCheckWords.js";
+import { ROOM_CHECK_UNKNOWN, ROOM_NEEDS_UPDATE, roomCheckWords, selfTestFailure } from "./roomCheckWords.js";
 import { runRoomCheck } from "./roomRecheck.js";
 import { walletLogLine } from "./walletLogLine.js";
 import { RoomFilesError, ROOM_FILES_WORDS, type RoomFilesProgress } from "./jobRoomFiles.js";
@@ -168,7 +168,7 @@ const WALLET_RECOVERY = "Restart your computer, then open Market.";
  * A previous wallet can finish paid work during an update. New spending
  * waits until this build's wallet takes its place (`#updateWhenIdle`).
  */
-export const WALLET_UPDATE_LINE = "New spending is paused for the wallet update. Check paid work in Jobs and try again when it finishes.";
+export const WALLET_UPDATE_LINE = "New spending is paused for the Market update. Check paid work in Jobs and try again when it finishes.";
 
 /**
  * This one for real money that cannot say whether an agent has a paid job
@@ -176,7 +176,7 @@ export const WALLET_UPDATE_LINE = "New spending is paused for the wallet update.
  * starts only after the computer restarts, as for a change in Settings
  * (`EARNING_WORDS.olderLater`).
  */
-export const WALLET_UPDATE_RESTART_LINE = "AgenC is finishing a wallet update. Restart your computer to continue.";
+export const WALLET_UPDATE_RESTART_LINE = "AgenC is finishing a Market update. Restart your computer to continue.";
 
 /**
  * Said by the update when it did not install because Market could not hand over (0.1.20 D5): an agent may be
@@ -197,9 +197,12 @@ const LEGACY_WALLET_SOCKET_DIGEST = "9bc296b9314117c3d9d35359fbe36bd7f6db1eab6d8
 /**
  * The wallet programs in release order, newest first. Include the current pin for
  * builds selecting an older one. Only older pins can enter the handover path.
+ * A new version takes the first row, and the released pin of the one before it stays below.
  */
 const WALLET_RELEASES = [
-  ["0.1.39", walletPin.bundle.sha256],
+  ["0.1.42", walletPin.bundle.sha256],
+  ["0.1.41", "22131a7397519aeaccac8521e1033e629abc0c60db27fb524213bb1d9462a679"],
+  ["0.1.39", "c5e158073cda32669301d03234c4dd529016a3c40df5845b1d3b700337568161"],
   ["0.1.38", "96067575640ec5859473ed1d1c30364fd2221e34ee06704bb02142552511be99"],
   ["0.1.37", "6a44d0052f24d07446c6d51504b6f6eb5bfa305f2c9a04a4e8283915d8bb904a"],
   ["0.1.36", "b3012ae6dd9ec304ca298df7dba6dc6003d180a7cec8a42bb2b0aaa18e2b8526"],
@@ -217,7 +220,7 @@ function laterReleases(pin?: string, version?: string) {
 }
 
 function newerWalletMessage(version: string): string {
-  return `The wallet from AgenC ${version} is running. Open AgenC ${version} or newer to use Market.`;
+  return `Market from AgenC ${version} is running. Open AgenC ${version} or newer to use it.`;
 }
 
 /** Allow a slow graceful shutdown two intervals before forcing the same process to exit. */
@@ -2065,7 +2068,7 @@ export class MarketHost {
     const updateStatus = (overview.capabilities as readonly string[] | undefined)?.includes("update-status") === true || handover?.generation !== undefined;
     const needsHandoverUpdate = !startedHere && network === "mainnet" && this.#readerEntry && !updateStatus;
     const update = handover?.retiring ? WALLET_UPDATE_LINE : compatible && !needsHandoverUpdate ? null
-      : startedHere ? "Update the selected wallet service to use Market spending."
+      : startedHere ? "Update the selected Market service to use Market spending."
       : network === "mainnet" && !showsEveryJob(overview) ? WALLET_UPDATE_RESTART_LINE : WALLET_UPDATE_LINE;
     // A reconnect can find a different wallet even after a successful restart.
     // Keep the retry limits during a restart, including when a stop failed.
@@ -2486,7 +2489,7 @@ export class MarketHost {
           try {
             await provisionBackgroundWallet(spec.command[0]!, entry, dataDir, network, spec.env, secret);
           } catch {
-            this.#set("error", "Could not set up the background wallet.");
+            this.#set("error", "Could not set up Market in the background.");
             return true;
           }
           if (!this.#canStart(network)) return true;
@@ -2847,14 +2850,14 @@ export class MarketHost {
 
   dismissWork(id: string): MarketCallResult {
     return this.#running?.workPrices.dismiss(id) ??
-      { ok: false, error: { code: "WORK_ENDED", message: "The wallet changed. Check Market." } };
+      { ok: false, error: { code: "WORK_ENDED", message: "This card is no longer waiting. Check Market." } };
   }
 
   /** Only the trusted window can name a lapsed card. Pin both reads to this wallet. */
   async newWorkPrice(id: string): Promise<MarketCallResult> {
     const running = this.#running;
     const current = () => running === this.#running;
-    const changed = { ok: false, error: { code: "WORK_ENDED", message: "The wallet changed. Check Market." } } as const;
+    const changed = { ok: false, error: { code: "WORK_ENDED", message: "This card is no longer waiting. Check Market." } } as const;
     if (!running) return changed;
     return running.workPrices.renew(id, running.ownDelivery, async (method, params) => {
       if (!current()) return changed;
@@ -3404,7 +3407,7 @@ export class MarketHost {
       if (running.update) void this.#updateWhenIdle(running);
       throw new WalletClientError("NOT_AVAILABLE", paused);
     } else if (!running.reviewCapable && method.startsWith("jobs.") && movesMoney(method, params)) {
-      throw new WalletClientError("NOT_AVAILABLE", "This wallet needs an update to confirm deliveries in Market.");
+      throw new WalletClientError("NOT_AVAILABLE", "Market needs an update to confirm deliveries.");
     }
     // The previous wallet accepts a list of zero required names without checking even one file.
     // Ask this same authenticated wallet about the job, including for a saved quote and an agent connection.
@@ -3412,7 +3415,7 @@ export class MarketHost {
         ["jobs.reviewRecord", "jobs.approve", "jobs.quoteContest", "jobs.contestQuote", "jobs.decideContest"].includes(method)) {
       const jobId = asked.jobId;
       const decision = params as { action?: string; quoteId?: string; approve?: boolean };
-      const reason = "This wallet cannot check a required file without a name. Payment is paused. This opens again when the update is finished.";
+      const reason = "Market cannot check a required file without a name. Payment is paused. This opens again when the update is finished.";
       const blocked = async () => {
         try {
           const { job } = await client.call("jobs.get", { jobId }, options);
@@ -4366,7 +4369,7 @@ export class MarketHost {
             running.update = WALLET_UPDATE_LINE;
             void this.#updateWhenIdle(running);
           }
-          return {ok:false,message:"Update the wallet before using this room agent.",state:this.earningState()};
+          return {ok:false,message:ROOM_NEEDS_UPDATE,state:this.earningState()};
         }
       }
       if (receipt !== undefined && (typeof receipt !== "string" || receipt.length !== 36 ||
@@ -5811,8 +5814,8 @@ export class MarketHost {
           continue;
         }
         again = 0;
-        say(look === "noAnswer" ? "Waiting for the previous wallet to confirm whether a paid job is open."
-          : look === "stoppingEarns" ? "Waiting for the previous wallet to stop taking new jobs."
+        say(look === "noAnswer" ? "Waiting for the previous version to confirm whether a paid job is open."
+          : look === "stoppingEarns" ? "Waiting for the previous version to stop taking new jobs."
           : UPDATE_WAITS_FOR_PAID_JOB);
         await this.#lookAgain(stop.signal);
       }
@@ -6365,7 +6368,7 @@ export class MarketHost {
     if (newer) { this.#set(this.#status, newerWalletMessage(newer)); return; }
     if (this.#network === "mainnet") return; // Its normal startup clears the flag.
     if (!this.#backgroundAllowed("mainnet")) {
-      this.#set(this.#status, "Open Market on mainnet to resume earning after the update.");
+      this.#set(this.#status, "Switch Market to real money to resume earning after the update.");
       return;
     }
     const manager = this.#deps.background?.();
@@ -6401,7 +6404,7 @@ export class MarketHost {
           rmSync(flag, { force: true });
         }
       } finally { secret.fill(0); }
-    } catch { this.#set(this.#status, "Open Market on mainnet to resume earning after the update."); }
+    } catch { this.#set(this.#status, "Switch Market to real money to resume earning after the update."); }
   }
 
   async resumeAfterUpdate(replacement = false): Promise<void> {

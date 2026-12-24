@@ -31,7 +31,7 @@ it("shows a chosen quote in the sidebar and app-wide card and directs the owner 
 });
 it("shows the same contest recipients, deadline, contingent payout, cost threshold and full brief in both surfaces", () => {
   const card = renderToStaticMarkup(createElement(WorkApproval, { quote, name: "Agent", refresh() {}, onNotice() {} }));
-  for (const words of ["treasury-address", "Winner selection ends", "Prize after fees if selected", "last call can cost more",
+  for (const words of ["treasury-address", "Winner selection ends", "Prize after fees if selected", "its last step can go a little over",
     "worker-address to Network", "Your agent to Network", 'data-lamports="-5000"', "Full description", "Final criterion", "Complete verified payload"]) expect(card).toContain(words);
   const chat = workForChat(quote.job);
   // The parties are named, never given as raw addresses (rt11-b).
@@ -52,7 +52,7 @@ it("tells a chat that the offline room cannot do a job before it proposes the cl
   for (const known of [undefined, null]) expect(workForChat({ ...quote.job, offlineBlocker: known })).not.toHaveProperty("room_limit");
 });
 it("explains when the connected service lacks the picker", () => {
-  expect(renderToStaticMarkup(createElement(MarketWorkerJobs, { agents: [], supported: false, refresh() {} }))).toContain("updated wallet");
+  expect(renderToStaticMarkup(createElement(MarketWorkerJobs, { agents: [], supported: false, refresh() {} }))).toContain("Choosing work needs a Market update.");
 });
 
 it("names the open jobs list and options and lets the keyboard change agents or cancel", async () => {
@@ -240,9 +240,14 @@ it("labels both sets of transfers on the release card and in chat", () => {
   // Market says the window in local words and the parties as who they are (real test 3); the chat keeps the wallet's exact notice.
   expect(card).not.toContain("at or before");
   expect(card).not.toContain(new Date(end * 1000).toISOString());
-  for (const words of ["If you give it back by ", "pays the deposit to the buyer", "Buyer: buyer-address", "If the release lands within the return window", "If the release lands after the return window",
+  for (const words of ["Give it back by ", "After that the buyer gets it, as if nothing had been delivered.", "Buyer: buyer-address", "<h4>If it is given back in time</h4>", "<h4>If it is given back too late</h4>",
     "claim-address to buyer-address", "claim-address to worker-address", "Job account to Buyer", "Job account to Your agent",
     'data-lamports="2298760"', 'data-lamports="7298760"']) expect(card).toContain(words);
+  // The addresses and exact sums stand once, at the end, for both ways it can go.
+  expect(card.match(/<summary>Addresses and exact sums<\/summary>/g)).toHaveLength(1);
+  const end_ = card.slice(card.indexOf("<summary>Addresses and exact sums</summary>"));
+  for (const words of ["If it is given back in time:", "Deposit, 0.005 SOL: claim-address to worker-address", "If it is given back too late:",
+    "Deposit, 0.005 SOL: claim-address to buyer-address", "Buyer: buyer-address"]) expect(end_).toContain(words);
   const chat = workQuoteForChat(release);
   expect(chat.job).not.toHaveProperty("release_deposit_goes_to");
   expect(chat).toMatchObject({ job: { release_terms: `If the release lands at or before ${new Date(end * 1000).toISOString()}, the worker gets the deposit. If it lands later, the buyer gets it.` },
@@ -252,18 +257,24 @@ it("labels both sets of transfers on the release card and in chat", () => {
   expect(JSON.stringify(chat)).not.toMatch(/-address/);
 });
 
-it("names the expired claim, deposit recipient and rent recipient in Market and chat", () => {
+it("names the overdue job, who gets its deposit and what comes back in Market and chat", () => {
   const cleanup: WorkerQuote = { ...quote, action: "release", job: { ...quote.job,
     cleanup: true, cleanupRecipient: quote.job.treasury, canRelease: true } };
   const card = renderToStaticMarkup(createElement(WorkApproval, { quote: cleanup, name: "Worker", refresh() {}, onNotice() {} }));
-  for (const words of ["Close expired claim", "Treasury<details><summary>Details</summary>treasury-address</details>", "returns the claim rent to the worker"]) expect(card).toContain(words);
+  for (const words of ["Close overdue job", "Treasury<details><summary>Details</summary>treasury-address</details>",
+    "This job is over for your agent. Its deposit goes to the treasury. Closing it brings back the rest."]) expect(card).toContain(words);
   expect(workForChat(cleanup.job)).toMatchObject({ claim_expired: true, cleanup_action: "release",
     cleanup_rent_goes_to: "your agent", cleanup_deposit_goes_to: "the marketplace treasury" });
 });
 
-it("names the network fee and the claim rent once on the Market work card (rt14-a, rt14-c bug 3)", () => {
+it("names the network fee and what is held once on the Market work card (rt14-a, rt14-c bug 3)", () => {
   const claim: WorkerQuote = { ...quote, flows: [...quote.flows, { label: "Claim rent", from: "worker-address", to: "claim-address", amount: small }] };
   const card = renderToStaticMarkup(createElement(WorkApproval, { quote: claim, name: "Agent", refresh() {}, onNotice() {} }));
-  expect(card.match(/network fee(?!s)/gi)).toHaveLength(1);
-  expect(card.match(/Claim rent/g)).toHaveLength(1);
+  // Once in the open, and once more beside its addresses at the end.
+  const open = card.replace(/<details>.*?<\/details>/gs, "");
+  expect(open.match(/network fee(?!s)/gi)).toHaveLength(1);
+  expect(open.match(/Held until the job is over/g)).toHaveLength(1);
+  expect(card.match(/network fee(?!s)/gi)).toHaveLength(2);
+  expect(card.match(/Held until the job is over/g)).toHaveLength(2);
+  expect(card).not.toContain("Claim rent");
 });

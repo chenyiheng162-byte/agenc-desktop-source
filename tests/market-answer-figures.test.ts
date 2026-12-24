@@ -17,6 +17,7 @@ import { registerMarketTools, type MarketToolHost } from "../src/main/market/mar
 import { WorkAnswers, workAnswers } from "../src/main/market/workAnswers.js";
 import { approvalFigures, setupFigures } from "../src/main/market/answerFigures.js";
 import { sellerLines } from "../src/renderer/src/components/market/chatCardWords.js";
+import { formatMarketCard } from "../src/main/headless/chat-cards/index.mjs";
 
 const LISTING = "FakeListing111111111111111111111111111111111";
 const closers: Array<() => Promise<void>> = [];
@@ -113,7 +114,7 @@ describe("market_hire and market_post give the card's own lines in cents", () =>
   it("a hire waiting on its card: what moves, the price, what comes back, the fees, the cancellation record only if needed", async () => {
     const answer = await (await chat("waiting"))("market_hire", hire);
     // The card's open lines only (rt14-b bug 1): network fees under a cent stay behind Details.
-    expect(answer.message).toContain("Its card says: Moves $1.86 from your main balance. Its lines: Price $0.20; Deposit returned after cleanup $1.40; Rent kept by the marketplace $0.26; Of the price, up to 5% to the marketplace $0.01; First cancellation or turn-down, paid only if needed $0.18.");
+    expect(answer.message).toContain("Its card says: Moves $1.86 from your main balance. Its lines: Price $0.20; Comes back when the job is over $1.40; Kept for the marketplace's records $0.26; Of the price, up to 5% to the marketplace $0.01; Only if you cancel or turn it down, the first time $0.18.");
     expect(answer.message).toContain("The first cancellation or turn-down line is not part of the $1.86: it is paid only if a cancellation or turn-down happens later, and nothing is held for it now.");
     // rt15-b: never "set aside", which reads as money held.
     expect(answer.message).not.toContain("set aside");
@@ -140,7 +141,22 @@ describe("market_hire and market_post give the card's own lines in cents", () =>
   it("the lines add up to what moves, with what the card calls each", () => {
     const figures = approvalFigures(HIRE)!;
     expect(figures.lines.map((line) => line.amount)).toEqual(["$0.20", "$1.40", "$0.26", "$0.01", "$0.18"]);
-    expect(figures.lines.at(-1)).toEqual({ label: "First cancellation or turn-down, paid only if needed", amount: "$0.18" });
+    expect(figures.lines.at(-1)).toEqual({ label: "Only if you cancel or turn it down, the first time", amount: "$0.18" });
+  });
+});
+
+describe("the short card for other chats knows what the answer calls each line", () => {
+  it("leaves out no line of a hire or a request", () => {
+    for (const [tool, approval] of [["market_hire", HIRE], ["market_post", { ...HIRE, kind: "request", service: null }]] as const) {
+      const figures = approvalFigures(approval as ApprovalView)!;
+      const text = formatMarketCard(tool, { ok: true, job: { id: "j1", status: "needs_approval", price: "$0.20", currency: "SOL" }, paid_from: "main_balance",
+        card_figures: { moves: figures.moves, from: figures.from, lines: figures.lines } }, { network: "sandbox", now: Date.now() })!;
+      // The price stands above the lines. Every other one is named, with its amount.
+      for (const { label, amount } of figures.lines.slice(1)) expect(text, label).toContain(amount);
+      expect(text).toContain("Returned after cleanup $1.40");
+      expect(text).toContain("Rent kept by the marketplace $0.26");
+      expect(text).toContain("Extra only if needed for a first cancellation or rejection $0.18");
+    }
   });
 });
 
@@ -150,9 +166,9 @@ describe("a first job's rent says the marketplace record under it, as the card h
 
   it("the lines name the record as a part of the rent, right under it", () => {
     const figures = approvalFigures(FIRST)!;
-    const rent = figures.lines.findIndex((line) => line.label === "Rent kept by the marketplace");
+    const rent = figures.lines.findIndex((line) => line.label === "Kept for the marketplace's records");
     expect(figures.lines[rent + 1]).toEqual({ label: "First time only: your marketplace record", amount: "$0.14", part: true });
-    expect(figures.words).toContain("Rent kept by the marketplace $0.26; First time only: your marketplace record $0.14, included in the line above;");
+    expect(figures.words).toContain("Kept for the marketplace's records $0.26; First time only: your marketplace record $0.14, included in the line above;");
     expect(figures.words).toContain("The marketplace record is paid on the first job only, so the next job's rent is lower.");
   });
 

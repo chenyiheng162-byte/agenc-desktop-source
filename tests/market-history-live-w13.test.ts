@@ -50,12 +50,12 @@ beforeAll(async () => {
         state.reads++;
         return { ok: true, result: { query: {}, next: null, rows: state.rows.slice(), gaps: [], catchingUp: state.catchingUp } };
       };
-      const shown = () => document.querySelector('section[aria-label="Wallet history"]')?.innerText.replace(/\\s+/g, " ") ?? "";
+      const shown = () => document.querySelector('section[aria-label="Money history"]')?.innerText.replace(/\\s+/g, " ") ?? "";
       const root = createRoot(document.getElementById("root"));
       // Read again every 2 s here (the page waits 6 s at most); the app's own pace is 10 s since 0.1.20 D4.
       const render = seen => flushSync(() => root.render(<AccountHistory rate={100} network="sandbox" refresh={() => {}} seen={seen} behindEveryMs={2000} />));
       render("home-1");
-      [...document.querySelectorAll("button")].find(b => b.textContent === "Read wallet history").click();
+      [...document.querySelectorAll("button")].find(b => b.textContent === "Read money history").click();
       await wait(() => shown().includes("Deposit"));
       const opened = shown();
       // The wallet catches up on its own: the open history reads again and drops the notice.
@@ -82,7 +82,7 @@ beforeAll(async () => {
       };
       const root2 = createRoot(document.getElementById("root"));
       flushSync(() => root2.render(<AccountHistory rate={100} network="sandbox" refresh={() => {}} seen="home-1" behindEveryMs={40} behindReads={3} />));
-      [...document.querySelectorAll("button")].find(b => b.textContent === "Read wallet history").click();
+      [...document.querySelectorAll("button")].find(b => b.textContent === "Read money history").click();
       await wait(() => shown().includes("catching up"));
       await new Promise(r => setTimeout(r, 800));
       const stuckReads = stuck.reads;

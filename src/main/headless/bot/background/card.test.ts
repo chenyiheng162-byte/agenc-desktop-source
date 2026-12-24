@@ -66,7 +66,7 @@ describe.skipIf(worldMissing)("money that a person taps for", () => {
     card.tap("accept");
     const next = await tap(chat, "accept");
     // The person who has just tapped sees that this is another question.
-    expect(next.text).toMatch(/^This changed since the question, so nothing was sent\.\nSend 42\.00 USDC out/);
+    expect(next.text).toMatch(/^This changed since the question, so nothing was sent\. It costs at most 42\.00 USDC and 0\.0022 SOL now, and it was at most 2\.00 USDC and 0\.0022 SOL\.\nSend 42\.00 USDC out/);
     expect(wordsOf(await answered)).toContain("42.00 USDC went out to ");
     expect(await gone()).toBe(42_000_000n);
   });

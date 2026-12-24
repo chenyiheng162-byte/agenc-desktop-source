@@ -34,11 +34,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   }
 });
 `);
-const child = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--headless", "--no-sandbox",
+const child = spawn(join(repo, "node_modules/electron/dist/electron"), [repo, "--no-sandbox", "--ozone-platform=headless", "--ozone-override-screen-size=1600,1200",
   "--remote-debugging-port=0", "--window-size=1550,950", `--user-data-dir=${profile}`], {
   env: { HOME: root, USER: process.env.USER, PATH: bin + ":/usr/bin:/bin", LANG: "C.UTF-8", SHELL: "/bin/bash",
     AGENC_HOME: join(root, "core"), AGENC_BIN: core, AGENC_DESKTOP_OUTSIDE_AGENTS: "1", AGENC_DESKTOP_TIMELINE: "1",
-    ELECTRON_DISABLE_SANDBOX: "1", ELECTRON_OZONE_PLATFORM_HINT: "headless" }, stdio: "ignore",
+    ELECTRON_DISABLE_SANDBOX: "1" }, stdio: "ignore",
 });
 let cdp;
 try {

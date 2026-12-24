@@ -112,10 +112,26 @@ export function keepPost(scope: string, shown: SavedPosts) {
     if (!held) throw new ListError(STALE);
     const row = list.rows.find(item => item.revision === held.revision);
     const draft = row && { revision: row.revision, fields: row.fields, at: row.at };
-    (book.checks ??= []).push({ id: held.id, jobId: held.jobId, slot: "post", draft });
+    (book.checks ??= []).push({ id: held.id, jobId: held.jobId, slot: "post", at: Date.now(), draft });
     list.rows = list.rows.filter(item => item !== row);
     delete list.pending;
   }));
+}
+
+/**
+ * Posted requests leave the list, their jobs are in Jobs. Only the wallet's own answer marked them as posted. Every other
+ * row stays, the unconfirmed one too, and a list that some window is posting is left alone.
+ */
+export function takePosted(scope: string) {
+  return exclusive(scope, async () => {
+    let posted = 0;
+    const { list } = await update(scope, undefined, (_book, saved) => {
+      const left = saved.rows.filter(row => !row.posted);
+      posted = saved.rows.length - left.length;
+      saved.rows = left;
+    });
+    return { list, posted };
+  });
 }
 
 function matches(purchase: Purchase, row: PreparedPost | undefined, job: JobView | undefined): job is JobView {
@@ -156,7 +172,7 @@ export function checkPost(scope: string, shown: SavedPosts) {
         }
       } else if ((result.status === "expired" || result.status === "declined") &&
           result.job.status === "declined" && !result.job.publicationVerified) {
-        if (row) row.problem = "The wallet did not approve this request.";
+        if (row) row.problem = "This request was not approved.";
       } else throw new ListError(UNCERTAIN);
       delete list.pending;
     });
@@ -170,7 +186,7 @@ function refusal(error: unknown) {
   if (!(error instanceof MarketError)) return;
   if (error.code === "NOT_ENOUGH_MONEY") return "The balance is too low.";
   if (error.code === "PRICE_CHANGED") return "The price changed. Check the list again.";
-  if (error.code === "NOT_AVAILABLE") return "The wallet cannot post this request now.";
+  if (error.code === "NOT_AVAILABLE") return "Market cannot post this request now.";
 }
 
 function quoteProblem(error: unknown) {
@@ -179,7 +195,38 @@ function quoteProblem(error: unknown) {
   return BAD_QUOTE;
 }
 
-async function prepare(scope: string, rows: PreparedPost[], current: () => boolean, ids: Set<string>, jobs: Set<string>) {
+function temporaryQuoteFailure(error: unknown) {
+  return error instanceof MarketError && error.retryable !== false && (error.code === "NETWORK" || error.code === "BUSY");
+}
+
+// The wallet reports a refused read and the reads it holds back during its
+// pause as NETWORK. Retry only the same read with the same idempotency key.
+// Share one minute of waits across both passes, including a first-record refresh.
+function batchQuoteReader(current: () => boolean, status: (text: string) => void) {
+  let remaining = 60_000;
+  return async (row: PreparedPost, position: number, count: number) => {
+    const params = { ...postParams(row.fields), idempotencyKey: crypto.randomUUID() };
+    for (let delay = 15_000; ; delay *= 2) {
+      try {
+        return await marketCall("wallet.quotePost", params);
+      } catch (error) {
+        if (!temporaryQuoteFailure(error) || delay > 30_000 || delay > remaining) throw error;
+        if (!current()) throw new ListError(STOPPED);
+        status(`Market is busy or offline. Retrying quote ${position} of ${count} in ${delay / 1000} seconds.`);
+        const started = Date.now();
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const elapsed = Date.now() - started;
+        if (!current() || elapsed < 0 || elapsed > remaining) throw new ListError(STOPPED);
+        remaining -= Math.max(delay, elapsed);
+        if (params.deadline !== undefined && params.deadline * 1000 <= Date.now()) throw new Error(DEADLINE_PASSED);
+        status("Checking prices and balance.");
+      }
+    }
+  };
+}
+
+async function prepare(scope: string, rows: PreparedPost[], current: () => boolean, ids: Set<string>, jobs: Set<string>,
+  readQuote: ReturnType<typeof batchQuoteReader>) {
   const quotes = new Map<string, ApprovalView>();
   const next: PreparedPost[] = [];
   let problem = "";
@@ -187,7 +234,7 @@ async function prepare(scope: string, rows: PreparedPost[], current: () => boole
     if (row.posted) { next.push(row); continue; }
     if (!current()) throw new ListError(STOPPED);
     try {
-      const { approval } = await marketCall("wallet.quotePost", { ...postParams(row.fields), idempotencyKey: crypto.randomUUID() });
+      const { approval } = await readQuote(row, next.length + 1, rows.length);
       if (!approval || ids.has(approval.id) || jobs.has(approval.jobId)) throw new Error(BAD_QUOTE);
       const cost = checkedCost(row.fields, approval);
       const higher = costsMore(cost, row.cost);
@@ -198,6 +245,12 @@ async function prepare(scope: string, rows: PreparedPost[], current: () => boole
       const last = { id: approval.id, jobId: approval.jobId };
       next.push({ ...row, cost, last, problem: higher ? "Check the new price." : undefined });
     } catch (error) {
+      if (error instanceof ListError) throw error;
+      if (temporaryQuoteFailure(error)) {
+        const problem = `Market could not get a quote for request ${next.length + 1}. Check your connection and try again later.`;
+        next.push({ ...row, problem: "Market is busy or offline." });
+        return { next: next.concat(rows.slice(next.length)), quotes, problem };
+      }
       next.push({ ...row, problem: quoteProblem(error) });
       problem = "Check the requests marked above.";
     }
@@ -213,7 +266,8 @@ async function prepare(scope: string, rows: PreparedPost[], current: () => boole
 
 type Progress = (list: SavedPosts, posting?: string) => void;
 
-export function postAll(scope: string, shown: SavedPosts, current: () => boolean, progress: Progress) {
+export function postAll(scope: string, shown: SavedPosts, current: () => boolean, progress: Progress,
+  status: (text: string) => void) {
   return exclusive(scope, async () => {
     if (shown.pending || !shown.rows.some(row => !row.posted)) throw new ListError(UNCERTAIN);
     const available = (book: PurchaseBook) => {
@@ -223,7 +277,8 @@ export function postAll(scope: string, shown: SavedPosts, current: () => boolean
     const ids = new Set(shown.rows.map(row => row.last.id));
     const jobs = new Set(shown.rows.map(row => row.last.jobId));
     let expected = shown;
-    const check = () => prepare(scope, expected.rows, current, ids, jobs);
+    const readQuote = batchQuoteReader(current, status);
+    const check = () => prepare(scope, expected.rows, current, ids, jobs, readQuote);
     const stop = async (rows: PreparedPost[], problem: string) => {
       const saved = await update(scope, expected, (_book, list) => { list.rows = rows; });
       progress(saved.list);
@@ -299,6 +354,6 @@ export function postAll(scope: string, shown: SavedPosts, current: () => boolean
       }
       first = false;
     }
-    return "All requests posted.";
+    return ""; // How many are posted stands above Hire, with the way to Jobs.
   });
 }

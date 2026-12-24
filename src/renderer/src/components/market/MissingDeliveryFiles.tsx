@@ -21,7 +21,7 @@ export function MissingDeliveryFiles({ acceptance, files, checked }: {
   checked: CheckedDeliveryFiles | undefined;
 }) {
   if (checked?.fileCheckUnavailable) return <p className="market-warn" role="status">
-    {checked.verifiedFiles?.length ? `The wallet verified ${checked.verifiedFiles.join(", ")} earlier. ` : ""}
+    {checked.verifiedFiles?.length ? `Market verified ${checked.verifiedFiles.join(", ")} earlier. ` : ""}
     The store could not verify the entry or its files. Check again when it responds.
   </p>;
   const missing = checked?.missingRequiredFiles ?? missingFromDelivery(acceptance, files);

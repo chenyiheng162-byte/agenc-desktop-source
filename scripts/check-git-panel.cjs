@@ -2,8 +2,8 @@
 // the browser preview's mock (devMockGitPanel.ts). No git, Core or network.
 // Captures the panel in light, dark and glass, the welcome screen's
 // "new worktree" switch, and proves that with the switch off neither shows.
-//   ELECTRON_DISABLE_SANDBOX=1 ELECTRON_OZONE_PLATFORM_HINT=headless \
-//   GIT_PANEL_CAPTURES=<folder> npx electron scripts/check-git-panel.cjs
+//   GIT_PANEL_CAPTURES=<folder> npx electron --no-sandbox \
+//     --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/check-git-panel.cjs
 const { mkdtempSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const { tmpdir } = require('node:os');

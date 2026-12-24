@@ -70,8 +70,8 @@ nice -n 19 npx vite --config vite.timeline-parts.config.ts
 With that preview running, in a second shell:
 
 ```sh
-ELECTRON_DISABLE_SANDBOX=1 ELECTRON_OZONE_PLATFORM_HINT=headless \
-  nice -n 19 npx electron --no-sandbox scripts/check-timeline-parts.cjs
+nice -n 19 npx electron --no-sandbox \
+  --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/check-timeline-parts.cjs
 ```
 
 The preview is `/timeline-parts.html` on port 5199. It does not start Desktop's

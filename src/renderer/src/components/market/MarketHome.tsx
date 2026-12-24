@@ -216,21 +216,23 @@ function BalanceCard({ data, practice, fee, onWantFee, refresh }: {
   const acceptsUsdc = showsUsdc(overview) || overview.capabilities?.includes("usdc-transfers");
   const balance = marketBalanceTotal(main);
   const solBalance = !unread && confirming?.amount === "all" ? marketDollars(overview.main.balance) : null;
+  // Started offline, Market has no dollar rate yet. Then the card says the amount it knows, as it is.
+  const unpriced = balance === null;
   // The full-size line fits through $9,999,999.99. Keep the cents on longer figures, too.
-  const figureStyle = unread ? " market-balance-unread" : balance && balance.length > 13 ? " market-balance-long" : "";
+  const figureStyle = unread ? " market-balance-unread" : (balance ?? exactAmount(main.balance)).length > 13 ? " market-balance-long" : "";
   const figure = (
     <div className="market-balance-main">
       <span className="market-label">Your balance</span>
       <strong className={`market-balance-figure${figureStyle}`}>
-        {balance}
+        {unpriced ? <BalanceAmount amount={main.balance} /> : balance}
       </strong>
-      {(showUsdc || (!unread && main.usdcBalance !== undefined)) && (
+      {(showUsdc || (!unread && !unpriced && main.usdcBalance !== undefined)) && (
         <small className="market-currencies">
-          {!unread && <BalanceAmount amount={main.balance} />}
-          {!unread && showUsdc && " "}
+          {!unread && !unpriced && <BalanceAmount amount={main.balance} />}
+          {!unread && !unpriced && showUsdc && " "}
           {main.usdcBalance
             ? <><BalanceAmount amount={main.usdcBalance} />{frozen(main) && " frozen"}</>
-            : showUsdc && <span className="market-currency-unavailable">{waitsForUsdc(overview, main) ? readingUsdc(overview, true) : UNREAD_USDC}</span>}
+            : showUsdc && <span className="market-currency-unavailable">{waitsForUsdc(overview, main) ? readingUsdc(overview, !unpriced) : UNREAD_USDC}</span>}
         </small>
       )}
       {main.usdcReadAt !== undefined && <small>USDC updated {timeAgo(main.usdcReadAt)}.</small>}
@@ -301,7 +303,7 @@ function BalanceCard({ data, practice, fee, onWantFee, refresh }: {
     },
   ];
   // Only Held in jobs comes with its own estimate when the overview has no SOL rate.
-  const totals = groups.filter(group => priced || !Array.isArray(group.balance))
+  const totals = groups.filter(group => priced || (!Array.isArray(group.balance) && group.balance.usdCents !== null))
     .map(group => ({ label: group.label, value: marketBalanceTotal(group) }))
     .filter(row => row.value !== null);
   for (const { usdcLabel, usdcText } of groups) {
@@ -497,8 +499,8 @@ function BackupCard({ overview, onNotice, refresh }: {
           <span className="market-muted">
             {state === "never"
               ? holdsMoney
-                ? "Your keys are only on this computer. Save a backup to protect your money."
-                : "Save a backup so you can restore this wallet on another computer."
+                ? "Only this computer can open your money. Save a backup, so that it is not lost with the computer."
+                : "Save a backup so you can restore your balance and agents on another computer."
               : state === "stale"
                 ? `An agent was added since your backup on ${dayText(backup.at as number)}. Its money is not in that file.`
                 : `Your last backup is from ${dayText(backup.at as number)}. It covers your balance and every agent.`}
@@ -1324,7 +1326,7 @@ function AgentRow({ data, agent, usedInChats, projects, earning, earningState, k
           {!retired && <div className="market-setting">
             <div>
               <span>Paid jobs</span>
-              <small>{agent.earn.enabled ? earnLine(agent) : "With Earns switched on, this agent does paid jobs for others when you are not using it. Each job runs in its own locked-down folder."}</small>
+              <small>{agent.earn.enabled ? earnLine(agent) : "With Earns switched on, this agent does paid jobs for others when you are not using it."}</small>
               {agent.earn.setAside.usdCents !== null && !isZero(agent.earn.setAside) && (
                 <small>{marketDollars(agent.earn.setAside)} of its money is the marketplace's deposit for taking jobs.</small>
               )}
@@ -1336,9 +1338,9 @@ function AgentRow({ data, agent, usedInChats, projects, earning, earningState, k
               {limited !== null && <small>{limited}</small>}
             </div>
             <div className="market-inline">
-              <span className="market-muted">Minimum for open jobs</span>
+              <span className="market-muted">Take no open job that pays less than</span>
               <DollarInput label="Smallest pay" value={minPay} onChange={setMinPay} disabled={action.busy || agent.earn.enabled} />
-              <small>{data.overview.usdcEnabled && "SOL uses the dollar value. USDC uses the same number in USDC. "}Service hires use the listed price.</small>
+              <small>{data.overview.usdcEnabled && "SOL uses the dollar value. USDC uses the same number in USDC. "}Orders for its own service pay that service&apos;s price.</small>
             </div>
           </div>}
           {!retired && earning !== "off" && <JobExtras agentId={agent.id} disabled={action.busy} />}
@@ -1546,7 +1548,7 @@ export function MarketHome({ data, practice, practiceAvailable, chatAgentId, pro
           seen={`${history.seen}/${data.activity[0]?.id ?? ""}`} />
         <ContestRegistrations refresh={refresh} />
       </>}
-      {continuity && <p className="market-continuity">{continuity.background ? "Market can serve paired chats after this window closes." : "Keep the app open to serve paired chats."}</p>}
+      {continuity && <p className="market-continuity">{continuity.background ? "Other programs can use Market after this window closes." : "Keep AgenC open while other programs use Market."}</p>}
       <Activity activity={data.activity} />
     </>
   );

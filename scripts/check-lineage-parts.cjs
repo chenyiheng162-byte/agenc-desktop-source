@@ -1,7 +1,7 @@
 // pw-lineage parts in light, dark and glass, without Desktop main, a daemon or a model call.
 // Start: npx vite --config vite.timeline-parts.config.ts
-// Run: ELECTRON_DISABLE_SANDBOX=1 ELECTRON_OZONE_PLATFORM_HINT=headless \
-//      AGENC_LINEAGE_PART_CAPTURES=<dir> npx electron --no-sandbox scripts/check-lineage-parts.cjs
+// Run: AGENC_LINEAGE_PART_CAPTURES=<dir> npx electron --no-sandbox \
+//      --ozone-platform=headless --ozone-override-screen-size=1600,1200 scripts/check-lineage-parts.cjs
 const { app, BrowserWindow } = require('electron');
 const { mkdirSync, mkdtempSync } = require('node:fs');
 const { writeFile } = require('node:fs/promises');

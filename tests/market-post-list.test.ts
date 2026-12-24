@@ -1,11 +1,13 @@
 import { act, createElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { USDC_MINT } from "../src/vendor/agenc-wallet/format.js";
 import { DEFAULT_OUTPUT_AGREEMENT, outputAgreementCriterion } from "../src/vendor/agenc-wallet/job-exchange.js";
 import type { MethodParams } from "../src/vendor/agenc-wallet/protocol.js";
 import type { ApprovalView, Money } from "../src/vendor/agenc-wallet/types.js";
+import { deadlineToLocal } from "../src/renderer/src/components/market/localDeadline.js";
+import { whenWords } from "../src/renderer/src/components/market/plainWords.js";
 import { installDraftDB } from "./helpers/market-draft-db.js";
-import { installMiniDom, MiniEvent, type MiniElement } from "./helpers/mini-dom.js";
+import { installMiniDom, MiniElement, MiniEvent } from "./helpers/mini-dom.js";
 
 const scope = "sandbox:buyer";
 const day = 86_400_000;
@@ -47,6 +49,7 @@ function fakeWallet() {
       main: { address: "buyer", balanceKnown: true, balance: sol(1_000_000_000n), usdcBalance: usdc("20000000"), usdcFrozen: false } },
     change: (_q: ApprovalView) => {},
     beforeQuote: async () => {},
+    quoteError: (_p: MethodParams<"wallet.quotePost">): string | undefined => undefined,
     beforeAnswer: async (_id: string): Promise<string | undefined> => undefined,
   };
   const call = vi.fn(async (method: string, params: Record<string, unknown>) => {
@@ -59,6 +62,8 @@ function fakeWallet() {
       quotes.push(p);
       const id = "purchase-" + quotes.length;
       await wallet.beforeQuote();
+      const fault = wallet.quoteError(p);
+      if (fault) return error(fault);
       const price = "units" in p.reward ? usdc(p.reward.units) : sol(BigInt((p.reward as { usdCents: number }).usdCents) * 100_000n);
       const total = sol((price.mint ? 0n : BigInt(price.lamports)) + 9_050_000n);
       const q: ApprovalView = {
@@ -115,13 +120,14 @@ async function setup() {
   dom.window.agenc = { marketCall: fake.call, timeline: false, marketPrivateProcessing: async () => "Local" };
   const { MarketHire } = await import("../src/renderer/src/components/market/MarketHire.js");
   const { createRoot } = await import("react-dom/client");
+  const jobs = vi.fn();
   async function view() {
     const box = dom.document.body.appendChild(create("div"));
     const root = createRoot(box as unknown as Element);
     stop.push(() => root.unmount());
     const render = async (walletScope = scope, shown = true) => {
       await act(async () => root.render(createElement(MarketHire, {
-        key: walletScope, walletScope, shown, offline: fake.balance.offline, rpcBusy: fake.wallet.balance.rpcBusy, usdcEnabled: fake.wallet.balance.usdcEnabled, onHired: vi.fn(), refresh() {}, postCost: null,
+        key: walletScope, walletScope, shown, offline: fake.balance.offline, rpcBusy: fake.wallet.balance.rpcBusy, usdcEnabled: fake.wallet.balance.usdcEnabled, onHired: vi.fn(), onJobs: jobs, refresh() {}, postCost: null,
         agents: [], chatAgentId: null,
         search: { services: [], query: "", filters: {}, fee: null, error: null, hold() {}, readAt: null, total: 0, nextOffset: 0,
           loading: false, loadingMore: false, pending: false, recordsUnavailable: false, setFilters() {}, setQuery() {}, reload() {}, more() {}, refreshShown() {}, refreshNow() {}, attend() {} },
@@ -136,6 +142,8 @@ async function setup() {
     const field = (label: string) => box.querySelector('[aria-label="' + label + '"]')!;
     const brief = () => box.querySelector(".market-post")!.querySelector("textarea")!;
     const list = () => field("Ready to post");
+    /** The line about what left the list, null without one. */
+    const posted = () => box.querySelectorAll("p").find(node => /^\d+ requests? (?:is|are) posted\./.test(node.textContent))?.textContent ?? null;
     const start = async () => {
       if (!box.querySelector(".market-post")) await click(button("Post a request"));
     };
@@ -152,9 +160,9 @@ async function setup() {
       expect(list()?.textContent).toContain(args[0].trim());
     };
     await render();
-    return { box, button, field, brief, list, add, fill, start, render, leave };
+    return { box, button, field, brief, list, posted, add, fill, start, render, leave };
   }
-  return { ...fake, dom, view, ...await view() };
+  return { ...fake, dom, view, jobs, ...await view() };
 }
 
 it("moves just the quoted draft, restores every setting on Edit and removes without posting", async () => {
@@ -198,14 +206,54 @@ it("moves just the quoted draft, restores every setting on Edit and removes with
   expect(f.decisions).toEqual([]);
 });
 
+it("gives the next request's text the focus after Add to list, when the form is free again", async () => {
+  const f = await setup();
+  await f.fill("Build a map");
+  // A browser gives a lock a moment later, and React draws in between.
+  const request = navigator.locks.request.bind(navigator.locks) as (...args: unknown[]) => Promise<unknown>;
+  const locks = { request: async (...args: unknown[]) => { await new Promise(done => setTimeout(done, 20)); return request(...args); } };
+  vi.stubGlobal("navigator", { locks });
+  const free: boolean[] = [];
+  const focus = vi.spyOn(MiniElement.prototype, "focus").mockImplementation(function (this: MiniElement) {
+    if (this.localName === "textarea") free.push(this.closest("[inert]") === null);
+  });
+  await click(f.button("Add to list"));
+  await tick();
+  expect(f.list().textContent).toContain("Build a map");
+  expect(free).toEqual([true]);
+  focus.mockRestore();
+});
+
+it("lists a deadline on the person's clock and keeps and sends the same second as before", async () => {
+  const zone = process.env.TZ;
+  try {
+    for (const name of ["America/New_York", "Asia/Kolkata"]) {
+      process.env.TZ = name;
+      const f = await setup();
+      await f.fill("Build a map " + name);
+      const due = new Date(Math.floor(Date.now() / 60_000) * 60_000 + 3 * day);
+      const kept = due.toISOString().slice(0, 16);
+      await enter(f.box.querySelector('[step="1"]')!, deadlineToLocal(kept));
+      await tick();
+      expect(f.quotes.at(-1)).toMatchObject({ deadline: due.getTime() / 1000 });
+      await click(f.button("Add to list"));
+      expect(f.list().textContent).toContain(`by ${whenWords(due.getTime())}`);
+      expect(f.list().textContent).not.toContain("UTC");
+      expect(disk.books.get(scope)?.posts?.rows.at(-1)?.fields.date).toBe(kept);
+      await click(f.button("Remove"));
+      await f.leave();
+    }
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});
+
 it("keeps contests and unstaged or staged private files out of the list", async () => {
   const f = await setup();
   await f.fill("A contest", "2", false);
-  await enter(f.field("Posting type"), "2");
+  await enter(f.field("Who is paid"), "2");
   expect(f.button("Add to list").hasAttribute("disabled")).toBe(true);
   expect(f.button("Add to list").getAttribute("aria-describedby")).toBeTruthy();
   expect(f.box.textContent).toMatch(/contest.*(list|one at a time|separately)/i);
-  await enter(f.field("Posting type"), "1");
+  await enter(f.field("Who is paid"), "1");
   await tick();
   const picker = f.field("Add private files");
   Object.assign(picker, { files: [new File(["private bytes"], "secret.csv")] });
@@ -290,9 +338,12 @@ it("quotes all entries first, displays exact mixed totals and posts in order wit
   await act(async () => hold.resolve());
   expect(f.decisions).toEqual(["purchase-4", "purchase-5", "purchase-6"]);
   expect(f.committed).toEqual([true, true, true]);
-  expect(f.list().textContent.match(/Posted/g)?.length).toBeGreaterThanOrEqual(3);
+  expect(f.list()).toBeNull();
+  expect(f.posted()).toBe("3 requests are posted. See Jobs Close");
+  expect(disk.books.get(scope)?.posts).toBeUndefined();
   await f.leave();
   await f.render();
+  expect(f.posted()).toBeNull();
   expect(f.box.textContent).not.toContain("Post all");
   expect(f.decisions).toHaveLength(3);
 });
@@ -405,11 +456,110 @@ it("names an elapsed delivery deadline and lets the person edit the row", async 
   expect(f.brief().value).toBe("Soon");
 });
 
-it("shows which request could not get a fresh quote and sends nothing", async () => {
+// A refused RPC read and the following reads during the wallet's pause all
+// come back as NETWORK. The panel cannot tell a 429 from a held-back read.
+it.each([[30, 15], [27, 14]])("waits at a busy quote in a list of %i and posts each request once", async (count, blocked) => {
+  const f = await setup();
+  f.balance.main.usdcBalance = usdc("40000000");
+  for (let i = 1; i <= count; i++) await f.add("Request " + i);
+  const start = f.quotes.length;
+  let resume = 0;
+  f.wallet.quoteError = p => {
+    if (!resume && p.request === "Request " + blocked) resume = Date.now() + 15_000;
+    return Date.now() < resume ? "NETWORK" : undefined;
+  };
+  await click(f.button("Post all " + count));
+  await tick(14_999);
+  expect(f.decisions).toEqual([]);
+  expect(f.quotes).toHaveLength(start + blocked);
+  expect(f.list().textContent).toMatch(/busy/i);
+  await tick(1);
+  expect(f.quotes).toHaveLength(start + count + 1);
+  expect(f.quotes[start + blocked]).toEqual(f.quotes[start + blocked - 1]);
+  expect(new Set(f.quotes.slice(start).map(q => q.idempotencyKey)).size).toBe(count);
+  expect(f.decisions).toHaveLength(count);
+  expect(f.funded.size).toBe(count);
+  expect(f.committed.every(Boolean)).toBe(true);
+});
+
+it("stops at a persistent busy quote without checking later rows or retrying a payment", async () => {
+  const f = await setup();
+  for (const name of ["First", "Busy", "Later"]) await f.add(name);
+  f.wallet.quoteError = p => p.request === "Busy" ? "BUSY" : undefined;
+  await click(f.button("Post all 3"));
+  await tick(15_000);
+  expect(f.list().textContent).toContain("Retrying quote 2 of 3 in 30 seconds");
+  await tick(30_000);
+  expect(f.quotes.slice(3).map(p => p.request)).toEqual(["First", "Busy", "Busy", "Busy"]);
+  expect(new Set(f.quotes.slice(4).map(p => p.idempotencyKey)).size).toBe(1);
+  expect(f.decisions).toEqual([]);
+  expect(f.list().textContent).toContain("could not get a quote for request 2");
+  expect(f.list().textContent.match(/Not posted/g)).toHaveLength(1);
+  expect(disk.books.get(scope)?.posts?.pending).toBeUndefined();
+  f.wallet.quoteError = () => undefined;
+  await click(f.button("Post all 3"));
+  expect(f.decisions).toHaveLength(3);
+  const repeated = f.quotes.filter(p => p.request === "Busy");
+  expect(repeated.at(-1)!.idempotencyKey).not.toBe(repeated.at(-2)!.idempotencyKey);
+});
+
+it.each(["tab changed", "price rose", "quote expired", "computer slept"])("does not spend after a pause if the %s", async reason => {
+  const f = await setup();
+  await f.add("First");
+  await f.add("Second");
+  let paused = false;
+  f.wallet.quoteError = p => {
+    if (paused || p.request !== "Second") return;
+    paused = true;
+    return "NETWORK";
+  };
+  f.wallet.change = q => {
+    if (reason === "price rose" && q.request === "Second") q.total = sol(9_050_001n);
+    if (reason === "quote expired" && q.request === "First") q.expiresAt = Date.now() + 10_000;
+  };
+  await click(f.button("Post all 2"));
+  if (reason === "computer slept") vi.setSystemTime(Date.now() + 60 * 60_000);
+  if (reason === "tab changed") {
+    await f.render(scope, false);
+    await f.render();
+  }
+  await tick(15_000);
+  expect(f.decisions).toEqual([]);
+  expect(disk.books.get(scope)?.posts?.pending).toBeUndefined();
+  if (reason === "tab changed" || reason === "computer slept") expect(f.quotes).toHaveLength(4);
+  if (reason === "price rose") expect(f.list().textContent).toContain("The price changed");
+  if (reason === "quote expired") expect(f.list().textContent).toMatch(/expired/i);
+});
+
+it("shares the pause budget across the first-record refresh without repeating the first decision", async () => {
+  const f = await setup();
+  for (const name of ["First", "Second", "Third"]) await f.add(name);
+  f.wallet.change = q => {
+    q.expiresAt = Date.now() + 30 * 60_000;
+    if (!f.funded.size) q.firstRecordRent = sol(90_000n);
+  };
+  let first = 0;
+  f.wallet.quoteError = p => {
+    if (p.request === "First" && first++ < 2) return "NETWORK";
+    if (f.funded.size && p.request === "Second") return "NETWORK";
+  };
+  await click(f.button("Post all 3"));
+  await tick(45_000);
+  expect(f.decisions).toEqual(["purchase-6"]);
+  expect(f.list().textContent).toContain("Retrying quote 2 of 3");
+  await tick(15_000);
+  expect(f.decisions).toEqual(["purchase-6"]);
+  expect(f.quotes.slice(8).map(p => p.request)).toEqual(["Second", "Second"]);
+  expect(f.quotes[8]).toEqual(f.quotes[9]);
+  expect(f.list().textContent).toContain("could not get a quote for request 2");
+  expect(f.button("Post all 2").hasAttribute("disabled")).toBe(false);
+});
+
+it("shows a non-retryable quote failure and sends nothing", async () => {
   const f = await setup();
   await f.add("No quote");
   await f.add("Also waiting");
-  f.call.mockResolvedValueOnce({ ok: false, error: { code: "NETWORK", message: "No connection" } });
+  f.call.mockResolvedValueOnce({ ok: false, error: { code: "NETWORK", message: "No connection", retryable: false } });
   await click(f.button("Post all 2"));
   expect(f.decisions).toEqual([]);
   expect(f.list().querySelector("li")!.textContent).toMatch(/could not get a quote/i);
@@ -422,7 +572,8 @@ it.each(["NETWORK", "unknown", "different", "unverified", "wrong amount", "NOT_E
   f.wallet.beforeAnswer = async id => id === "purchase-5" ? fault : undefined;
   await click(f.button("Post all 3"));
   expect(f.decisions).toEqual(["purchase-4", "purchase-5"]);
-  expect(f.list().textContent).toContain("Posted");
+  expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+  expect(f.list().querySelectorAll("strong").map(title => title.textContent)).toEqual(["B", "C"]);
   expect(f.list().textContent).toMatch(/Not posted|not confirmed/i);
   expect(f.list().textContent).toContain("Waiting");
   await f.leave();
@@ -551,10 +702,12 @@ it("updates both windows and blocks a result check while the other window is pos
   expect(f.list().textContent).toContain("Another window");
   await act(async () => wait.resolve());
   expect(f.decisions).toEqual(["purchase-2"]);
-  expect(f.list().textContent).toContain("Posted");
-  expect(f.list().textContent).not.toContain("Another window");
-  await click(f.button("Remove"));
-  expect(other.box.textContent).not.toContain("Synchronize");
+  expect(other.posted()).toBe("1 request is posted. See Jobs Close");
+  expect(f.box.textContent).not.toContain("Another window");
+  for (const window of [f, other]) {
+    expect(window.list()).toBeNull();
+    expect(window.box.textContent).not.toContain("Synchronize");
+  }
 });
 
 it("catches an edit to the settings during a slow quote, even with the same title and amount", async () => {
@@ -602,7 +755,7 @@ it("rechecks the remaining rows after an answer arrives", async () => {
   await click(other.button("Remove", 1));
   await act(async () => wait.resolve());
   expect(f.decisions).toEqual(["purchase-3"]);
-  expect(f.list().textContent).not.toContain("Second");
+  expect(f.box.textContent).not.toContain("Second");
 });
 
 it("does not clear the form or send on a failed commit", async () => {
@@ -636,7 +789,8 @@ it("keeps the ID if the database fails just after a successful decision", async 
   await f.leave();
   await f.render();
   await click(f.button("Check result"));
-  expect(f.list().textContent).toContain("Posted");
+  expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+  expect(f.list()).toBeNull();
   expect(f.decisions).toHaveLength(1);
 });
 
@@ -738,7 +892,7 @@ it("waits for publication with the app's practice wallet and only reads the resu
   expect(f.list().textContent).toMatch(/not confirmed/i);
   await tick(550);
   await click(f.button("Check result"));
-  expect(f.list().textContent).toContain("Posted");
+  expect(f.posted()).toBe("1 request is posted. See Jobs Close");
   expect(f.button("Post all 1").hasAttribute("disabled")).toBe(false);
   expect(call.mock.calls.filter(([name]) => name === "approvals.decide")).toHaveLength(1);
 });
@@ -773,6 +927,28 @@ it("does not start if a later quote expires during the first commit", async () =
   expect(f.list().textContent).toMatch(/expired/i);
 });
 
+it("says before posting what only the first request pays, and no more after it", async () => {
+  const f = await setup();
+  const cheaper = Promise.withResolvers<void>();
+  f.wallet.change = q => {
+    if (!f.funded.size) { q.firstRecordRent = sol(90_000n); return; }
+    for (const part of [q.deposits, q.total!, q.fees, q.retainedRent]) part!.lamports = String(BigInt(part!.lamports) - 90_000n);
+  };
+  await f.add("First");
+  expect(f.list().textContent).toContain("The total includes 0.00009 SOL for your marketplace record. You pay it the first time only.");
+  await f.add("Second", "2.00", false);
+  await f.add("Third");
+  const told = "Each total includes 0.00009 SOL for your marketplace record. Only the first request pays it.";
+  expect(f.list().textContent).toContain(told);
+  f.wallet.beforeAnswer = async id => { if (id !== "purchase-4") await cheaper.promise; return undefined; };
+  await click(f.button("Post all 3"));
+  // The first one is posted, and the prices of the others were asked for once more.
+  expect(f.decisions).toHaveLength(2);
+  expect(f.list().textContent).not.toContain("marketplace record");
+  await act(async () => cheaper.resolve());
+  expect(f.posted()).toBe("3 requests are posted. See Jobs Close");
+});
+
 it("stops on an expired quote part way through and leaves the rest ready", async () => {
   const f = await setup();
   for (const name of ["First", "Second", "Third"]) await f.add(name);
@@ -798,12 +974,16 @@ it.each(["lower", "higher", "wrong request"])("checks the next price after payin
   };
   await f.add("First job");
   await f.add("Second job", "2.00", false);
+  const last = Promise.withResolvers<void>();
+  f.wallet.beforeAnswer = async id => { if (id === "purchase-5") await last.promise; return undefined; };
   await click(f.button("Post all 2"));
   expect(f.decisions).toEqual(next === "lower" ? ["purchase-3", "purchase-5"] : ["purchase-3"]);
-  expect(f.list().textContent).toContain("Posted");
+  expect(f.posted()).toMatch(/^1 request is posted\./);
   if (next === "lower") {
     expect(f.list().textContent).toContain("0.02891 SOL");
-    expect(f.list().textContent).toContain("All requests posted");
+    await act(async () => last.resolve());
+    expect(f.posted()).toBe("2 requests are posted. See Jobs Close");
+    expect(f.list()).toBeNull();
   } else {
     expect(f.list().textContent).toMatch(next === "higher" ? /price changed/i : /does not match/i);
     expect(f.button("Post all 1")).toBeDefined();
@@ -886,7 +1066,8 @@ it("keeps an older wallet's pending approval out of the next press after a SOL s
   expect(disk.books.get(scope)?.posts?.pending?.id).toBe("purchase-2");
   f.funded.add("purchase-2");
   await click(f.button("Check result"));
-  expect(f.list().textContent).toContain("Posted");
+  expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+  expect(f.list()).toBeNull();
   expect(f.decisions).toHaveLength(1);
 });
 
@@ -947,8 +1128,9 @@ it("keeps a refreshed approval out of the list even when the previous ID is expi
   f.call.mockResolvedValueOnce({ ok: true, result: { status: "expired", approval: { id, jobId: job.id },
     job: { ...job, status: "waiting", publicationVerified: true } } });
   await click(f.button("Check result"));
-  expect(f.list().textContent).toContain("Posted");
-  expect(f.list().textContent).not.toContain("Post all");
+  expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+  expect(f.box.textContent).toContain("Posted on a new quote. Check Jobs for the amount.");
+  expect(f.box.textContent).not.toContain("Post all");
   expect(disk.books.get(scope)?.posts?.pending).toBeUndefined();
   expect(f.decisions).toEqual([id]);
 });
@@ -960,4 +1142,118 @@ it("holds an individual post if the quoted main debit names a different payer", 
   await click(f.button("Post"));
   expect(f.decisions).toEqual([]);
   expect(f.box.textContent).toMatch(/payer|buyer|main balance/i);
+});
+
+// About 30 rows that all said "Posted" stood above the services, with Edit and Remove greyed out (0.1.39). A posted request
+// belongs in Jobs.
+describe("requests that are posted", () => {
+  /** A saved list as 0.1.39 left it: `states` in their order, "posted", "waiting" or "held" (the unconfirmed one). */
+  function saved(states: readonly ("posted" | "waiting" | "held")[]) {
+    const rows = states.map((state, index) => ({ revision: "row-" + index, at: Date.now(), fields: { request: "Job " + index, criteria: "", date: "", reviewText: "1", reviewUnit: "86400",
+      reward: "1.00", usdc: true, days: "7", slots: "1", reputation: "0", mask: "1", fileNames: "" },
+      cost: { sol: "9050000", usdc: "1000000", reward: "1000000", back: "8000000" }, last: { id: "quote-" + index, jobId: "job-quote-" + index }, ...(state === "posted" && { posted: true as const }) }));
+    const held = states.indexOf("held");
+    const posts = { rows, ...(held >= 0 && { pending: { id: "quote-" + held, jobId: "job-quote-" + held, revision: "row-" + held } }) };
+    disk.books.set(scope, { drafts: {}, pending: null, posts });
+    return posts;
+  }
+  /** Hire opened for the first time with this list. */
+  async function open(states: Parameters<typeof saved>[0]) {
+    const f = await setup();
+    await f.leave();
+    const posts = saved(states);
+    f.call.mockClear();
+    await f.render();
+    return { ...f, posts, stored: () => disk.books.get(scope)?.posts };
+  }
+  const titles = (f: Awaited<ReturnType<typeof open>>) => f.list()?.querySelectorAll("strong").map(title => title.textContent);
+
+  it("leave the list, however many there are, and one line says so until it is closed", async () => {
+    const f = await open(Array(30).fill("posted"));
+    expect(f.posted()).toBe("30 requests are posted. See Jobs Close");
+    expect(f.list()).toBeNull();
+    expect(f.box.querySelector(".market-post")).toBeNull(); // The form does not open for a list with nothing left to post.
+    expect(f.stored()).toBeUndefined();
+    await click(f.button("See Jobs"));
+    expect(f.jobs).toHaveBeenCalledOnce();
+    await click(f.button("Close"));
+    expect(f.posted()).toBeNull();
+    expect(f.call.mock.calls.filter(([method]) => method !== "overview")).toEqual([]);
+  });
+
+  it("are named until Hire is opened again", async () => {
+    const f = await open(["posted"]);
+    expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+    await f.render(scope, false);
+    await f.render();
+    expect(f.posted()).toBeNull();
+  });
+
+  it("leave every other row as it was, in its place", async () => {
+    const f = await open(["posted", "waiting", "posted", "waiting"]);
+    expect(f.posted()).toBe("2 requests are posted. See Jobs Close");
+    expect(titles(f)).toEqual(["Job 1", "Job 3"]);
+    expect(f.stored()?.rows).toEqual([f.posts.rows[1], f.posts.rows[3]]);
+    expect(f.button("Post all 2 for 2.00 USDC + 0.0181 SOL from your main balance")).toBeDefined();
+    await click(f.button("Edit", 1));
+    expect(f.brief().value).toBe("Job 3");
+    expect(titles(f)).toEqual(["Job 1"]);
+    expect(f.decisions).toEqual([]);
+  });
+
+  it("leave the unconfirmed one where it is, and it is asked about with the same key only", async () => {
+    const f = await open(["posted", "held", "posted", "waiting"]);
+    expect(f.posted()).toBe("2 requests are posted. See Jobs Close");
+    expect(titles(f)).toEqual(["Job 1", "Job 3"]);
+    expect(f.stored()).toEqual({ rows: [f.posts.rows[1], f.posts.rows[3]], pending: f.posts.pending });
+    expect(f.list().textContent).toContain("Posting not confirmed.");
+    expect(f.box.textContent).not.toContain("Post all");
+    await click(f.button("Check result")); // No answer yet: it stays.
+    expect(f.call.mock.calls.filter(([method]) => method.startsWith("approvals."))).toEqual([["approvals.outcome", { approvalId: "quote-1" }]]);
+    expect(f.stored()?.pending).toEqual(f.posts.pending);
+    f.call.mockResolvedValueOnce({ ok: true, result: { status: "approved", job: { id: "job-quote-1", role: "buying", kind: "request", agentId: "", request: "Job 1",
+      price: usdc("1000000"), status: "working" } } });
+    await click(f.button("Check result"));
+    expect(f.posted()).toBe("3 requests are posted. See Jobs Close");
+    expect(titles(f)).toEqual(["Job 3"]);
+    expect(f.decisions).toEqual([]);
+    expect(f.quotes).toEqual([]);
+  });
+
+  it("stay in the store with every other row while nothing can be saved", async () => {
+    await setup();
+    const posts = saved(["posted", "waiting"]);
+    const { takePosted } = await import("../src/renderer/src/components/market/postList.js");
+    disk.failCommit = true;
+    await expect(takePosted(scope)).rejects.toThrow("Market could not save the list.");
+    expect(disk.books.get(scope)?.posts).toEqual(posts);
+    disk.failCommit = false;
+    expect(await takePosted(scope)).toEqual({ list: { rows: [posts.rows[1]] }, posted: 1 });
+  });
+
+  it("wait in the list while another window posts it", async () => {
+    const f = await setup();
+    await f.leave();
+    const posts = saved(["posted", "waiting"]), done = Promise.withResolvers<void>();
+    const other = navigator.locks.request("market.post:" + scope, () => done.promise);
+    await f.render();
+    expect(f.posted()).toMatch(/^1 request is posted\./);
+    expect(disk.books.get(scope)?.posts).toEqual(posts);
+    done.resolve();
+    await other;
+  });
+
+  it("are named on return when Hire was left in the middle of the list", async () => {
+    const f = await setup();
+    for (const name of ["A", "B"]) await f.add(name);
+    const answer = Promise.withResolvers<void>();
+    f.wallet.beforeAnswer = async () => { await answer.promise; return undefined; };
+    await click(f.button("Post all 2"));
+    await f.render(scope, false);
+    await act(async () => answer.resolve());
+    await f.render();
+    expect(f.posted()).toBe("1 request is posted. See Jobs Close");
+    expect(f.list().querySelectorAll("strong").map(title => title.textContent)).toEqual(["B"]);
+    expect(f.decisions).toHaveLength(1);
+  });
 });

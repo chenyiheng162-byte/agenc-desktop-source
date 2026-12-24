@@ -7,7 +7,7 @@
  * A recovery code in such a text counts as well: whoever wrote it has that wallet, so it never comes here (owner/keeping.ts).
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, opendirSync, openSync, readFileSync, type Dir } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ToolAnswer } from "./contract.js";
 import { privateFolder } from "./paths.js";
@@ -21,6 +21,8 @@ const NAMES = new Set(["task", "pda", "id", "job", "order", "service", "buyer", 
 const NAME = /^(?:https:\/\/agenc\.ag\/[a-z]+\/)?[1-9A-HJ-NP-Za-km-z]{32,90}$/;
 /** Of the files of jobs and deliveries. They are looked at only when money is about to leave: at so many, and letter by letter at so many bytes of them. */
 const FILES = { most: 5_000, each: 4 * 1024 * 1024, bytes: 16 * 1024 * 1024 };
+/** Where commands work (work/runs.ts) a whole repository can lie, and a chat reads of it what they print. So letter by letter takes seconds there and finds nothing new. */
+const WORKED_IN = /\/(?:jobs|rooms|fd)\/[^/]+\/work\//;
 
 /** Stands for a letter or digit that no address has, such as a zero or a letter of another alphabet. */
 const ANY = "?";
@@ -102,21 +104,36 @@ export class Strangers {
   }
 }
 
-/** Whether an address or a recovery code stands in a file that came with a job or a delivery. What lies on top in a folder comes first, such as the text of a job. */
-export function inFiles(folders: readonly string[], wanted: string): boolean {
+/** The names in a folder, one after the other: a program can have made millions of files there. */
+function* namesIn(folder: string): Generator<string> {
+  let open: Dir;
+  try { open = opendirSync(folder, { bufferSize: 256 }); } catch { return; }
+  try { for (let entry = open.readSync(); entry; entry = open.readSync()) yield entry.name; } catch { /* It went away meanwhile. */ } finally { open.closeSync(); }
+}
+
+/**
+ * Whether an address or a recovery code stands in a file that came with a job or a delivery. What lies on top in a folder comes
+ * first, such as the text of a job. `open`: closed folders, and the number by which this process has what is in them open.
+ */
+export function inFiles(folders: readonly string[], wanted: string, open: ReadonlyMap<string, number> = new Map()): boolean {
   let { most, bytes } = FILES;
   for (let at = [...folders]; at.length > 0;) {
     const deeper: string[] = [];
     for (const folder of at) {
-      let names: string[];
-      try { names = readdirSync(folder); } catch { continue; }
-      for (const name of names) {
+      for (const name of namesIn(folder)) {
         if (most-- <= 0) return false;
-        const path = join(folder, name), info = lstatSync(path, { throwIfNoEntry: false });
-        if (info?.isDirectory()) deeper.push(path);
-        if (!info?.isFile() || info.size > FILES.each) continue;
-        const body = readFileSync(path);
-        if (body.includes(wanted) || ((bytes -= info.size) >= 0 && stands(signsOf(body.toString("utf8")), wanted))) return true;
+        const path = join(folder, name);
+        let body: Buffer;
+        // What a program closed to itself no chat has read either.
+        try {
+          const info = lstatSync(path);
+          if (info.isDirectory()) deeper.push(open.has(path) ? `/proc/self/fd/${open.get(path)}` : path);
+          if (!info.isFile() || info.size > FILES.each) continue;
+          // A command that goes on can put something else in its place now. Nobody waits for that.
+          const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try { body = readFileSync(fd); } finally { closeSync(fd); }
+        } catch { continue; }
+        if (body.includes(wanted) || (!WORKED_IN.test(path) && (bytes -= body.length) >= 0 && stands(signsOf(body.toString("utf8")), wanted))) return true;
       }
     }
     at = deeper;

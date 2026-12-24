@@ -15,7 +15,7 @@ import type { JobLink } from "../../../../vendor/agenc-wallet/business.js";
  * waiting request, with a count on the tab wherever the person is.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { tabListKeys } from "../../chatKeyboard.js";
 import type { JobView } from "../../../../vendor/agenc-wallet/types.js";
 import { AGENC_LIMIT_LINE, REFRESH_SLOWER_LINE, WAITING_FOR_WALLET, type MarketPlaceUse, type WaitingDecision } from "../../../../shared/market.js";
@@ -28,6 +28,7 @@ import { MarketIcon } from "./MarketIcon.js";
 import { ReviewLimit } from "./JobReview.js";
 import { MarketJobs, isOpenJob } from "./MarketJobs.js";
 import { MarketTicker } from "./MarketTicker.js";
+import { CARD_SETTLE_MS } from "./parts.js";
 import { approvalResult, noteMarketAnswer } from "./chatCardRecords.js";
 import { type KeptMarketPlace, keepMarketNotice, keepMarketPlace, keptMarketNotice, keptMarketPlace, subscribeMarketNotice } from "./openJobsMemory.js";
 import { takeOutcomeWords, type MarketNotice } from "./takeWords.js";
@@ -153,21 +154,32 @@ function Ready({ children, selection, data, offline, practice, practiceAvailable
     },
     [refresh],
   );
-  const showJob = useCallback((job: JobView) => {
-    setRole(job.role);
-    setFocusJobId(job.id);
-    setPlace("jobs");
-  }, []);
+  /** When Jobs last came to show a job by itself: after a hire, or from a notice. */
+  const jobCameAt = useRef(-Infinity);
   const openLink = useCallback((link: Pick<JobView, "role"> & {jobId:string}) => {
+    jobCameAt.current = performance.now();
     setRole(link.role); setFocusJobId(link.jobId); setPlace("jobs");
   }, []);
+  const showJob = useCallback((job: JobView) => openLink({ role: job.role, jobId: job.id }), [openLink]);
+  /**
+   * After a hire the pointer still rests where "Hire" was. Until the page has gone to the new job, "Approve and pay" of
+   * another one can stand there. So a press means nothing for a moment, as on a card that has only just appeared.
+   */
+  const tooSoon = (event: MouseEvent<HTMLElement>): void => {
+    if (performance.now() - jobCameAt.current >= CARD_SETTLE_MS) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   const clearFocus = useCallback(() => setFocusJobId(null), []);
   const nav = useRef<HTMLDivElement>(null);
-  const visit = useCallback((target: Place) => {
+  const toTop = useCallback(() => {
     const panel = nav.current?.closest<HTMLElement>(".market-workspace-panel");
     if (panel) panel.scrollTop = 0;
-    setPlace(target);
   }, []);
+  const visit = useCallback((target: Place) => {
+    toTop();
+    setPlace(target);
+  }, [toTop]);
   // The button that asked can be on a tab that is hidden now: the keyboard goes on from the Notifications tab.
   useEffect(() => followMarketJob(link => {
     if (link !== "notifications") { openLink(link); return; }
@@ -184,11 +196,15 @@ function Ready({ children, selection, data, offline, practice, practiceAvailable
     { id: "jobs", label: "Jobs", count: open },
     { id: "notifications", label: "Notifications", count },
   ];
+  // Another place begins at its top, not where the last one was left. Jobs goes on to its job from there.
   // A button that leads to another place is hidden with its own: the keyboard goes on from the new place's tab.
+  const shownPlace = useRef(place);
   useLayoutEffect(() => {
+    if (shownPlace.current !== place) toTop();
+    shownPlace.current = place;
     if (document.activeElement?.closest(".market-place[hidden]"))
       nav.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
-  }, [place]);
+  }, [place, toTop]);
 
   return (
     <>
@@ -214,9 +230,10 @@ function Ready({ children, selection, data, offline, practice, practiceAvailable
       <div className="market-place" role="tabpanel" id="market-place-hire" aria-labelledby="market-tab-hire" hidden={place !== "hire"}
         onPointerDown={search.attend} onKeyDown={search.attend}>
         <MarketHire main={data.overview.main} key={data.overview.network + data.overview.main.address} walletScope={data.overview.network + ":" + data.overview.main.address} search={search} agents={data.overview.agents} chatAgentId={chatAgentId} offline={offline} rpcBusy={balancesBusy(data.overview)} usdcEnabled={data.overview.usdcEnabled} postCost={data.overview.postCost ?? null}
-          shown={hireShown} refresh={refresh} onHired={showJob} />
+          shown={hireShown} refresh={refresh} onHired={showJob} onJobs={() => { setRole("buying"); visit("jobs"); }} />
       </div>
-      <div className="market-place" role="tabpanel" id="market-place-jobs" aria-labelledby="market-tab-jobs" hidden={place !== "jobs"}>
+      <div className="market-place" role="tabpanel" id="market-place-jobs" aria-labelledby="market-tab-jobs" hidden={place !== "jobs"}
+        onClickCapture={tooSoon}>
         <MarketJobs selectedTask={selection?.kind === "task" ? selection.id : undefined} data={data} role={role} onRole={setRole} focusJobId={focusJobId} onFocused={clearFocus}
           onFindSomeone={() => visit("hire")} onReview={() => visit("notifications")} refresh={refresh} />
       </div>
@@ -256,7 +273,7 @@ function Waiting({ text }: { readonly text: string }) {
 export function DecisionWaits({ waits, data }: { waits: readonly WaitingDecision[]; data: MarketData | null }) {
   return <div className="market-banner" role="status">
     <div>
-      <strong>The wallet update is waiting for an answer.</strong>
+      <strong>The Market update is waiting for an answer.</strong>
       {waits.map(({ action, jobId, since }, i) => {
         const job = jobId && (data?.buying.find(job => job.id === jobId) ?? data?.working.find(job => job.id === jobId));
         return <p key={i}>{action}{job ? ` for “${jobTitle(job.title)}”` : ""}.
@@ -327,7 +344,7 @@ export function MarketPane({ projects = [] }: { readonly projects?: readonly Mar
         <DecisionWaits waits={host.waitingDecisions} data={data} />}
       {!practice && host.status === "ready" && host.message &&
         !(host.waitingDecisions?.length && host.message === WAITING_FOR_WALLET) && <div className="market-banner" role="status">
-        <span>Wallet update. {marketMessage(host.message)}</span>
+        <span>Market update. {marketMessage(host.message)}</span>
         {data && !data.jobsStale && data.working.filter(job => !data.staleJobIds?.has(job.id) &&
           (job.status === "working" || job.status === "changes_requested" || job.sending ||
             data.workAsks?.some(q => q.action !== "claim" && q.agentId === job.agentId && q.job.task === job.task)))
