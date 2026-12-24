@@ -1,7 +1,7 @@
 /**
  * Rollback (timeline switch): the restore control under a person's message,
- * and the undo chip after a restore. The confirm step is the list of files
- * that change and two buttons; nothing else.
+ * and the undo chip after a restore. The confirm step is the count of paths
+ * that change and stay, the list of files and two buttons; nothing else.
  */
 import { useEffect, useRef, useState } from "react";
 import type { CheckpointConflict, CheckpointFile, CheckpointPreview } from "../../../../shared/checkpoints.js";
