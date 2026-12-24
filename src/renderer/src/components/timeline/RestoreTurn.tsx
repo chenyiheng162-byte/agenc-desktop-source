@@ -9,6 +9,8 @@ import "./restore.css";
 
 const CHANGE_LABEL: Readonly<Record<CheckpointFile["change"], string>> = { restore: "reverted", remove: "removed", add: "back" };
 
+const pathCount = (count: number) => `${count} ${count === 1 ? "path" : "paths"}`;
+
 type Loaded = { readonly state: "loading" } | { readonly state: "ready"; readonly preview: CheckpointPreview } | { readonly state: "busy"; readonly preview: CheckpointPreview };
 
 export function RestoreTurn({ turn, preview, restore }: {
@@ -38,6 +40,11 @@ export function RestoreTurn({ turn, preview, restore }: {
     return () => { live = false; document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open, turn, preview]);
   const ready = loaded.state !== "loading" ? loaded.preview : null;
+  // A restore writes the listed files and the ticked conflicts; skipped paths and the other conflicts stay.
+  const conflicts = ready?.conflicts ?? [];
+  const picked = conflicts.filter(file => selected.some(p => p.path === file.path)).length;
+  const changing = (ready?.files.length ?? 0) + picked;
+  const kept = (ready?.skipped.length ?? 0) + conflicts.length - picked;
   const go = async () => {
     if (ready === null || !ready.ok) return;
     setLoaded({ state: "busy", preview: ready });
@@ -57,6 +64,7 @@ export function RestoreTurn({ turn, preview, restore }: {
           : <>
           <p className="tl-restore-warning">Remove this message and all later messages?</p>
           {ready!.undoConversation === false && <p className="tl-restore-empty">Undo can only bring back files.</p>}
+          <p className="tl-restore-empty" role="status">{pathCount(changing)} will change · {pathCount(kept)} will be kept</p>
           <div className="tl-restore-scroll"><ul className="tl-restore-files">
             {ready!.files.length === 0 && !ready!.conflicts?.length && <li className="tl-restore-empty">No file changes</li>}
             {ready!.files.map(file => <li key={file.path}>
