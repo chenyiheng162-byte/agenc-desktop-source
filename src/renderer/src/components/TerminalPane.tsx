@@ -350,9 +350,10 @@ export function TerminalPane({
               className={`terminal-tab ${tab.id === active ? "active" : ""}`}
               onClick={() => registry.select(tab.id)}
             >
-              <span className="terminal-tab-title" title={tab.title ?? (index === 0 ? "Terminal" : `Terminal ${index + 1}`)}>
-                {tab.title ?? (index === 0 ? "Terminal" : `Terminal ${index + 1}`)}
-              </span>
+              {/* No handler of its own: the click reaches the tab, whose padding selects it too. */}
+              <button type="button" className="terminal-tab-title" title={labels[index]} aria-label={names[index] ?? undefined}>
+                {labels[index]}
+              </button>
               <button
                 className="browser-tab-x"
                 title="Close this terminal"

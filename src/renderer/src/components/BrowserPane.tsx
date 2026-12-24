@@ -249,7 +249,8 @@ export function BrowserPane({
                 if (tab.id.length > 0) void window.agenc.browserSelectTab(tab.id);
               }}
             >
-              <span className="browser-tab-title">{tabLabel(tab)}</span>
+              {/* No handler of its own: the click reaches the tab, whose padding selects it too. */}
+              <button type="button" className="browser-tab-title" aria-label={names[index] ?? undefined}>{tabLabel(tab)}</button>
               {(
                 <button
                   className="browser-tab-x"
