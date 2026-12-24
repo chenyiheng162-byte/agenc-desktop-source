@@ -1,25 +1,50 @@
+import { readFileSync } from "node:fs";
 import { act, createElement, Fragment } from "react";
 import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import license from "../src/renderer/src/notices/lightweight-charts-LICENSE.txt?raw";
-import { installMiniDom, MiniEvent, type MiniDom, type MiniElement } from "./helpers/mini-dom.js";
+import { installMiniDom, MiniElement, MiniEvent, type MiniDom } from "./helpers/mini-dom.js";
 
 let dom: MiniDom;
 let root: Root;
 const onClose = vi.fn();
 
+const all = (selector: string) => dom.document.querySelectorAll(selector);
+const one = (selector: string) => {
+  const found = all(selector);
+  expect(found).toHaveLength(1);
+  return found[0]!;
+};
+
+async function show(dialogs = 1): Promise<void> {
+  const { OpenSourceNoticesDialog } = await import("../src/renderer/src/components/InfoDialogs.js");
+  await act(async () => root.render(createElement(Fragment, null,
+    ...Array.from({ length: dialogs }, (_, key) => createElement(OpenSourceNoticesDialog, { key, onClose })))));
+}
+
+/** mini-dom has no Tab handling. This lists the stops in order, leaving out what a closed <details> hides. */
+function tabStops(element: MiniElement): string[] {
+  const name = element.localName;
+  const stop = ["a", "button", "summary"].includes(name) || element.getAttribute("tabindex") === "0";
+  const hides = name === "details" && !element.hasAttribute("open");
+  return [
+    ...(stop ? [name] : []),
+    ...element.childNodes.flatMap(child =>
+      child instanceof MiniElement && !(hides && child.localName !== "summary") ? tabStops(child) : []),
+  ];
+}
+
+const pressEscape = () => act(async () => {
+  (dom.document.activeElement as MiniElement).dispatchEvent(new MiniEvent("keydown", { key: "Escape" }));
+});
+
 beforeEach(async () => {
   onClose.mockReset();
   dom = installMiniDom();
   const { createRoot } = await import("react-dom/client");
-  const { OpenSourceNoticesDialog } = await import("../src/renderer/src/components/InfoDialogs.js");
   const host = dom.document.body.appendChild(dom.document.createElement("div"));
   root = createRoot(host as unknown as Element);
-  // Two copies, to show that the region ids do not collide.
-  await act(async () => root.render(createElement(Fragment, null,
-    createElement(OpenSourceNoticesDialog, { onClose }),
-    createElement(OpenSourceNoticesDialog, { onClose }))));
 });
 
 afterEach(async () => {
@@ -27,65 +52,63 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const all = (selector: string) => dom.document.querySelectorAll(selector);
-const regions = () => all('[role="region"]');
-const tag = (element: MiniElement) => element.localName;
-
 describe("open source license scrolling region", () => {
-  it("makes each license a focusable region named by its own summary", () => {
-    expect(regions()).toHaveLength(2);
-    const ids = regions().map(region => {
-      expect(tag(region)).toBe("pre");
-      expect(region.getAttribute("tabindex")).toBe("0");
-      const id = region.getAttribute("aria-labelledby")!;
-      const summary = region.parentElement!.querySelector("summary")!;
-      expect(summary.getAttribute("id")).toBe(id);
-      expect(summary.textContent).toBe("Apache 2.0 license");
-      expect(all(`[id="${id}"]`)).toHaveLength(1);
-      return id;
-    });
+  it("starts collapsed on Close, with the usual Tab order", async () => {
+    await show();
+    expect(one("details").hasAttribute("open")).toBe(false);
+    expect((dom.document.activeElement as MiniElement).textContent).toBe("Close");
+    expect(tabStops(one('[role="dialog"]'))).toEqual(["a", "summary", "button"]);
+  });
+
+  it("adds the license between its summary and Close when expanded", async () => {
+    await show();
+    one("details").setAttribute("open", "");
+    expect(tabStops(one('[role="dialog"]'))).toEqual(["a", "summary", "pre", "button"]);
+  });
+
+  it("names the region by its summary", async () => {
+    await show();
+    const region = one('[role="region"]');
+    expect(region.localName).toBe("pre");
+    const summary = one("summary");
+    expect(summary.textContent).toBe("Apache 2.0 license");
+    expect(summary.getAttribute("id")).toBeTruthy();
+    expect(region.getAttribute("aria-labelledby")).toBe(summary.getAttribute("id"));
+  });
+
+  it("gives each copy of the dialog its own summary id", async () => {
+    await show(2);
+    const ids = all("summary").map(summary => summary.getAttribute("id"));
+    expect(ids.every(Boolean)).toBe(true);
     expect(new Set(ids).size).toBe(2);
+    expect(all('[role="region"]').map(region => region.getAttribute("aria-labelledby"))).toEqual(ids);
   });
 
-  // mini-dom has no layout or Tab handling: the browser skips what a closed <details> hides,
-  // so these check the structure that relies on.
-  it("keeps the region inside a details that starts collapsed, with no other tab stop added", () => {
-    for (const region of regions()) {
-      const details = region.parentElement!;
-      expect(tag(details)).toBe("details");
-      expect(details.hasAttribute("open")).toBe(false);
-      expect(tag(details.childNodes[0] as MiniElement)).toBe("summary");
-    }
-    expect(all("[tabindex]")).toHaveLength(2);
-    expect(all("[autofocus]")).toHaveLength(0);
-  });
-
-  it("keeps the license text, attribution and link", () => {
-    for (const region of regions()) expect(region.textContent).toBe(license);
-    const link = all("a")[0]!;
-    expect(link.getAttribute("href")).toBe("https://www.tradingview.com/");
-    expect(link.textContent).toBe("TradingView");
-    expect(dom.document.body.textContent).toContain("Copyright (с) 2025 TradingView, Inc.");
-  });
-
-  it("starts on Close and closes on Escape from Close or the expanded region", async () => {
-    // Each dialog focuses its own Close, so the later one holds focus.
-    const close = all("button")[1]!;
-    expect(dom.document.activeElement).toBe(close);
-    expect(close.textContent).toBe("Close");
-
-    const escape = () => act(async () => {
-      (dom.document.activeElement as MiniElement).dispatchEvent(new MiniEvent("keydown", { key: "Escape" }));
-    });
-    await escape();
-    expect(onClose).toHaveBeenCalledTimes(2);
+  it("closes once on Escape, from Close or from the expanded license", async () => {
+    await show();
+    await pressEscape();
+    expect(onClose).toHaveBeenCalledTimes(1);
 
     onClose.mockReset();
-    const region = regions()[1]!;
-    region.parentElement!.setAttribute("open", "");
+    one("details").setAttribute("open", "");
+    const region = one('[role="region"]');
     region.focus();
-    expect(dom.document.activeElement).toBe(region);
-    await escape();
-    expect(onClose).toHaveBeenCalledTimes(2);
+    await pressEscape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the license text, attribution and link", async () => {
+    await show();
+    expect(one("pre").textContent).toBe(license);
+    const link = one("a");
+    expect(link.getAttribute("href")).toBe("https://www.tradingview.com/");
+    expect(link.textContent).toBe("TradingView");
+    expect(one("section").textContent).toContain("TradingView Lightweight Charts™Copyright (с) 2025 TradingView, Inc. TradingView");
+  });
+
+  it("scrolls inside its box and shows a focus ring", () => {
+    const css = readFileSync(new URL("../src/renderer/styles.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.open-source-notice pre \{[^}]*max-height:[^}]*overflow: auto;/);
+    expect(css).toMatch(/\.open-source-notice pre:focus-visible \{[^}]*outline: 2px solid/);
   });
 });

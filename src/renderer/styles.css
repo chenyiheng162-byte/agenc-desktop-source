@@ -3889,6 +3889,7 @@ html.theme-glass .profile-card {
 .open-source-notice pre {
   max-height: 260px;
   margin-top: 8px;
+  padding: 4px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
