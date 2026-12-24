@@ -3894,6 +3894,7 @@ html.theme-glass .profile-card {
   overflow-wrap: anywhere;
   font-size: 11px;
 }
+.open-source-notice pre:focus-visible { outline: 2px solid var(--text-secondary); outline-offset: -2px; }
 
 .setting-control {
   flex: none;
