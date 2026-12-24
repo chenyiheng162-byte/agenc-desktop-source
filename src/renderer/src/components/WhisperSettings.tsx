@@ -113,8 +113,9 @@ export function WhisperSettings(): ReactNode {
   const [hoveredWave, setHoveredWave] = useState<WhisperWaveStyle | null>(null);
   const [focusedWave, setFocusedWave] = useState<WhisperWaveStyle | null>(null);
   const waveButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  // Counted as maxLength counts, in UTF-16 units.
-  const promptLeft = WHISPER_MAX_PROMPT_CHARS - promptDraft.length;
+  // Counted as maxLength counts, in UTF-16 units. An input method can run past
+  // the maximum until its text is committed, so the count stops at zero.
+  const promptLeft = Math.max(0, WHISPER_MAX_PROMPT_CHARS - promptDraft.length);
   const languages = optionsSupported ? WHISPER_LANGUAGES : LEGACY_LANGUAGES;
   // Preserve the label for a saved unsupported choice, while still letting the
   // user select one of the older engine's supported languages to recover.

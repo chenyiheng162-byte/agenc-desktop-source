@@ -73,6 +73,14 @@ describe.each([{ mode: "native", preview: false }, { mode: "preview", preview: t
     expect(saved).not.toHaveBeenCalled();
   });
 
+  it("stops at zero while an input method runs past the limit", async () => {
+    await mount({ preview });
+    await enter("a".repeat(500) + "nihao");
+    expect(left()).toBe("0 characters left");
+    await enter("a".repeat(500));
+    expect(left()).toBe("0 characters left");
+  });
+
   it("sanitizes and saves on blur, then counts further edits", async () => {
     await mount({ preview });
     await enter("  Ada\tLovelace  ");
