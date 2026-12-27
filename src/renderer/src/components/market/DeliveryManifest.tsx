@@ -32,7 +32,7 @@ export function DeliveryManifest({ text, literal = false, files, previews, repai
     {reviewEndsAt !== null && <p>Review by {whenWords(reviewEndsAt)}. {reviewEndsAt > now ? Math.ceil((reviewEndsAt - now) / 60000) + " min remaining." : "The review window has ended."} The job can pay automatically after that time.</p>}
     {(!verified || failed) && <p role="status">Payment approval is pending. The current delivery could not be verified. <button type="button" className="market-link" onClick={() => { setFailed(false); onRetry(); }}>Retry</button></p>}
     {repairs.length > 0 && <><h4>Files to repair</h4><ul>{repairs.map((r, i) => <li key={i}>{r}</li>)}</ul></>}
-    {verified && text !== null && <DeliveryText text={text} literal={literal} className="market-request" />}
+    {verified && text !== null && <DeliveryText text={text} literal={literal} className="market-request" showWordCount />}
     {verified && files.length > 0 && <ul className="market-files">{files.map(file => {
       const preview = previews?.get(file.name);
       return <li key={file.name} className="market-file">
