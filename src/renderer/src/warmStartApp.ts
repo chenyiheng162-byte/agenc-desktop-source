@@ -27,7 +27,10 @@ export function startWarmUp(): void {
   let pluginTries = 0;
   const warmPlugins = async (): Promise<boolean> => {
     pluginTries += 1;
-    if (await warmPluginCatalog()) return true;
+    // A catalog refresh invalidates the CLI reads Core setup is sharing.
+    // Leave it for the next idle retry while the local inventories load.
+    const readiness = await agenc.runtimeReadiness().catch(() => null);
+    if (readiness?.phase === "ready" && await warmPluginCatalog()) return true;
     if (pluginTries < PLUGIN_TRIES) {
       setTimeout(() => {
         if (navigator.onLine) void whenIdle().then(warmPlugins);

@@ -3,7 +3,7 @@ import { LAUNCH_SNAPSHOT } from "./launchSnapshot.js";
 // Then what only Market may read, before anything can start a program.
 import "./marketRpcVariable.js";
 import { macLock } from "./macEarlyLock.js";
-import { startAppSignatureCheck } from "./macAppSignature.js";
+import { startTimes } from "./startTimes.js";
 import { guardConsole, redactForLog } from "./logRedaction.js";
 import { resolvePrivateCoreRuntime } from "./privateCoreRuntime.js";
 import { plainUserAgent } from "./plainUserAgent.js";
@@ -110,8 +110,7 @@ import darkAppIcon from "../../build/icon.png?asset";
 import lightAppIcon from "../../build/icon-light.png?asset";
 
 guardConsole();
-// Start beside the window. Each consumer handles verification failure itself.
-if (macLock) startAppSignatureCheck();
+startTimes?.mark("mainLoaded");
 configureNetworkPrivacyBeforeReady(app, process.platform);
 const startInMarket = prepareHostedMarket(app.commandLine, process.platform, process.argv, process.env);
 
@@ -299,11 +298,14 @@ function getFirstRunStore(): FirstRunStore {
   return firstRunStore;
 }
 
+let firstWindowState: ReturnType<FirstRunStore["state"]> | undefined;
+
 async function createWindowOnce(): Promise<void> {
   // This disk read intentionally happens for every BrowserWindow. A window
   // recreated after onboarding completion must not reuse its compact state.
-  const firstRunState = await getFirstRunStore().state();
-  const needsOnboarding = firstRunState.needsOnboarding;
+  const state = firstWindowState ?? getFirstRunStore().state();
+  firstWindowState = undefined;
+  const { needsOnboarding } = await state;
   const createdWindow = new BrowserWindow({
     width: needsOnboarding ? FIRST_RUN_WINDOW_WIDTH : MAIN_WINDOW_WIDTH,
     height: needsOnboarding ? FIRST_RUN_WINDOW_HEIGHT : MAIN_WINDOW_HEIGHT,
@@ -328,7 +330,7 @@ async function createWindowOnce(): Promise<void> {
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
       // Timeline basics stay off unless the app was started with the switch.
-      additionalArguments: [`--agenc-media-key=${mediaKey}`, ...(process.env.AGENC_DESKTOP_TIMELINE === "1" ? ["--agenc-desktop-timeline"] : [])],
+      additionalArguments: [`--agenc-media-key=${mediaKey}`, ...(startTimes ? ["--agenc-start-times"] : []), ...(process.env.AGENC_DESKTOP_TIMELINE === "1" ? ["--agenc-desktop-timeline"] : [])],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -338,6 +340,10 @@ async function createWindowOnce(): Promise<void> {
     },
   });
   mainWindow = createdWindow;
+  if (startTimes) {
+    startTimes.mark("windowCreated");
+    createdWindow.once("show", () => startTimes?.mark("windowShown"));
+  }
   noticeTarget.reset();
   createdWindow.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
     if (mainWindow === createdWindow && mainFrame && !inPlace) noticeTarget.reset();
@@ -508,6 +514,9 @@ if (!gotLock) {
 } else {
   try { clearPreviousHolds(join(desktopUserDataPath, "wallet", "mainnet")); }
   catch { console.warn("market: could not clear an earlier update hold"); }
+  // state() can write the pending marker. Only the lock holder may get
+  // this head start, while Electron and the window handlers get ready.
+  firstWindowState = getFirstRunStore().state();
   // Launching the app again surfaces the existing window (or recreates
   // it if it somehow got lost) instead of a silent no-op.
   app.on("second-instance", (_event, argv) => {
@@ -527,6 +536,11 @@ if (!gotLock) {
   });
 
   void app.whenReady().then(() => {
+    if (startTimes) {
+      startTimes.mark("electronReady");
+      app.once("will-quit", startTimes.finish);
+      ipcMain.handle("agenc:startTime", (_event, name, timestamp) => startTimes?.renderer(name, timestamp));
+    }
     configureSystemHostResolver(app, process.platform);
     keepPageToItsFolder(session.defaultSession, shellUrl);
     protocol.handle(MEDIA_SCHEME.scheme, mediaHandler(mediaKey, mediaFiles, resolvePluginLogo));
@@ -694,6 +708,7 @@ if (!gotLock) {
         kind === "pane" ? "agenc:terminalOpen" : "agenc:terminalNewTab",
       );
     });
+    startTimes?.mark("handlersRegistered");
     if (startInMarket) {
       void noticeTarget.open().catch(() => console.warn("Could not open Market at startup"));
     } else {
@@ -734,6 +749,7 @@ if (!gotLock) {
 
   // Keep the paid job's dependencies alive until the wallet reaches its checkpoint.
   const tearDown = async (): Promise<void> => {
+    startTimes?.finish();
     const { stopCore, release } = await marketHost.beforeCoreShutdown();
     appUpdater?.dispose();
     terminalHost.killAll();

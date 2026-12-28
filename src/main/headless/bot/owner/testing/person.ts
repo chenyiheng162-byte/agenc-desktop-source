@@ -1,7 +1,7 @@
 /** For tests only: a person at a terminal. Reads the screen as it stands there, types, taps, resizes the window and closes it. */
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { constants } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { StringDecoder } from "node:string_decoder";
@@ -48,7 +48,8 @@ export class Computer {
   constructor(readonly folder: string, readonly programs: ReturnType<typeof buildPrograms>) {
     this.home = join(mkdtempSync(join(folder, "c-")), ".agenc-market");
     this.env = { AGENC_MARKET_HOME: this.home, AGENC_MARKET_SERVICE: programs.service, AGENC_MARKET_X11: join(this.home, "..", "x11"), AGENC_MARKET_WORKSPACE: join(this.home, "..", "workspace"),
-      HOME: join(this.home, "..") };
+      // Long homes put sockets and owner notes under tmpdir(). The child and the test must look in the same place.
+      HOME: join(this.home, ".."), TMPDIR: tmpdir() };
     mkdirSync(join(this.home, "secret"), { recursive: true, mode: 0o700 });
     writeFileSync(join(this.home, "secret", "connection.json"), JSON.stringify({ url: "http://127.0.0.1:9" }), { mode: 0o600 });
   }

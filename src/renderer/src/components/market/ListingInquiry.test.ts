@@ -30,15 +30,17 @@ it("keeps the inquiry account, the seller's sign and the replies together in the
   const { document } = dom;
   const root = createRoot(document.body.appendChild(document.createElement("div")) as unknown as Element);
   const identity = { listing: "listing", version: "7", provider: "seller" };
-  const issued = Date.now() - 62_000;
+  const issued = Date.now() - 47_000;
   const message: exchange.ListingHeartbeat = { ...identity, kind: "availability", issued, expires: issued + exchange.HEARTBEAT_TTL,
     roomChecked: issued - 1000, startSeconds: 300, inquiries: false };
   const view = { identity, threads: [], heartbeat: { signature: "fixture", message } };
   vi.spyOn(exchange, "verifiedExchange").mockResolvedValue(view);
-  const read = vi.fn(async () => view);
+  let release!: () => void;
+  const pending = new Promise<typeof view>(resolve => { release = () => resolve(view); });
+  const read = vi.fn(() => pending);
   const inquiryFor = vi.fn(() => ({ read, post: vi.fn() }));
   const sample = (await marketCall("market.find", { limit: 1 })).services[0]!;
-  const service = { ...sample, ...identity, availability: { identity, heartbeat: null } };
+  const service = { ...sample, ...identity, lastReport: null, availability: { identity, heartbeat: null } };
   const buyer = (await marketCall("overview", {})).agents[0]!;
   const agents = [buyer, { ...buyer, id: "seller", address: identity.provider, name: "Provider" }];
   try {
@@ -50,6 +52,8 @@ it("keeps the inquiry account, the seller's sign and the replies together in the
     await act(async () => { buttonNamed(dom, "Hire")!.dispatchEvent(new MiniEvent("click")); });
     const form = document.querySelector(".market-hire-form")!;
     const card = form.querySelector(".market-service-details")!;
+    expect(card.querySelector('[aria-label="Seller status"]')).toBeNull();
+    await act(async () => release());
     expect(document.querySelectorAll('[aria-label="Seller status"]')).toHaveLength(1);
     expect(card.textContent).toContain("Online now, starts within 5 minutes");
     expect(card.textContent).not.toContain("It has not said whether it takes jobs now");
@@ -71,7 +75,7 @@ it("keeps the inquiry account, the seller's sign and the replies together in the
     expect(card.contains(buttonNamed(dom, "Accept public questions")!)).toBe(true);
     expect(card.contains(buttonNamed(dom, "Pause new questions")!)).toBe(true);
     // Its report holds for two minutes, and the seller counts as online for five. After that the time is told.
-    await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(85_000); });
     expect(card.textContent).toContain("Online now");
     expect(card.textContent).not.toContain("starts within");
     await act(async () => { await vi.advanceTimersByTimeAsync(230_000); });
@@ -233,7 +237,7 @@ it("tells in the opened service when the seller was last there, also before its 
     expect(await words(Date.now() - 60_000)).toBe("Online now");
     expect(await words(Date.now() - 18 * 3_600_000)).toBe("Last seen online 18 hours ago");
     expect(await words(null)).toBe("No sign of the seller being online in the last 7 days");
-    expect(await words(undefined)).toBe("It has not said whether it takes jobs now");
+    expect(await words(undefined)).toBe("");
   } finally {
     await act(async () => root.unmount());
   }

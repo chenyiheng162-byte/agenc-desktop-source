@@ -2599,7 +2599,7 @@ describe("quitting while a wallet in the background has a paid job", () => {
       expect(host.state.status).toBe("ready");
       const control = offered ? { localOnly: true } : {};
       expect(await waitFor(() => fake.control.overviewParams.length >= 2)).toBe(true);
-      expect(fake.control.overviewParams).toEqual([{}, control]); // Connect, then settle.
+      expect(fake.control.overviewParams).toEqual([{ fresh: true }, control]); // Fresh on connect, then settle.
       fake.control.overviewParams.length = 0;
       expect((await host.call("overview", { fresh: true })).ok).toBe(true);
       await host.finishPaidJobs(() => {});
@@ -3254,10 +3254,20 @@ describe("Take jobs from other agents switched off and on again: the agents it s
 
 describe("a service setup whose job room does not pass its self-test", () => {
   const LINE = "AgenC could not read its own saved choice for paid jobs. Quit AgenC and open it again. If this stays, choose AgenC Core in Settings > Market, then your agent again.";
+  const login = "Check your DeepSeek key in dsh. Open dsh web and go to Settings > Models.";
+  const diagnostic = login + " Local diagnostic 349.";
+  const report = (failure: string) =>
+    "console.log(JSON.stringify({ ok: false, checks: [], failure: " + JSON.stringify(failure) + ", ms: 0 })); process.exitCode = 1;";
   // Issue 56: every end read "The job room self-test did not finish. Check the room and retry.", and the log had nothing.
   it.each([
-    ["its own reason", `process.stdout.write(JSON.stringify({ ok: false, checks: [], failure: ${JSON.stringify(LINE)}, ms: 0 }) + "\\n"); process.exitCode = 1;`, 10_000, LINE, LINE],
-    ["a program's words", 'process.stdout.write(JSON.stringify({ ok: false, checks: [], failure: "no-job-disk", ms: 0 }) + "\\n"); process.exitCode = 1;', 10_000,
+    ["its own reason", report(LINE), 10_000, LINE, LINE],
+    ["approved login instructions", report(login), 10_000, login, login],
+    ["extra diagnostic text", report(diagnostic), 10_000, "The job room did not pass its self-test. The app log has why.", diagnostic],
+    ["redacted provider diagnostic", report("Provider refused csk-sample1234567890abcd"), 10_000,
+      "The job room did not pass its self-test. The app log has why.", "Provider refused [redacted]"],
+    ["redacted diagnostic URL", report("GET https://room.example/check?ticket=sample-ticket-349"), 10_000,
+      "The job room did not pass its self-test. The app log has why.", "GET https://room.example/check?[redacted]"],
+    ["a program's words", report("no-job-disk"), 10_000,
       "The job room did not pass its self-test. The app log has why.", "no-job-disk"],
     ["too little time", "setInterval(() => {}, 1000);", 300, "The job room self-test did not finish. Check the room and retry.", "it took too long and was stopped"],
   ])("says %s, logs it, and publishes nothing", async (_name, program, timeoutMs, said, why) => {
@@ -3265,7 +3275,13 @@ describe("a service setup whose job room does not pass its self-test", () => {
     const { host, fake, lines } = await earning({ executor: { ...EXECUTOR, jobRoom: true, readiness } });
     expect(await host.offers.run("agent_1", { action: "create", name: "Proofread", description: "Send a paragraph and get a corrected copy.", price_usd: 1 })).toMatchObject({ outcome: "waiting" });
     const [ask] = host.offers.asks();
-    expect(JSON.stringify([await host.offers.decide(ask!.id, true, ask!.quote?.quoteId), host.offers.asks()])).toContain(JSON.stringify(said).slice(1, -1));
+    const visible = JSON.stringify([await host.offers.decide(ask!.id, true, ask!.quote?.quoteId), host.offers.asks()]);
+    expect(visible).toContain(JSON.stringify(said).slice(1, -1));
+    expect(visible).not.toContain("Local diagnostic 349");
+    expect(visible).not.toContain("room.example");
+    expect(visible).not.toContain("sample1234567890abcd");
+    expect(lines.join("\n")).not.toContain("sample1234567890abcd");
+    expect(lines.join("\n")).not.toContain("sample-ticket-349");
     expect(lines).toContain(`market: the job room did not pass its self-test: ${why}`);
     expect(fake.events.filter((event) => event.startsWith("earn.offer"))).toEqual([]);
   });

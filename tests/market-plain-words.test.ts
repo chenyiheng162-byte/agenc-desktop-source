@@ -74,7 +74,7 @@ it("says a job's terms in plain time and abilities", () => {
   const acceptance = [outputAgreementCriterion({ requiredFiles: ["notes.txt"], allowTextOnly: false })];
   const html = renderToStaticMarkup(createElement(TermsSummary, { terms, acceptance }));
   expect(html).toContain("more than 32 minutes");
-  expect(html).toContain("<dt>Marketplace takes it until</dt><dd>1 hour after the order</dd>");
+  expect(html).not.toContain("after the order");
   expect(html).toContain("<dd>24 hours</dd>");
   expect(html).toContain("<dt>Change requests</dt><dd>Two at most, automatic ones included</dd>");
   expect(html).toMatch(/<\/dl><p[^>]*>Keep the app open[^<]+last 3 hours/);

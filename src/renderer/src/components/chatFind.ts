@@ -195,10 +195,12 @@ export function attachFind(transcript: HTMLElement, host: HTMLElement, onJump: (
       for (const range of hits) highlight.add(range);
       CSS.highlights.set(allKey, highlight);
     }
-    const same = old && hits.findIndex(hit => hit.startContainer === old.startContainer &&
-      hit.startOffset === old.startOffset);
+    // A typed query always jumps to the first hit. Only a refresh or a
+    // changed option needs to find the old position again.
+    const same = !move && old ? hits.findIndex(hit => hit.startContainer === old.startContainer &&
+      hit.startOffset === old.startOffset) : -1;
     if (move || !hits.length) index = 0;
-    else if (same !== undefined && same >= 0) index = same;
+    else if (same >= 0) index = same;
     // A switch took the active match away and left the transcript alone: go on with the next one, or the last.
     else if (switched && old) index = (hits.findIndex(hit =>
       hit.compareBoundaryPoints(Range.START_TO_START, old) > 0) + hits.length) % hits.length;

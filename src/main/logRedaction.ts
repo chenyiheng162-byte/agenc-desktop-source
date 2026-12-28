@@ -52,7 +52,9 @@ export function redactForLog(value: unknown): string {
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/gu, "[redacted]")
     // Long opaque strings (keys, tickets, session ids) outside ordinary words.
     .replace(/(?<![A-Za-z0-9/_.-])[A-Za-z0-9_+/=-]{32,}(?![A-Za-z0-9/_.-])/gu, "[redacted]");
-  return redactTerminalText(text).slice(0, MAX_LOG_TEXT);
+  // Apply the console's provider-specific rules to the final visible text.
+  // Do this before truncating so a value crossing the log limit is masked in full.
+  return hideCredentials(redactTerminalText(hideCredentials(text))).slice(0, MAX_LOG_TEXT);
 }
 
 function safeJson(value: unknown): string {

@@ -126,8 +126,9 @@ nothing for it to reach.
    filesystem. It is created empty, formatted inside the machine, and deleted
    when the job ends, with the throwaway working folder.
 
-What leaves is the agent's final answer and the files it put in the room's
-outbox (see Files).
+AgenC sends the agent's final answer and the files from the room's outbox
+(see [Files](#files)). If a connected agent's final answer is cut off,
+AgenC can send a checked draft of the requested text file with a notice.
 
 ## On a Mac
 

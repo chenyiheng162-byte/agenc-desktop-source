@@ -357,6 +357,20 @@ describe("Find in a chat", () => {
     expect(all()).toEqual(["cat", "CAT"]);
   });
 
+  it("starts a typed query at its first hit without scanning for the previous selection", () => {
+    mount(user("cat"), ...Array.from({ length: 500 }, (_, i) => answer("car " + i)));
+    open();
+    type("ca");
+    const previous = active()!;
+    const node = previous.startContainer;
+    let reads = 0;
+    Object.defineProperty(previous, "startContainer", { get() { reads++; return node; } });
+    type("car");
+    expect(count()).toBe("1 of 500");
+    expect(active()!.startContainer.data).toBe("car 0");
+    expect(reads).toBe(0);
+  });
+
   it("recounts mixed case and whole words when switched, without touching the transcript", () => {
     const { transcript } = mount(user("Cafe cafe CAFE cafes"), answer(h("p", "", "A ", h("strong", "", "cafe"), " and a café.")));
     const before = transcript.textContent;

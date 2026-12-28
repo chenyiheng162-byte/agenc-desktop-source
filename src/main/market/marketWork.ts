@@ -1,3 +1,4 @@
+import { workDeadline } from "../../shared/marketJobs.js";
 import { usdcReleaseTerms, usdcWork, workAmount } from "../../shared/usdcWork.js";
 import { FIRST_ONLY_WORDS, paysFirstOnly, receiptAmount } from "../../shared/market.js";
 import { exactAmount, formatMoney } from "../../vendor/agenc-wallet/format.js";
@@ -19,6 +20,7 @@ export function workStatusForChat(job: JobView): JobView {
  * The parties are named, never given as raw addresses (rt11-b): the task is the only id a later call takes.
  */
 export function workForChat(job: WorkerJobView) {
+  const deadline = workDeadline(job);
   const amount = job.reward.mint ? receiptAmount : formatMoney;
   return {
     task: job.task, title: job.title, reward: amount(job.reward),
@@ -36,7 +38,7 @@ export function workForChat(job: WorkerJobView) {
     ...(job.contest && !job.cleanup && { settlement: "If selected, the worker receives the prize after fees. Unselected eligible entries may share an unclaimed prize. Settlement returns the entry deposit. Without a delivery it goes to the treasury. The buyer can pick a winner before the deadline. An entry cannot be released early.",
       selection_deadline: job.selectionDeadline ? new Date(job.selectionDeadline * 1000).toISOString() : null }),
     model_cost_threshold_cents: job.modelBudgetCents, model_cost_terms: "The room stops after reported cost crosses the threshold. The final call can cost more.",
-    deliver_by: job.deadline > 0 ? new Date(job.deadline * 1000).toISOString() : null,
+    deliver_by: deadline > 0 ? new Date(deadline * 1000).toISOString() : null,
     ...(job.expiresAt != null && job.expiresAt > 0 && { claim_expires_at: new Date(job.expiresAt * 1000).toISOString() }),
     review_seconds: job.reviewSeconds, can_submit: job.canSubmit, can_release: job.canRelease,
     room_result_preview: (job as WorkerJobView & { roomResult?: boolean }).roomResult === true ? job.preview : null,

@@ -23,8 +23,16 @@ export function setChatDraft(chat: string, update: SetStateAction<string>): void
   for (const listener of listeners) listener();
 }
 
+const pendingMoves = new Set<(from: string, to: string) => void>();
+export function onPendingChatCreated(move: (from: string, to: string) => void) {
+  pendingMoves.add(move);
+  return () => { pendingMoves.delete(move); };
+}
+
 /** A chat that goes on under a new id (Core made it, another agent took it over, or its agent ended) keeps what was typed. */
-export function moveChatDraft(from: string, to: string): void {
+export function moveChatDraft(from: string, to: string, reason?: "created"): void {
+  // Same chat, new ID. Do not send files along on a transfer to another agent.
+  if (reason === "created") for (const move of pendingMoves) move(from, to);
   const text = texts.get(from) ?? "";
   if (text === "") return;
   setChatDraft(from, "");

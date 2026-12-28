@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BotContext, BotStatus, ToolCall } from "../contract.js";
 import { CANNOT_APPROVE } from "../contract.js";
-import { decideInChat, TO_DECIDE, WITH_BUYER } from "../words.js";
+import { decideInChat, TO_DECIDE, when, WITH_BUYER } from "../words.js";
 import { ROUTINE } from "../routine.js";
 import { NOT_SET_UP, status, statusWords } from "./module.js";
 
@@ -17,6 +17,12 @@ const limits = (state: "on" | "ended"): BotStatus["limits"] => ({ state, endedBy
 const ask = { id: "ask-1", kind: "pay" as const, title: "Pay", until: at };
 
 describe("what is going on, in words for the person in the chat", () => {
+  it("names the buyer's delivery time separately from the review clock", () => {
+    const order = { order: "order-1", title: "A logo", price: "2.00 USDC", state: "in work", until: at + 3600000, delivery: true };
+    expect(statusWords(now({ orders: [order] }), at)).toContain(`delivery due ${when(order.until)}`);
+    expect(statusWords(now({ orders: [{ ...order, state: TO_DECIDE, delivery: false }] }), at)).not.toContain("delivery due");
+  });
+
   it("says to a person who decides in the chat only what matters to them, and has a delivery read before it is spoken of", () => {
     decideInChat(true, "BotsWallet");
     try {

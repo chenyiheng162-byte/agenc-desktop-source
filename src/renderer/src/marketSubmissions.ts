@@ -73,11 +73,23 @@ export function submission(job: JobView) {
   return request;
 }
 
-export function failedSubmissions(jobs: readonly JobView[]) {
+export function failedSubmissions(buying: readonly JobView[], working: readonly JobView[] = []) {
   const failures: { job: JobView; failure: string }[] = [];
+  let current: Map<string, JobView> | undefined;
   for (const [id, request] of requests) {
     if (!request.failure) continue;
-    const job = jobs.find(row => row.id === id) ?? request.sent.job;
+    // Only scan the lists when a confirmation failed. Prefer the first
+    // buying row, then a working row, then the original acknowledgement.
+    if (!current) {
+      current = new Map();
+      for (const list of [buying, working]) {
+        for (const row of list) {
+          const key = row.id;
+          if (requests.has(key) && !current.has(key)) current.set(key, row);
+        }
+      }
+    }
+    const job = current.get(id) ?? request.sent.job;
     if (submission(job)) failures.push({ job, failure: request.failure });
   }
   return failures;

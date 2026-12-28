@@ -206,6 +206,15 @@ export function messageKey(id: string): string {
   return id.replace(/^(?:user|message)-/, "");
 }
 
+/** One drawing of the chat asks for these once per message, always with the same list. */
+const keysOf = new WeakMap<readonly string[], ReadonlySet<string>>();
+const NO_MESSAGES: readonly string[] = [];
+function messageKeys(ids: readonly string[] = NO_MESSAGES): ReadonlySet<string> {
+  let keys = keysOf.get(ids);
+  if (keys === undefined) keysOf.set(ids, keys = new Set(ids.map(messageKey)));
+  return keys;
+}
+
 export function ChatMarketCards(props: ChatMarketCardsProps): ReactNode {
   return <MarketBoundary what="A card of Market" of={useContext(MarketChatCardsContext)}><CardsOfChat {...props} /></MarketBoundary>;
 }
@@ -257,10 +266,10 @@ function CardsOfChat({ sessionId, at, last = false, userIds, latestUserId }: Cha
   const latest = latestUserId === undefined ? (userIds?.at(-1) ?? null) : latestUserId;
   // A message keeps its place under its own id: Desktop's copy of a sent message is `user-<id>`, the same
   // message read back from Core after a relaunch `message-<id>` (real test 6 B 1: every record fell to the last turn).
-  const keys = (userIds ?? []).map(messageKey);
+  const keys = messageKeys(userIds);
   const atKey = at === undefined || at === null ? at : messageKey(at);
   const turnOf = (anchor: string | null): string | null | undefined =>
-    anchor !== null && keys.includes(messageKey(anchor)) ? messageKey(anchor) : anchor === null && keys.length > 0 ? null : undefined;
+    anchor !== null && keys.has(messageKey(anchor)) ? messageKey(anchor) : anchor === null && keys.size > 0 ? null : undefined;
   const placed = (id: string, title: string, expiresAt?: number, ask?: string): boolean => {
     const anchor = noteChatCard(sessionId, { id, title, expiresAt, ...(ask !== undefined && { ask }) }, latest);
     if (at === undefined) return true;

@@ -1130,6 +1130,22 @@ describe("a page coming back on screen", () => {
     contents.capturePage.mock.calls.filter(([, options]) => (options as { stayHidden?: boolean } | undefined)?.stayHidden === true).length;
   const zero = { x: 0, y: 0, width: 0, height: 0 };
 
+  it("isolates remote content in both user and agent tabs without a preload bridge", async () => {
+    const pane = fixture(vi.fn(), vi.fn(), "darwin");
+    pane.newTab();
+    await pane.openTab(owner);
+    expect(native.views).toHaveLength(2);
+    for (const view of native.views) {
+      const { webPreferences } = view.options;
+      expect(webPreferences).toMatchObject({
+        sandbox: true, contextIsolation: true, webSecurity: true,
+        nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
+        webviewTag: false, allowRunningInsecureContent: false,
+      });
+      expect(webPreferences).not.toHaveProperty("preload");
+    }
+  });
+
   it("keeps background throttling enabled and releases hidden paint when a pane closes", async () => {
     vi.useFakeTimers();
     const preferences = () => native.views.map(view => (view.options as { webPreferences: Record<string, unknown> }).webPreferences);

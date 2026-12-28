@@ -188,7 +188,8 @@ describe("where the catalog may be read from", () => {
   it("is never asked for while Core gets ready, in setup or at any start", async () => {
     const daemon = await readFile(join(repo, "src/main/daemon.ts"), "utf8");
     const hydrate = daemon.slice(daemon.indexOf("async #hydrateRuntimeOnce("), daemon.indexOf("async refresh(): Promise<boolean>"));
-    expect(hydrate).toContain("await this.pluginStatus()");
+    // The bridge test holds the plugin result open and checks that setup waits.
+    expect(hydrate).toContain("this.pluginStatus()");
     expect(hydrate).not.toMatch(/pluginStatus\(\s*\{/u);
     const main = await readFile(join(repo, "src/main/daemon/plugins.ts"), "utf8");
     expect(main).toMatch(/options\.catalog === true\s*\?\s*await json\("Plugin catalog/u);

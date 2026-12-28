@@ -79,6 +79,9 @@ it("shows the minimum price and the supplier limit in dollars, with no SOL in th
   const figures = renderToStaticMarkup(createElement(FundingFigures, { quote }));
   // Real test 8: dollars in the open; exact SOL figures only behind Details.
   expect(figures).toContain("<dd>$0.25</dd>");
+  const inUsdc = renderToStaticMarkup(createElement(FundingFigures, { quote: { ...quote, offerPrice: usdc("32000000"),
+    serviceAdmission: { minimumPriceLamports: "31578947", modelBudgetCents: 3000, capabilities: "1" } } }));
+  expect(inUsdc).toContain("<dd>31.578947 USDC</dd>");
   expect(figures.split("<details")[0]).not.toMatch(/SOL/);
   expect(figures).toContain("General computation and file storage");
   expect(figures).not.toMatch(/lamports|capability mask/i);

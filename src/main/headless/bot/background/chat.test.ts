@@ -74,7 +74,7 @@ describe.skipIf(worldMissing)("a wallet that is looked after in the chat", { tim
     const { home, talk, yes, no } = await newBot({ sol: 0.2, usdc: 5 });
     const hire = await talk("market_buy", { action: "hire", service: listing, request: "A haiku for a postcard.", fields: { Topic: "A lighthouse" }, max_sol: "0.05" });
     // One question with the price in it. The other figures are there for when the person asks.
-    expect(words(hire)).toMatch(/^"Haiku Writer" for 0\.02 SOL needs a yes\.\nHire "Haiku Writer"\?\nTogether: 0\.02 SOL and up to [\d.]+ SOL\. Of that [\d.]+ SOL comes back when the job is done\nPut this to the person now as one question /);
+    expect(words(hire)).toMatch(/^"Haiku Writer" for 0\.02 SOL needs a yes\.\nHire "Haiku Writer"\?\nDeliver by: [^\n]+\nTogether: 0\.02 SOL and up to [\d.]+ SOL\. Of that [\d.]+ SOL comes back when the job is done\nPut this to the person now as one question /);
     expect(hire).toMatchObject({ ok: true, data: { state: "asked", figures: { Price: "0.02 SOL", "Your review": expect.any(String), "Its record": "no paid job yet" } } });
     // The model answers itself, in the same breath.
     expect(await talk("market_answer", { ask: hire.data.ask, answer: "yes" })).toMatchObject({ ok: false, error: "bad_input" });

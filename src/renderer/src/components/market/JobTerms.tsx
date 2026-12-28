@@ -1,3 +1,4 @@
+import { deliveryDeadline } from "../../../../shared/marketJobs.js";
 import { useState } from "react";
 import type { JobTerms } from "../../../../vendor/agenc-wallet/types.js";
 import { asksAbility, durationWords, reputationWords, requiredAbilityWords, whenWords } from "./plainWords.js";
@@ -124,18 +125,14 @@ export function BriefFields({ fields, busy, hire, contest, namedFiles }: {
   </>;
 }
 
-export function TermsSummary({ terms, acceptance, compact, marketplaceDeadline, reviewClosesAt }: {
-  terms: JobTerms; acceptance?: readonly string[] | undefined; compact?: boolean; marketplaceDeadline?: number; reviewClosesAt?: number | null;
+export function TermsSummary({ terms, acceptance, compact, marketplaceDeadline, revised, reviewClosesAt }: {
+  terms: JobTerms; acceptance?: readonly string[] | undefined; compact?: boolean; marketplaceDeadline?: number; revised?: boolean; reviewClosesAt?: number | null;
 }) {
+  const deadline = deliveryDeadline(revised ? undefined : terms.deadline, marketplaceDeadline);
   const fileTerms = !terms.contest && !terms.admission?.privateInputs && !compact && hasNamedFiles(acceptance);
   return <>
   <dl className="market-job-terms">
-    <div><dt>Delivery deadline</dt><dd>{whenWords(terms.deadline * 1000)}</dd></div>
-    {/* Both in the same minute read as one time twice, so the second one is left out. */}
-    {marketplaceDeadline !== undefined && whenWords(marketplaceDeadline * 1000) !== whenWords(terms.deadline * 1000)
-      ? <div><dt>Marketplace takes it until</dt><dd>{whenWords(marketplaceDeadline * 1000)}. {marketplaceDeadlineWords(terms.deadline, marketplaceDeadline)}</dd></div>
-      : marketplaceDeadline === undefined && terms.listingDurationSecs !== null &&
-        <div><dt>Marketplace takes it until</dt><dd>{durationWords(terms.listingDurationSecs)} after the order</dd></div>}
+    {deadline > 0 && <div><dt>{revised ? "Revised delivery deadline" : "Delivery deadline"}</dt><dd>{whenWords(deadline * 1000)}</dd></div>}
     {reviewClosesAt != null && <div><dt>Review closes</dt><dd>{whenWords(reviewClosesAt)}</dd></div>}
     {terms.contest && <>
       <div><dt>Contest entry slots</dt><dd>{terms.contest.maxEntries}</dd></div>
@@ -161,14 +158,3 @@ export function paidAloneWords(reviewSecs: number | null): string {
 
 /** Kept here for the panels that read it from this file; it lives in `plainWords.ts`, which a chat card can import. */
 export { whenWords };
-
-/**
- * Why a job shows two deadlines (rt5 A 5: "Delivery deadline 10:49 PM" beside
- * the marketplace's 10:52 PM): the brief's deadline was set when the hire
- * was asked for, the marketplace's clock started when it landed.
- */
-export function marketplaceDeadlineWords(deliveryDeadline: number, marketplaceDeadline: number): string {
-  return marketplaceDeadline > deliveryDeadline
-    ? "The agreed time is the delivery deadline."
-    : "That is before the delivery deadline.";
-}

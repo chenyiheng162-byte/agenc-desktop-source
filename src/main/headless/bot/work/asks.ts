@@ -3,6 +3,7 @@
  * registration, and what to do about a turn-down. The figures always come from the wallet service's own quote, made
  * when the owner opens the request, and a yes sends exactly that quote.
  */
+import { workDeadline } from "../../../../shared/marketJobs.js";
 import { createHash } from "node:crypto";
 import type { RecoveryView } from "../../../../vendor/agenc-wallet/business.js";
 import { OUTPUT_AGREEMENT_CRITERION } from "../../../../vendor/agenc-wallet/job-exchange.js";
@@ -14,7 +15,7 @@ import { restoreSettled } from "../owner/restored.js";
 import { inChat, moneyComesIn, plain, quoted, STOPPED, when } from "../words.js";
 import { lettingIn } from "./hand.js";
 import { faster, unused, walletJob, type Keeper } from "./keeper.js";
-import type { Row } from "./journal.js";
+import { orderDeadline, type Row } from "./journal.js";
 import { agreedOutputs, listed, refusedReason, unitsOf, type RefusedJob } from "./rules.js";
 
 export interface WorkAsk { job: string; task: string }
@@ -94,7 +95,7 @@ export function workAsks(keeperOf: (ctx: BotContext) => Keeper): AskHandler<neve
       const { lines, costs } = figures(quote);
       const files = agreedOutputs(job.criteria)?.requiredFiles ?? [];
       return { quoteId: quote.id, expiresAt: quote.expiresAt, heading: `Take the job ${quoted(job.title, 60)}`,
-        lines: [{ label: "Task", value: task }, { label: "Buyer", value: job.buyer }, ...lines, ...(files.length > 0 ? [{ label: "Wants the files", value: listed(files), theirs: true }] : []), ...(job.deadline > 0 ? [{ label: "Due", value: when(job.deadline * 1000) }] : [])],
+        lines: [{ label: "Task", value: task }, { label: "Buyer", value: job.buyer }, ...lines, ...(files.length > 0 ? [{ label: "Wants the files", value: listed(files), theirs: true }] : []), ...(job.deadline > 0 ? [{ label: "Due", value: when(workDeadline(job) * 1000) }] : [])],
         text: [plain(job.request, 400_000), ...job.criteria.filter(line => !line.startsWith(OUTPUT_AGREEMENT_CRITERION)).map(line => "- " + plain(line, 500))].join("\n"),
         total: sumWords(costs), costs, paidBy: "bot", ...(look.job?.listing && { ordered: true }),
         warning: some(job.deposit) ? "If the bot does not deliver, the deposit goes to the buyer." : undefined,
@@ -163,9 +164,10 @@ export function workAsks(keeperOf: (ctx: BotContext) => Keeper): AskHandler<neve
       if (!row) return { gone: "This job is not in hand any more." };
       const quote = await keeperOf(ctx).quote(ctx, row.task, "release");
       const { lines, costs } = figures(quote);
+      const due = orderDeadline(row) || row.times?.deadline;
       const lost = some(quote.job.deposit) && quote.job.depositReturns !== true;
       return { quoteId: quote.id, expiresAt: quote.expiresAt, heading: `Give back ${quoted(row.title, 60)}`,
-        lines: [{ label: "Buyer", value: quote.job.buyer }, ...lines, ...(row.times?.deadline ? [{ label: "It could be delivered until", value: when(row.times.deadline * 1000) }] : [])],
+        lines: [{ label: "Buyer", value: quote.job.buyer }, ...lines, ...(due ? [{ label: "Delivery due", value: when(due * 1000) }] : [])],
         total: lost ? sumWords([...costs, amountOf(quote.job.deposit)]) : sumWords(costs), costs, paidBy: "bot",
         ...(lost ? { warning: `The deposit of ${words(amountOf(quote.job.deposit))} goes to the buyer. It comes back only with a delivery.` }
           : row.round > 0 && { warning: `The buyer keeps the work that was handed in before and gets the whole price back.${row.pay ? ` Your bot does not get its ${words(row.pay)}.` : ""}` }),

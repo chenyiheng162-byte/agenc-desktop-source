@@ -7,7 +7,7 @@ import type { JsonObject } from "../src/vendor/agenc-sdk/index.js";
 
 // Quitting right after launch: the app is still bringing up its daemon when
 // the teardown runs. No Electron process, real daemon or filesystem write.
-const mocks = vi.hoisted(() => ({ connect: vi.fn(), wait: undefined as (() => Promise<void>) | undefined, home: "/fixture/agenc-quit-during-start" }));
+const mocks = vi.hoisted(() => ({ connect: vi.fn(), providers: vi.fn(async () => []), plugins: vi.fn(async () => ({ errors: [] as string[] })), wait: undefined as (() => Promise<void>) | undefined, home: "/fixture/agenc-quit-during-start" }));
 vi.mock("../src/main/macAppSignature.js", () => ({ get waitForAppSignature() { return mocks.wait; } }));
 vi.mock("electron", () => ({ app: { getVersion: () => "test" }, shell: {} }));
 vi.mock("../src/main/keystore.js", () => ({ decryptProviderKeys: () => ({}), listProviderKeys: () => [] }));
@@ -16,12 +16,12 @@ vi.mock("../src/main/compactionEnvOverrides.js", () => ({ compactionEnvOverrides
 vi.mock("../src/main/providerAuth.js", () => ({ providerAuthEnvOverrides: () => ({}), getProviderAuthState: () => ({}) }));
 vi.mock("../src/main/daemon/cli.js", () => ({
   packagedWhisperEngineError: () => undefined, agencSpawnEnv: () => ({}), resolveAgencCommand: () => "/never-executed-core",
-  createCliBridgeFields: () => ({}), providerStatus: async () => [],
+  createCliBridgeFields: () => ({}), providerStatus: mocks.providers,
   runCliLogin: async () => {}, invalidateAccountAccess: () => {},
   runAgencCli: () => { throw new Error("Unexpected CLI execution"); },
   resolveAgencCliCwd: () => "/fixture/project", spawnPathEnv: () => ({}),
 }));
-vi.mock("../src/main/daemon/plugins.js", () => ({ createPluginBridgeFields: () => ({ mcpAuthRuns: new Map() }), pluginStatus: async () => ({ errors: [] }) }));
+vi.mock("../src/main/daemon/plugins.js", () => ({ createPluginBridgeFields: () => ({ mcpAuthRuns: new Map() }), pluginStatus: mocks.plugins }));
 vi.mock("../src/vendor/agenc-sdk/index.js", async original => ({
   ...await original<typeof import("../src/vendor/agenc-sdk/index.js")>(),
   // No daemon-runtime.json there, so an autostarted daemon counts as the app's own.
@@ -351,4 +351,108 @@ describe("quitting when Core does not take the shutdown request", () => {
       core.child.kill("SIGKILL");
     }
   });
+});
+
+describe("the first Core inventories", () => {
+  it("reads sessions and local plugins with providers, after settings, and waits for every answer", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agenc-inventory-"));
+    mocks.home = home;
+    writeFileSync(join(home, "config.toml"), 'model = "configured"\n');
+    const providers = Promise.withResolvers<never[]>();
+    const sessions = Promise.withResolvers<{ sessions: never[] }>();
+    const plugins = Promise.withResolvers<{ errors: string[] }>();
+    const order: string[] = [];
+    mocks.providers.mockImplementationOnce(() => {
+      order.push("providers:" + bridge!.snapshot.defaultModel);
+      return providers.promise;
+    });
+    mocks.plugins.mockImplementationOnce(() => {
+      order.push("plugins:" + bridge!.snapshot.defaultModel);
+      return plugins.promise;
+    });
+    mocks.connect.mockResolvedValue(fakeClient("one", vi.fn(async method => {
+      if (method !== "session.list") return {};
+      order.push("sessions:" + bridge!.snapshot.defaultModel);
+      return sessions.promise;
+    })));
+    bridge = new DaemonBridge();
+    bridge.setPush(() => {});
+    const starting = bridge.start();
+    try {
+      await vi.waitFor(() => expect(mocks.providers).toHaveBeenCalledOnce());
+      expect(order.sort()).toEqual(["plugins:configured", "providers:configured", "sessions:configured"]);
+      expect(mocks.plugins).toHaveBeenCalledWith(expect.anything(), {});
+      sessions.resolve({ sessions: [] });
+      providers.resolve([]);
+      await vi.waitFor(() => expect(bridge!.runtimeReadiness.inventory.sessions).toBe(true));
+      expect(bridge.captureRuntimeReadiness()).toBeNull();
+    } finally {
+      sessions.resolve({ sessions: [] });
+      providers.resolve([]);
+      plugins.resolve({ errors: [] });
+      await starting;
+      rmSync(home, { recursive: true, force: true });
+    }
+    expect(bridge.runtimeReadiness.phase).toBe("ready");
+  });
+
+  it("does not lose a reconnect while the old inventory drains or reuse its CLI answers", async () => {
+    const providers = Promise.withResolvers<never[]>();
+    mocks.providers.mockReturnValueOnce(providers.promise);
+    const sessions = Promise.withResolvers<{ sessions: { sessionId: string }[] }>();
+    const request = vi.fn(async method => method === "session.list" ? sessions.promise : {});
+    mocks.connect.mockResolvedValueOnce(fakeClient("old", request))
+      .mockResolvedValueOnce(fakeClient("new", vi.fn(async () => ({ sessions: [] }))));
+    bridge = new DaemonBridge();
+    const events: string[] = [];
+    bridge.setPush(event => events.push(event.kind));
+    const starting = bridge.start();
+    await vi.waitFor(() => expect(mocks.providers).toHaveBeenCalledOnce());
+    vi.useFakeTimers();
+    try {
+      mocks.connect.mock.calls[0][0].onDisconnect();
+      await vi.advanceTimersByTimeAsync(5500);
+      providers.resolve([]);
+      sessions.resolve({ sessions: [{ sessionId: "stale" }] });
+      await starting;
+      expect(bridge.captureRuntimeReadiness()).toBeNull();
+      expect(events).not.toContain("sessions-updated");
+      await vi.advanceTimersByTimeAsync(5500);
+      expect(mocks.connect).toHaveBeenCalledTimes(2);
+      await vi.waitFor(() => expect(bridge!.runtimeReadiness.phase).toBe("ready"));
+      expect(mocks.providers).toHaveBeenCalledTimes(2);
+      expect(mocks.plugins).toHaveBeenCalledTimes(2);
+      expect(bridge.snapshot.sessions).toEqual([]);
+    } finally {
+      providers.resolve([]);
+      sessions.resolve({ sessions: [] });
+      await bridge.stop();
+      bridge = undefined;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["provider failed", "Core session inventory is unavailable", "Installed plugins unavailable", "Skill inventory requires a newer Core"])(
+    "keeps setup closed when one parallel read fails: %s", async problem => {
+      const providers = Promise.withResolvers<never[]>();
+      mocks.providers.mockReturnValueOnce(providers.promise);
+      mocks.plugins.mockResolvedValueOnce({ errors: [problem] });
+      const request = vi.fn(async method => {
+        if (method === "session.list" && problem.startsWith("Core")) throw new Error("offline");
+        return { sessions: [] };
+      });
+      mocks.connect.mockResolvedValue(fakeClient("one", request));
+      bridge = new DaemonBridge();
+      bridge.setPush(() => {});
+      const starting = bridge.start();
+      await vi.waitFor(() => expect(mocks.providers).toHaveBeenCalledOnce());
+      const overlapped = mocks.plugins.mock.calls.length;
+      if (problem === "provider failed") providers.reject(new Error(problem));
+      else providers.resolve([]);
+      await starting;
+      expect(bridge.captureRuntimeReadiness()).toBeNull();
+      expect(bridge.runtimeReadiness.detail).toBe(problem);
+      expect(overlapped).toBe(1);
+    },
+  );
 });

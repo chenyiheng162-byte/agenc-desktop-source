@@ -163,6 +163,11 @@ describe("the Market panel's requests", () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
+  it("lets TypeScript check each panel method name without a cast", async () => {
+    const source = await readFile(new URL("./marketIpc.ts", import.meta.url), "utf8");
+    expect(source.match(/["'][\w.]+["']\s+as\s+WalletMethod\b/g) ?? []).toEqual([]);
+  });
+
   it("are exactly the owner requests the panel makes, the provider's dispute included", () => {
     expect([...PANEL_METHODS].sort()).toEqual([...EXPECTED].sort());
     expect(AGENT_METHODS).not.toContain("wallet.prepareHire");

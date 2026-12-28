@@ -13,8 +13,10 @@ import { deliveryChunkAck } from "../../../../vendor/agenc-wallet/job-exchange.j
 import type { SeenService } from "../../../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError } from "../../../../vendor/agenc-wallet/socket-client.js";
 import { DELIVERY_LACK_WORDS, DELIVERY_UNREAD_WORDS, type ApprovalView, type ContestEntry, type JobResult, type JobStatus, type JobView, type ServiceView } from "../../../../vendor/agenc-wallet/types.js";
+import { deliveryDeadline } from "../../../../shared/marketJobs.js";
 import { nothingSent } from "../background/asks.js";
 import { BotFailure, NoAnswer, sleptIn, TOOL_MS, type Amount, type Ask, type AskEnd, type AskKind, type BotContext, type OrderEvent, type OwnerRun, type Pace, type ToolAnswer, type ToolCall } from "../contract.js";
+import { readService, serviceId } from "../browse/module.js";
 import { shortId } from "../ids.js";
 import { amountOf, shortSol, networkCost, sol, sum, sumWords, words as amountText } from "../money.js";
 import { privateFolder } from "../paths.js";
@@ -307,7 +309,7 @@ export class Desk {
     const before = hired();
     if (before) return fromBefore(before);
     let checked: Checked<Wish> | undefined, failed: unknown;
-    try { checked = input.action === "post" ? checkPost(input) : checkHire(input, await this.#service(input.service)); }
+    try { checked = input.action === "post" ? checkPost(input) : checkHire(input, await this.#service(input.service, call.signal)); }
     catch (error) { failed = error; }
     const looking = checked?.ok ? await this.#looking() : null;
     // From here to the new entry in the book nothing may wait. The same wish twice at once has to find the first one,
@@ -350,18 +352,16 @@ export class Desk {
     return answer.ok && OUT.has(made.state) && !inRun(ctx, call.session) ? { ...answer, text: `${answer.text} ${waitFor(made.id)}` } : answer;
   }
 
-  async #service(id: string | undefined): Promise<ServiceView> {
-    if (!id || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(id)) throw new BotFailure("bad_input", "Give the id of a service from market_find.", "now");
+  async #service(id: string | undefined, signal: AbortSignal): Promise<ServiceView> {
+    if (!id || serviceId(id) !== id) throw new BotFailure("bad_input", "Give the id of a service from market_find.", "now");
     // The search shows the bot's own services too, as everybody sees them.
     const mine = (await this.ctx.reader.call("overview", { localOnly: true }).catch(() => null))?.agents.some(agent => agent.earn.offers.some(offer => offer.listing === id));
     if (mine) throw new BotFailure("bad_input", "This is a service of this bot itself. It cannot order from itself. Tell the person. If they want another one, market_find shows them.", "now");
-    for (let left = 8; ; left -= 1) {
-      const page = await this.ctx.wallet.call("market.find", { query: id, limit: 5 }).catch(error => { throw failure(error); });
-      const service = page.services.find(row => row.listing === id);
-      if (!service) throw new BotFailure("gone", "This service is not on offer. Tell the person. If they want another one, market_find shows them.");
-      if (service.details !== "loading" || left <= 1) return service;
-      await pause(1_000);
-    }
+    const query = { query: id, limit: 5 };
+    const page = await readService(query, () => this.ctx.wallet.call("market.find", query, { signal }), signal).catch(error => { throw failure(error); });
+    const service = page.services.find(row => row.listing === id);
+    if (!service) throw new BotFailure("gone", "This service is not on offer. Tell the person. If they want another one, market_find shows them.");
+    return service;
   }
 
   /** What the wallet knows under the key of a try. Null: it answered that it never got it. */
@@ -448,6 +448,7 @@ export class Desk {
     last.approval = approval.id;
     last.costs = costsOf(approval);
     order.feeBps = approval.marketFee?.bps;
+    if (approval.terms?.deadline) order.due = approval.terms.deadline * 1_000;
     order.state = "asked";
     this.#later.delete(order.id);
     this.book.save(order);
@@ -534,7 +535,10 @@ export class Desk {
       order.deliveries = [...order.deliveries ?? [], ...came.map(({ id }) => id)];
       order.there = job.contestEntries?.filter(waits).length ?? 0;
     }
-    if (job.marketplaceDeadline) order.due = job.marketplaceDeadline * 1_000;
+    // A shortened read must not move delivery later. A revision has its own new deadline.
+    const revised = state === "changes" || (job.round ?? 0) > 0;
+    const due = deliveryDeadline(revised ? undefined : job.terms?.deadline ?? (order.due && order.due / 1_000), job.marketplaceDeadline);
+    if (due) order.due = due * 1_000;
     if (job.task) order.task = job.task;
     if (job.parties?.workerWallet) order.worker = job.parties.workerWallet;
     else if (state === "placed") delete order.worker;

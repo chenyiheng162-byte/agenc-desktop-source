@@ -234,3 +234,19 @@ it("hands a job over with what was read for its claim while the wallet service h
     expect(found.givenAt).toBeNull();
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
+
+it("keeps the agreed delivery time separate from the bot's earlier work reminder and the escrow", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bot-order-"));
+  try {
+    const now = 1_800_000_000_000, deadline = now / 1000 + 86_400, task = "A".repeat(44);
+    const view = { task, title: "Haiku", status: "working", request: "A poem.", acceptance: [], terms: { deadline }, marketplaceDeadline: deadline + 305 };
+    const ctx = { agentId: "bot", now: () => now, log: () => {}, paths: { jobs: join(folder, "jobs"), events: join(folder, "events.jsonl") },
+      events: { add: () => ({}) }, wallet: { call: async () => ({ job: view }) } } as unknown as BotContext;
+    const keeper = new Keeper(ctx);
+    const row = { ...keeper.fresh(ctx, task, view.title, "service", "chat"), step: "held" as const, final: true,
+      times: { deadline: deadline + 305, releaseBy: now / 1000 + 3600, depositOut: true, expired: false } };
+    const result = await keeper.give(ctx, row, "chat");
+    expect(result?.data).toMatchObject({ deliver_by: new Date(deadline * 1000).toISOString(), finish_by: new Date(now + 50 * 60_000).toISOString() });
+    expect(keeper.journal.get(row.job)?.times?.deadline).toBe(deadline + 305);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});

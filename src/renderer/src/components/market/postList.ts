@@ -162,9 +162,10 @@ function confirmed(job: JobView) {
 
 /** Recovery is read-only at the wallet. A missing or still pending answer
  * cannot prove that a decision did not leave the previous window. */
-export function checkPost(scope: string, shown: SavedPosts, onLate?: Progress) {
+export function checkPost(scope: string, shown: SavedPosts, onLate?: Progress, index = 0) {
   const check = async () => {
-    const pending = shown.pending;
+    const receipts = shown.pending ? [shown.pending, ...shown.pending.more ?? []] : [];
+    const pending = receipts[index];
     if (!pending) throw new ListError(STALE);
     const result = await marketCall("approvals.outcome", { approvalId: pending.id }).catch(() => null);
     if (!result || (result.approval && (result.approval.id !== pending.id || result.approval.jobId !== pending.jobId)))
@@ -189,7 +190,7 @@ export function checkPost(scope: string, shown: SavedPosts, onLate?: Progress) {
           result.job.status === "declined" && !result.job.publicationVerified) {
         if (row) row.problem = "This request was not approved.";
       } else throw new ListError(UNCERTAIN);
-      reserve(list, list.pending?.more ?? []);
+      reserve(list, receipts.filter(item => item !== pending));
     });
     return { list: saved.list, approved };
   };

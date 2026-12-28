@@ -57,6 +57,29 @@ describe("what is kept of an answer", () => {
       expect(strangers.has(OWN)).toBe(false);
     }
   });
+  it("keeps the address check in field order across deeply nested replies and lists", () => {
+    let deep: unknown = { line: ADDRESS.slice(0, 22) };
+    for (let i = 0; i < 12_000; i++) deep = [deep];
+    const file = botPaths(home).strangers;
+    new Strangers(file).note(answer({ about: "job", worker: [OWN], deep, tail: [ADDRESS.slice(22)] }));
+    const check = new Strangers(file);
+    expect(check.has(ADDRESS)).toBe(true);
+    expect(check.has(OWN)).toBe(false);
+  });
+
+  it("does not skip a shared object when it occurs again in someone else's words", () => {
+    const check = new Strangers(botPaths(home).strangers);
+    const shared = { text: ADDRESS };
+    check.note(answer({ local: shared, remote: { about: "job", content: [shared] } }));
+    expect(check.has(ADDRESS)).toBe(true);
+  });
+
+  it("refuses a circular reply", () => {
+    const data: Record<string, unknown> = {};
+    data.self = data;
+    expect(() => new Strangers(botPaths(home).strangers).note(answer(data))).toThrow("Circular bot reply");
+  });
+
   it("is not who takes part in a job, and not what AgenC says itself", () => {
     const strangers = new Strangers(botPaths(home).strangers);
     strangers.note(answer({ about: "", task: ADDRESS, url: `https://agenc.ag/tasks/${ADDRESS}`, worker: ADDRESS, figures: { Provider: ADDRESS } }));

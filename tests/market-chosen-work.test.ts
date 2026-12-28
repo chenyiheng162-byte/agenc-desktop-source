@@ -1,3 +1,4 @@
+import { whenWords } from "../src/renderer/src/components/market/plainWords.js";
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -205,6 +206,24 @@ it("leaves a job out of the kept list once this person's agent has taken it, unt
   };
   try {
     expect(await shown("writer", [])).toEqual(["Job single", "Job contest", "Job other"]);
+    // Typing in the address field does not change the list or the agent's history.
+    let reads = 0;
+    const history = Array.from({ length: 500 }, (_, i) => ({
+      ...taken("past-" + i, "paid"), get task() { reads++; return "past-" + i; },
+    }));
+    const before = await shown("writer", history);
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    const input = document.querySelector('input[aria-label="Task address"]')!;
+    for (const value of ["a", "ab", "abc"]) {
+      await act(async () => {
+        input.value = value;
+        input.dispatchEvent(new MiniEvent("input"));
+      });
+    }
+    expect(reads).toBe(0);
+    expect(before).toContain("Job single");
+    expect(await shown("writer", [...history, taken("single", "paid")])).toEqual(["Job contest", "Job other"]);
     // Every state in which the claim is this agent's, from the take to the payment.
     for (const status of ["starting", "working", "delivered", "changes_requested", "in_review", "paid", "problem"]) {
       expect(await shown("writer", [taken("single", status), taken("contest", status)]), status).toEqual(["Job other"]);
@@ -277,4 +296,16 @@ it("names the network fee and what is held once on the Market work card (rt14-a,
   expect(card.match(/network fee(?!s)/gi)).toHaveLength(2);
   expect(card.match(/Held until the job is over/g)).toHaveLength(2);
   expect(card).not.toContain("Claim rent");
+});
+
+it("shows the signed delivery time in a seller's quote and keeps buyer instructions out of it", () => {
+  const deliverable = "Put the complete result in your submission. The buyer reads exactly what you submit. Deliver by 2027-01-15T08:00:00.000Z. The buyer has 3600 seconds to review the submission. The escrow deadline is 3600 seconds after funding.";
+  const job = { ...quote.job, contest: false, listing: "service", deadline: 1800000305, brief: JSON.stringify({ deliverables: [deliverable] }) };
+  expect(workForChat(job).deliver_by).toBe("2027-01-15T08:00:00.000Z");
+  const card = renderToStaticMarkup(createElement(WorkApproval, { quote: { ...quote, job }, name: "Agent", refresh() {}, onNotice() {} }));
+  expect(card).toContain(whenWords(1800000000000));
+  expect(card).not.toContain(whenWords(1800000305000));
+  const limited = deliverable.replace(" The escrow", " Workers need reputation of at least 5000 and capability mask 1. The escrow");
+  expect(workForChat({ ...job, brief: JSON.stringify({ deliverable: limited }) }).deliver_by).toBe("2027-01-15T08:00:00.000Z");
+  expect(workForChat({ ...job, brief: JSON.stringify({ instructions: deliverable }) }).deliver_by).toBe("2027-01-15T08:05:05.000Z");
 });

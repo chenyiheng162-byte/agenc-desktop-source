@@ -2113,6 +2113,93 @@ describe.skipIf(!live)("wallet host with the real service (practice money)", () 
     // still its project's after one is checked in the wallet's own tests.)
   }, 120_000);
 
+  // Hold the restore program's input so it cannot take the lock yet. All
+  // service starts, lock checks and replies still go through the checkout.
+  async function slowRestore(current: MarketHost, file: string) {
+    const launch = childProcess.spawn;
+    let resume!: () => void;
+    vi.spyOn(childProcess, "spawn").mockImplementationOnce((command, args, options) => {
+      expect(args).toContain("restore");
+      const child = launch(command, args, options);
+      const input = child.stdin!;
+      const held = new PassThrough();
+      resume = () => held.pipe(input);
+      return Object.assign(child, { stdin: held });
+    });
+    const result = current.restoreBackup(file, "correct horse battery");
+    await vi.waitFor(() => expect(resume).toBeDefined(), { timeout: 15_000 });
+    return { result, resume };
+  }
+
+  it.each(["success", "failure"])("waits for a slow restore before answering reads on %s", async outcome => {
+    const { host: current, userDataPath, states } = start({ secret: randomBytes(32), rpcUrl: "http://127.0.0.1:9" });
+    const file = join(userDataPath, "saved.agencbackup");
+    await current.ensureStarted();
+    expect(await current.exportBackup("correct horse battery", file)).toMatchObject({ ok: true });
+    expect(await current.call("agents.create", { name: "Later" })).toMatchObject({ ok: true });
+    const { result, resume } = await slowRestore(current, file);
+    if (outcome === "failure") writeFileSync(file, "damaged after the password check");
+    const before = states.length;
+    const read = current.call("overview", {});
+    const started = current.ensureStarted().then(() => current.state.status);
+    // If a start slipped through, let it take the lock before restore does.
+    const early = states.length > before;
+    if (early) await started;
+    resume();
+    const [restored, answer, status] = await Promise.all([result, read, started]);
+    expect(restored, restored.ok ? undefined : restored.message).toMatchObject({ ok: outcome === "success" });
+    expect(early).toBe(false);
+    expect(status).toBe("ready");
+    expect(answer).toMatchObject({ ok: true, result: { agents: outcome === "success"
+      ? [{ name: "My assistant" }] : [{ name: "My assistant" }, { name: "Later" }] } });
+    expect(current.state.status).toBe("ready");
+  });
+
+  it.each(["quit", "update", "practice"])("allows %s during a slow restore without starting the old service", async action => {
+    const { host: current, userDataPath, states } = start({ secret: randomBytes(32), rpcUrl: "http://127.0.0.1:9" });
+    const { result, resume } = await slowRestore(current, join(userDataPath, "missing.agencbackup"));
+    const before = states.length;
+    const started = current.ensureStarted();
+    const early = states.length > before;
+    try {
+      if (action === "quit") await current.stop();
+      if (action === "update") expect(await current.handOverForUpdate()).toEqual({ ok: true });
+      if (action === "practice") await current.setNetwork("sandbox");
+    } finally {
+      resume();
+      await Promise.all([result, started]);
+    }
+    expect(early).toBe(false);
+    if (action === "practice") expect(current.state).toMatchObject({ network: "sandbox", status: "ready" });
+    else expect(current.state.status).not.toBe("ready");
+  });
+
+  it("refuses a second request even during the password check for a slow restore", async () => {
+    const { host: current, userDataPath } = start({ rpcUrl: "http://127.0.0.1:9" });
+    await current.ensureStarted();
+    const check = vi.spyOn(current, "call");
+    const file = join(userDataPath, "missing.agencbackup");
+    const first = current.restoreBackup(file, "first");
+    const second = await current.restoreBackup(file, "second");
+    expect(await first).toMatchObject({ ok: false });
+    expect(second).toEqual({ ok: false, message: "A backup is already being restored." });
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("reopens the service if stopping the background service throws during a slow restore", async () => {
+    const { host: current, userDataPath } = start({
+      secret: randomBytes(32), rpcUrl: "http://127.0.0.1:9", backgroundAllowed: () => false,
+      background: { kind: "process", running: async () => false, start: async () => {},
+        stop: () => { throw new Error("Stop failed"); } },
+    });
+    await current.ensureStarted();
+    const file = join(userDataPath, "saved.agencbackup");
+    expect(await current.exportBackup("correct horse battery", file)).toMatchObject({ ok: true });
+    await expect(current.restoreBackup(file, "correct horse battery")).rejects.toThrow("Stop failed");
+    expect(await current.roomWalletPid()).not.toBeNull();
+    expect(await current.call("overview", {})).toMatchObject({ ok: true });
+  });
+
   it("saves a backup of real money, says when it goes out of date, and puts it back", async () => {
     // Real money, with a Solana connection that answers nothing: a backup is
     // made and restored from what is on this computer, never from the network.

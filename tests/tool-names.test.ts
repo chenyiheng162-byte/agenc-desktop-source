@@ -83,6 +83,14 @@ describe("a tool's plain name", () => {
     })).toBe("Sub-agent Braindance wants to use create_issue");
   });
 
+  it("prints the literal MCP name each time it appears in a permission reason", () => {
+    for (const name of ["cost$$", "cost$&", "cost$'end", "cost$`start"]) {
+      const id = "mcp.example." + name;
+      expect(withPlainToolName("Ask " + id + " about " + id + "?", id))
+        .toBe("Ask " + name + " about " + name + "?");
+    }
+  });
+
   it("drops Core's reason that only restates the tool, and names the tool plainly in any other", () => {
     expect(isDefaultPermissionReason("Permission required to use exec_command", "exec_command")).toBe(true);
     expect(isDefaultPermissionReason("Permission required to use exec_command.", "exec_command")).toBe(true);

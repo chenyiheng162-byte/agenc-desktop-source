@@ -1,3 +1,4 @@
+import { startTimes } from "./startTimes.js";
 import { execFile, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -113,5 +114,7 @@ export let waitForAppSignature: (() => Promise<void>) | undefined;
 export function startAppSignatureCheck(): void {
   waitForAppSignature = () => appSignature.wait();
   // Each consumer reports a failure in its own words and can retry later.
-  void waitForAppSignature().catch(() => {});
+  const check = waitForAppSignature();
+  if (startTimes) void check.then(() => startTimes?.mark("signatureDone"), () => {});
+  else void check.catch(() => {});
 }

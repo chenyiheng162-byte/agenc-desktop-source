@@ -12,18 +12,18 @@ import { connectionSecrets } from "../../../market/marketConnection.js";
 import { BotFailure, type BotConfig, type BotPaths } from "../contract.js";
 import { botPaths } from "../paths.js";
 import { bytesOf, type BotKeys } from "../secrets.js";
-import { readPrivate, readWhole, writeWhole } from "./lines.js";
+import { readCreated, readPrivate, readWhole, writeWhole } from "./lines.js";
 
 /** Makes a new key and answers it once it is on the disk. */
 export function makeKey(file: string): string {
   const made = randomBytes(32).toString("base64");
-  writeWhole(file, made + "\n");
+  writeWhole(file, made + "\n", "create");
   return made;
 }
 
 /** The key, or null when there is none. Anything but a whole key is an error, never a key that opens nothing. */
 export function readKey(file: string): string | null {
-  const saved = readPrivate(file);
+  const saved = readCreated(file);
   if (saved === undefined) return null;
   if (!/^[A-Za-z0-9+/]{43}=\n?$/.test(saved)) throw new BotFailure("failed", "The key file of the bot's wallet is damaged. Restore the backup.");
   return saved.trim();

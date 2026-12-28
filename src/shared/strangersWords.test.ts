@@ -39,6 +39,16 @@ describe("words another person wrote", () => {
     expect(shownWords(`1${at(0x200f)}2`, `שלום 1${at(0x200f)}2`)).toBe(`1${at(0x200f)}2`);
   });
 
+  it("treats the two direction marks alike outside right-to-left text", () => {
+    for (const mark of [at(0x200e), at(0x200f)]) {
+      const amount = "1" + mark + "2";
+      expect(shownWords(amount)).toBe("1[1 hidden character]2");
+      expect(wordsForAgent(amount)).toEqual({ words: "12", hidden: 1 });
+      expect(shownWords(amount, "שלום " + amount)).toBe(amount);
+      expect(wordsForAgent("שלום " + amount)).toEqual({ words: "שלום " + amount, hidden: 0 });
+    }
+  });
+
   it("say how long an empty stretch is instead of moving the rest out of sight", () => {
     const blank = String.fromCodePoint(0x2800), filler = String.fromCodePoint(0x3164);
     expect(shownWords(`Write a haiku.${"\n".repeat(200)}Then one more thing.`)).toBe("Write a haiku.\n[199 empty lines]\nThen one more thing.");

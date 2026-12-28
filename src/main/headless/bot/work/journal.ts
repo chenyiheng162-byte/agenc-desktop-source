@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import type { Amount, BotPaths } from "../contract.js";
 import { readWhole, writeWhole } from "../store/lines.js";
 import { answerLimit, type AnswerLimit } from "./result.js";
-import type { HeldTimes } from "./times.js";
+import { deliveryDeadline } from "../../../../shared/marketJobs.js";
+import { finishBy, type HeldTimes } from "./times.js";
 
 export type Step =
   /** A claim may be on its way. */
@@ -56,6 +57,8 @@ export interface Row {
   acceptance: string[];
   /** The buyer's words and checks as they were read for the claim, until the wallet service has them itself (`briefOf`). */
   brief?: Brief;
+  /** Initial service delivery in the signed brief, independent of the claim and any later revisions. */
+  agreedBy?: number;
   /** What the buyer wants changed. */
   note: string | null;
   /** What the bot says to a turn-down, for the reviewers. */
@@ -92,6 +95,16 @@ export function rememberBrief(row: Pick<Row, "acceptance" | "taskInText" | "answ
   const brief = view.request.replace(/\s+/g, " ");
   row.taskInText = /\b(?:deliver|submit) (?:a )?(?:readable )?(?:public )?text result (?:through AgenC Market )?with the PR URL, (?:the )?full (?:Market )?task address\b/i.test(brief)
     || /(?:^|[.!?] )(?:include|put) the full (?:Market )?task address in (?:the|your) (?:submission|delivery) text[.!]?(?: |$)/i.test(brief);
+}
+
+/** The order deadline and the earlier reminder to leave time to send or return the job. */
+export function orderDeadline(row: Row): number {
+  return row.from === "service" && row.round === 0 ? deliveryDeadline(row.agreedBy, row.times?.deadline) : 0;
+}
+export function finishWorkBy(row: Row, now: number): number | null {
+  if (!row.times) return null;
+  const deadline = orderDeadline(row);
+  return finishBy(deadline ? { ...row.times, deadline } : row.times, now);
 }
 
 const KEEP_ENDED = 200;

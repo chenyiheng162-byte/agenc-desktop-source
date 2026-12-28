@@ -358,11 +358,13 @@ const PREVIEW_BYTES = 24 * 1024;
 
 export function BuyerEvidence({
   literal = false,
+  checking,
   job,
   refresh,
 }: {
   job: JobView;
   literal?: boolean;
+  checking?: (part: string) => () => void;
   refresh: () => void;
 }) {
   const [evidence, setEvidence] = useState<{
@@ -373,6 +375,13 @@ export function BuyerEvidence({
   }>();
   const [file, setFile] = useState<ReadFile>();
   const action = useAction(refresh);
+  const readFile = async (f: DeliveryFile, manifest: string) => {
+    const verified = checking?.(f.name);
+    const { data } = await readEvidence(job, f.name, manifest, Math.min(8 * 1024 * 1024, f.bytes));
+    await verifyFileBytes(data, f);
+    verified?.();
+    return data;
+  };
   const shown = useRef(false);
   useEffect(() => {
     shown.current = true;
@@ -387,7 +396,9 @@ export function BuyerEvidence({
           void action.run(async () => {
             setEvidence(undefined);
             setFile(undefined);
+            const verified = checking?.("text");
             const { data, manifest } = await readEvidence(job, "text");
+            verified?.();
             const inspected = { text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(data), manifest, files: job.result?.files ?? [] };
             setEvidence(inspected);
             // Read only on Inspect, in sequence. Never follow a link from the message or interpret file markup.
@@ -396,8 +407,7 @@ export function BuyerEvidence({
               if (!shown.current) return;
               if (f.type !== "text/markdown" && f.type !== "text/plain") continue;
               if (!Number.isSafeInteger(f.bytes) || f.bytes <= 0 || f.bytes > PREVIEW_BYTES) continue;
-              const { data: bytes } = await readEvidence(job, f.name, manifest, f.bytes);
-              await verifyFileBytes(bytes, f);
+              const bytes = await readFile(f, manifest);
               if (bytes.includes(0)) continue;
               const preview = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
               if (!preview.trim()) continue;
@@ -420,8 +430,7 @@ export function BuyerEvidence({
           reviewEndsAt={job.autoApproveAt}
           onRetry={() => setEvidence(undefined)}
           onRead={async (f) => {
-            const { data } = await readEvidence(job, f.name, evidence.manifest);
-            await verifyFileBytes(data, f);
+            const data = await readFile(f, evidence.manifest);
             setFile({ name: f.name, bytes: data });
           }}
         />

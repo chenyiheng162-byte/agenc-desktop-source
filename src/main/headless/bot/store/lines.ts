@@ -1,5 +1,5 @@
 /** A file of JSON lines that only grows. A line counts once it is flushed. Half a line at the end is a crash and is cut off. */
-import { closeSync, constants, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, fsyncSync, ftruncateSync, linkSync, openSync, readFileSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -15,8 +15,8 @@ export function writeAll(fd: number, body: string | Uint8Array): void {
 }
 
 /** The old file or the new one, never a half. A link in its place is replaced, not followed. */
-export function writeWhole(file: string, body: string | Uint8Array): void {
-  const beside = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(4).toString("hex")}`);
+export function writeWhole(file: string, body: string | Uint8Array, mode: "replace" | "create" = "replace"): void {
+  const beside = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(mode === "create" ? 16 : 4).toString("hex")}`);
   const fd = openSync(beside, "wx", 0o600);
   try {
     try {
@@ -24,9 +24,35 @@ export function writeWhole(file: string, body: string | Uint8Array): void {
       writeAll(fd, body);
       fsyncSync(fd);
     } finally { closeSync(fd); }
-    renameSync(beside, file);
+    if (mode === "create") {
+      // Publish only fully flushed bytes. A second starter must never replace the first key.
+      let keepTarget = false;
+      try { linkSync(beside, file); }
+      catch (error) {
+        if (!["EPERM", "ENOTSUP", "ENOSYS", "EXDEV", "EMLINK"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        // A relative link also creates exclusively and moves with the secret folder.
+        // Make its target durable first. It must survive even a failed final flush.
+        syncFolder(dirname(file));
+        symlinkSync(basename(beside), file);
+        keepTarget = true;
+      }
+      if (!keepTarget) unlinkSync(beside);
+    } else renameSync(beside, file);
   } catch (error) { unlinkSync(beside); throw error; }
   syncFolder(dirname(file));
+}
+
+/** Only a private sibling with the exact name used by create above. Never follow a second link. */
+export function readCreated(file: string): string | undefined {
+  try { return readPrivate(file); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ELOOP") throw error;
+    const target = readlinkSync(file), prefix = "." + basename(file) + ".";
+    if (!target.startsWith(prefix) || !/^\d+\.[0-9a-f]{32}$/.test(target.slice(prefix.length))) throw error;
+    const saved = readPrivate(join(dirname(file), target));
+    if (saved === undefined) throw error;
+    return saved;
+  }
 }
 
 /** A private JSON file, or null when there is none. Damaged: an error, never an empty answer. */

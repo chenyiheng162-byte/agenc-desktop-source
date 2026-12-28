@@ -9,7 +9,8 @@ import { JobRating } from "../src/renderer/src/components/market/JobRating.js";
 import { SellerStars } from "../src/renderer/src/components/market/SellerStars.js";
 import type { JobView, JobTerms } from "../src/vendor/agenc-wallet/types.js";
 import { jobStartedAt } from "../src/renderer/src/components/market/jobWords.js";
-import { TermsSummary } from "../src/renderer/src/components/market/JobTerms.js";
+import { JobAcceptance } from "../src/renderer/src/components/market/MarketJobs.js";
+import { whenWords, TermsSummary } from "../src/renderer/src/components/market/JobTerms.js";
 
 /** rt5 (rel/0.1.16 55d69382), tester A: stars, totals and times that match everywhere. */
 
@@ -76,19 +77,21 @@ describe("hire times (rt5 A 5)", () => {
     expect(jobStartedAt(job)).toBe(approved + 3000);
     expect(jobStartedAt({ ...job, hiredAt: undefined } as never)).toBe(asked);
   });
-  it("says in plain words why the marketplace deadline is later than the delivery deadline", () => {
-    const terms = { deadline: Math.floor(asked / 1000) + 3600, reviewWindowSecs: 86400, eligibility: null, listingDurationSecs: 3600 } as unknown as JobTerms;
-    const html = renderToStaticMarkup(createElement(TermsSummary, { terms, marketplaceDeadline: Math.floor(approved / 1000) + 3600 }));
-    expect(open(html)).toMatch(/Marketplace takes it until [^.]+\. The agreed time is the delivery deadline\./);
-    const early = renderToStaticMarkup(createElement(TermsSummary, { terms, marketplaceDeadline: terms.deadline - 600 }));
-    expect(open(early)).toMatch(/Marketplace takes it until [^.]+\. That is before the delivery deadline\./);
-    const same = renderToStaticMarkup(createElement(TermsSummary, { terms, marketplaceDeadline: terms.deadline }));
-    expect(open(html)).toContain("Marketplace takes it until");
-    expect(open(same)).not.toContain("Marketplace takes it until");
-    // A few seconds apart, both would read as the same time.
-    const minute = { ...terms, deadline: terms.deadline - terms.deadline % 60 };
-    const seconds = (more: number) => open(renderToStaticMarkup(createElement(TermsSummary, { terms: minute, marketplaceDeadline: minute.deadline + more })));
-    expect(seconds(59)).not.toContain("Marketplace takes it until");
-    expect(seconds(60)).toContain("Marketplace takes it until");
+  it.each(["buying", "working"])("shows one delivery deadline on the %s card", role => {
+    const deadline = asked / 1000 + 3600;
+    const terms = { deadline, reviewWindowSecs: 86400, eligibility: null, listingDurationSecs: 3600 };
+    for (const gap of [305, -305, 0]) {
+      const marketplaceDeadline = deadline + gap;
+      const job = { role, terms, acceptance: [], marketplaceDeadline } as unknown as JobView;
+      const card = open(renderToStaticMarkup(createElement(JobAcceptance, { job })));
+      expect(card).toContain(`Delivery deadline ${whenWords(Math.min(deadline, marketplaceDeadline) * 1000)}`);
+      if (gap) expect(card).not.toContain(whenWords(Math.max(deadline, marketplaceDeadline) * 1000));
+    }
+    const revised = { role, terms, acceptance: [], status: "changes_requested", round: 1, marketplaceDeadline: deadline + 3600 } as unknown as JobView;
+    const card = open(renderToStaticMarkup(createElement(JobAcceptance, { job: revised })));
+    expect(card).toContain(`Revised delivery deadline ${whenWords((deadline + 3600) * 1000)}`);
+    expect(card).not.toContain(whenWords(deadline * 1000));
+    const before = open(renderToStaticMarkup(createElement(TermsSummary, { terms })));
+    expect(before).not.toContain("after the order");
   });
 });

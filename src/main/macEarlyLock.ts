@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { earlierStart, runEarlierStart } from "./earlierStarts.js";
 import { DROPPED_ENVIRONMENT, LAUNCH_PARENT_PID, refusedSwitch, runsUnderAnotherName } from "./launchSnapshot.js";
 import { startMacInstance } from "./macUpdateStartup.js";
+import { startAppSignatureCheck } from "./macAppSignature.js";
 import { resolvePrivateCoreRuntime } from "./privateCoreRuntime.js";
 
 // Reject a forbidden launch before it can acknowledge an update or acquire the profile lock.
@@ -29,3 +30,7 @@ export const macLock = process.platform === "darwin" && app.isPackaged ? startMa
   parentPid: LAUNCH_PARENT_PID, inspector: join(process.resourcesPath, "bundle-processes"),
   requestLock: () => app.requestSingleInstanceLock(),
 }) : undefined;
+
+// Let codesign run while the rest of main loads. Only the lock winner
+// starts it. Each consumer still waits and handles verification failure.
+if (macLock) startAppSignatureCheck();

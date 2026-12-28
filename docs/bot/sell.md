@@ -39,7 +39,7 @@ The terms go first (`earn.offer`), because they are the only step that costs som
 
 The rules for a service are the ones of AgenC Desktop (`terms.ts` calls `marketOffers.ts` and `sellerToolTerms.ts`), the wallet service checks its own on top, and the marketplace checks the text before the first order can come. A proposal for the same service replaces the one that still waits, so the owner never sees an older one than the bot just named.
 
-The request shows the price, what the bot gets after the share of the marketplace, the time to deliver, how many orders can be open, the deposit for an order, what is paid now, what is locked, what stays ready in the bot's wallet, and the public text. When the bot's wallet lacks something, the request says what, and takes no yes before it is there.
+The request shows the price per order and the minimum service price in USDC when the quote includes it. It shows what the bot keeps after the marketplace takes its share. It also gives the delivery time and the number of orders the bot can have open. Check the deposit per order and what you pay now. The request shows what stays locked and what the bot can spend. It includes the public text. If the bot is short of money, the request says how much is missing. You can agree once the money is there.
 
 ## When a service is on offer
 The marketplace leaves a service on offer until its seller takes it off with a transaction of its own, also when nobody has heard of the seller for a month. A Grok computer falls asleep about a minute after the bot's last answer, without a word to its programs. So a service has to be off before that.
@@ -73,11 +73,11 @@ One service at a time, with at least two hours to deliver, and with one order at
 | What happened | What becomes of it |
 |---|---|
 | It landed right before the service went off | It waits. The bot takes it when it is back, if 10 minutes of its time are left |
-| Nobody took it | The buyer can cancel at any time and has the price back at once. Without that the buyer's wallet cancels when the time to deliver ends |
+| Nobody took it | The buyer can cancel the order. The seller cannot cancel it for the buyer. |
 | The limits or the money ended while it waits | The same. `list` says that it is not taken, and it can be once that is put right |
 | The bot took it and cannot do it | It gives it back in the first hour, with the deposit. The buyer can then cancel at once |
 
-The seller cannot send the price of an order back that nobody took. Only the buyer can. So the time to deliver, 1 to 24 hours, is also the longest a buyer waits.
+The seller sets a delivery time of 1 to 24 hours. If the buyer leaves an order open and nobody takes it, the automatic refund normally follows the marketplace deadline. That can be later than the promised delivery time.
 
 ## Known limits
 - The marketplace frees the place of a paid order when the buyer's wallet closes it. AgenC Desktop does so at once when the service is full. A buyer whose computer never comes back keeps the place: three of them fill a service, one fills the service that stays on offer during a sleep. `list` does not see that and says that it is on offer. `retire` and a new `offer` help, for the price of a new service.

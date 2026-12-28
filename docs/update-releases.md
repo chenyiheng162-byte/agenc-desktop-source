@@ -127,12 +127,11 @@ user's click.
    mismatch, mounts it read-only and hidden, checks the disk image's app with
    `codesign --verify --deep --strict`, copies it with `ditto`, and accepts the
    copy only with the running app's bundle identifier and executable, exactly
-   the offered version, an intact signature and no quarantine attribute. The
-   swap happens after the app quits, from the app's own executable in Node
-   mode: a shell would add `PWD`, `SHLVL` and `_` to the environment of the
-   version it starts, and the relaunch must not. The helper reads its
-   parameters, which include the environment, from a pipe; nothing of it is
-   written to disk or to the log. The page URL comes only from the bundled
+   the offered version, an intact signature and no quarantine attribute.
+   After the app quits, a helper swaps the bundles. It runs on the Node
+   runtime bundled with Core. It reads the launch settings and environment
+   from a pipe so the new app gets the same environment. The helper keeps
+   these values out of files and logs. The page URL comes only from the bundled
    configuration, never from the feed. Windows installers are not code signed
    yet; the signed manifest and the SHA-512 check are the trust chain there
    until a certificate exists. Linux AppImage replaces the file in place after
@@ -154,11 +153,12 @@ user's click.
    name against `agenc-desktop`. It skips an already installed or older version.
    It installs a newer version with `apt-get install --no-remove` (so new
    dependencies come from the system's repositories and nothing is removed),
-   and checks that dpkg now lists that version. The new version is started by
-   a helper the main process spawns with the launch snapshot, in Node mode like
-   the macOS one, because Electron's `app.relaunch()` starts it with
-   `no_new_privs`, which Chromium's setuid sandbox cannot run under. The
-   helper starts through bash with every descriptor but 0, 1 and 2 closed:
+   and checks that dpkg now lists that version. The main process passes
+   the launch snapshot to a helper that starts the new version. Like the
+   Mac helper, it uses the Node runtime bundled with Core. Electron's
+   `app.relaunch()` sets `no_new_privs`, which prevents Chromium's setuid
+   sandbox from running.
+   The helper starts through bash with every descriptor but 0, 1 and 2 closed:
    Node's spawn would otherwise pass on the old copy's sockets (its session
    bus connection, its DevTools port) to the new version.
    electron-updater's own `DebUpdater` install (a synchronous `pkexec` that

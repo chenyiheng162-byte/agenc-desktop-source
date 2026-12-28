@@ -5,6 +5,7 @@ import { App } from "./src/App.js";
 import { FirstRunFlow } from "./src/components/FirstRunFlow.js";
 import { StartupLoading } from "./src/components/StartupLoading.js";
 import { applyTheme, loadSettings } from "./src/settings.js";
+import { observeStart } from "./src/startTimes.js";
 import { startWarmUp } from "./src/warmStartApp.js";
 import "@xterm/xterm/css/xterm.css";
 import "./chatStyles.js";
@@ -110,3 +111,4 @@ createRoot(container).render(
 // Market and Plugins get ready while the person looks at the first screen
 // (welcome and setup included): after it has painted, when the app is idle.
 if (nativeBridge) startWarmUp();
+if (window.agenc.reportStartTime) observeStart(window.agenc.reportStartTime);

@@ -100,7 +100,7 @@ function fakeWallet() {
   return { ...wallet, call, wallet };
 }
 
-async function setup() {
+async function setup(fake = fakeWallet()) {
   const dom = installMiniDom();
   Object.assign(dom.document, { compatMode: "CSS1Compat" });
   const create = dom.document.createElement.bind(dom.document);
@@ -117,7 +117,6 @@ async function setup() {
     if (tag === "textarea") Object.defineProperty(el, "defaultValue", { set: value => { el.value = value; } });
     return el;
   };
-  const fake = fakeWallet();
   dom.window.agenc = { marketCall: fake.call, timeline: false, marketPrivateProcessing: async () => "Local" };
   const { MarketHire } = await import("../src/renderer/src/components/market/MarketHire.js");
   const { createRoot } = await import("react-dom/client");
@@ -594,6 +593,36 @@ it.each(["NETWORK", "unknown", "different", "unverified", "wrong amount", "NOT_E
     expect(f.decisions).toEqual(["purchase-4", "purchase-5", "purchase-7"]);
     expect(f.quotes.at(-1)?.request).toBe("C");
   }
+});
+
+it("checks each interrupted post once on restart and keeps the button for a missing answer", async () => {
+  const fake = fakeWallet();
+  const f = await setup(fake);
+  await f.add("No reply");
+  await f.add("Posted");
+  f.wallet.change = q => Object.assign(q, { parallelPosts: 2 });
+  f.wallet.beforeAnswer = async () => "unknown";
+  await click(f.button("Post all 2"));
+  await f.leave();
+  f.funded.delete("purchase-3");
+  f.call.mockClear();
+  vi.resetModules();
+  const again = await setup(fake);
+  await tick();
+  await again.leave();
+  await again.render();
+  await tick();
+  expect(f.call.mock.calls).toEqual([
+    ["approvals.outcome", { approvalId: "purchase-3" }],
+    ["approvals.outcome", { approvalId: "purchase-4" }],
+  ]);
+  expect(again.list().querySelectorAll("strong").map(title => title.textContent)).toEqual(["No reply"]);
+  expect(again.button("Check result").hasAttribute("disabled")).toBe(false);
+  expect(again.box.textContent).not.toContain("Post all");
+  f.funded.add("purchase-3");
+  await click(again.button("Check result"));
+  expect(disk.books.get(scope)?.posts).toBeUndefined();
+  expect(f.decisions).toEqual(["purchase-3", "purchase-4"]);
 });
 
 it("reopens during the second post with only its saved ID and never continues the old press", async () => {

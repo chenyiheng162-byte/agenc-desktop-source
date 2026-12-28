@@ -970,12 +970,20 @@ function useMarketSnapshot(enabled: boolean, panel: boolean) {
 }
 
 function useWalletCards(state: MarketSnapshot) {
-  return useMemo(() => {
-    // The approval queue can be a read behind the verified hire, also in chat.
-    const pending = state.approvals.filter(approval => !state.buying.some(job => job.id === approval.jobId &&
-      (job.publicationVerified || job.status === "declined" || job.status === "paid" || job.status === "refunded")));
-    return approvalsWithServiceMoney(pending, state.overview?.agents ?? []);
-  }, [state.approvals, state.buying, state.overview]);
+  const pending = useMemo(() => {
+    // The queue can lag a verified hire. Check all outstanding IDs in one
+    // pass and keep the original approval order, including unverified jobs.
+    if (!state.approvals.length) return state.approvals;
+    const ids = new Set(state.approvals.map(approval => approval.jobId));
+    for (const job of state.buying) {
+      if (job.publicationVerified || job.status === "declined" || job.status === "paid" || job.status === "refunded") {
+        ids.delete(job.id);
+        if (!ids.size) return [];
+      }
+    }
+    return state.approvals.filter(approval => ids.has(approval.jobId));
+  }, [state.approvals, state.buying]);
+  return useMemo(() => approvalsWithServiceMoney(pending, state.overview?.agents ?? []), [pending, state.overview]);
 }
 
 export function useMarketPanel(): MarketPanelState {
@@ -1048,7 +1056,7 @@ export function useMarketApprovals(enabled: boolean): {
   const { buying, working, workAsks = [], offerAsks = [], workerSetup = [], earnsNotBack = [], inbox = [], recovery = null } = state;
   const chats = useMemo(() => chatsForLiveCards(state.chats, workAsks, approvals),
     [state.chats, workAsks, approvals]);
-  const deliveries = jobsWaitingForPerson(buying, working);
+  const deliveries = useMemo(() => jobsWaitingForPerson(buying, working), [buying, working]);
   const agentNames = useMemo(() => Object.fromEntries((state.overview?.agents ?? []).map(agent => [agent.id, agent.name])),
     [state.overview]);
   const read = useCallback(() => feed?.readCards(), []);

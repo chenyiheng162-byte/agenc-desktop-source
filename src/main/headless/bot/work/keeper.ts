@@ -13,12 +13,13 @@ import { shortId } from "../ids.js";
 import { amountOf, readUsdc, sol, usdc, words } from "../money.js";
 import { inChat, namesAddress, NOT_OUTSIDE, others, plain, quoted, RUN_ONLY_THERE, when } from "../words.js";
 import { Desk } from "./desk.js";
-import { briefOf, Journal, rememberBrief, type Row } from "./journal.js";
+import { briefOf, finishWorkBy, Journal, orderDeadline, rememberBrief, type Row } from "./journal.js";
 import type { WorkResult } from "./result.js";
 import { lookThroughAll } from "./room.js";
 import { agreedOutputs, currencyOf, unitsOf, wantsPullRequest, type OpenJob, type RefusedJob } from "./rules.js";
 import { Runs } from "./runs.js";
-import { finishBy, FREE_RETURN_SECS, heldStep, returnIsFree } from "./times.js";
+import { workDeadline } from "../../../../shared/marketJobs.js";
+import { FREE_RETURN_SECS, heldStep, returnIsFree } from "./times.js";
 
 /** The longest job text the folder keeps. A chat gets its first part. */
 const WHOLE = 400_000;
@@ -314,6 +315,7 @@ export class Keeper {
     }
     if (!held && view.status !== "delivered" && view.status !== "in_review" && (!old || old.step === "ended")) return;
     const row: Row = old ?? { ...this.fresh(ctx, task, view.title, view.listing ? "service" : "open", ""), takenAt: view.parties?.claimedAt ?? now, step: "taking" };
+    if (view.terms?.deadline) row.agreedBy = view.terms.deadline;
     if (held) {
       if (view.sending === "claim") row.step = "taking";
       else {
@@ -457,6 +459,7 @@ export class Keeper {
   }
   rowOf(ctx: BotContext, job: OpenJob | WorkerJobView, session: string): Row {
     return { ...this.fresh(ctx, job.task, job.title, (job as OpenJob).listing ? "service" : "open", session), pay: amount(job.payout), deposit: amount(job.deposit),
+      ...(job.listing && { agreedBy: workDeadline(job) }),
       reviewSecs: job.reviewSeconds, pullRequest: wantsPullRequest(job), brief: { request: job.request, acceptance: [...job.criteria] },
       // Enough to start with, and never later than the truth: the claim lands after this. A bot gets its job without another
       // dozen requests, the next tick reads the exact times.
@@ -554,7 +557,7 @@ export class Keeper {
     }
     if (row.times.depositOut && !free && row.deposit)
       this.#notice(ctx, row, "late", `The first hour of the job ${quoted(row.title)} is over, probably while this computer slept. The deposit of ${words(row.deposit)} now comes back only with the delivery${
-        row.times.deadline ? `, until ${when(row.times.deadline * 1000)}` : ""}.`);
+        row.times.deadline ? `${orderDeadline(row) ? ". The escrow accepts it" : ","} until ${when(row.times.deadline * 1000)}` : ""}.`);
   }
 
   // ------------------------------------------------------------- the bot
@@ -574,7 +577,9 @@ export class Keeper {
     const offer = view.listing ? await ctx.reader.call("overview", { localOnly: true }).then(({ agents }) => agents.flatMap(agent => agent.earn.offers).find(one => one.listing === view.listing), () => undefined) : undefined;
     // The network can have been away in the moment of the change.
     if (row.round > 0 && row.note === null) row.note = await this.#wish(ctx, row);
-    const until = row.times && finishBy(row.times, this.clock(ctx));
+    if (view.terms?.deadline) row.agreedBy = view.terms.deadline;
+    const due = orderDeadline(row), until = finishWorkBy(row, this.clock(ctx));
+    const deliverBy = due || until;
     const folder = this.desk.open({ task: row.task, round: row.round, title: plain(row.title, 120), text: plain(brief.request, WHOLE), checks, files, note: row.note && plain(row.note), deliverBy: until });
     row.session = session;
     row.seenAt = now;
@@ -594,13 +599,15 @@ export class Keeper {
       doItNow(row.job),
       rule,
       files.length > 0 && "Make the files named in data.files with action run, in /job/out.",
-      until && `Hand it in by ${when(until * 1000)}, ${left} minutes from now.`,
+      due ? `Delivery is due ${when(due * 1000)}.` : "",
+      until && `${due ? "To leave time to send it or return the job, finish" : "Hand it in"} by ${when(until * 1000)}, ${left} minutes from now.`,
       row.round > 0 ? "The buyer keeps the work you handed in before and gets the whole price back when this job is given back. So action give_back asks the person first."
         : "If you cannot do it, give it back at once with action give_back.",
       nothingGoesThere(`${brief.request} ${row.note ?? ""}`)].filter(Boolean).join(" ");
     const whole = say(RUN_ONLY_THERE), text = whole.length <= MAX_TEXT ? whole : say("");
     // What is ours stands before the words of the buyer, so that nobody takes it for theirs.
-    return { ok: true, text, data: { state: "yours", job: row.job, task: row.task, round: row.round, deliver_by: until ? new Date(until * 1000).toISOString() : null, minutes_left: left,
+    return { ok: true, text, data: { state: "yours", job: row.job, task: row.task, round: row.round,
+      deliver_by: deliverBy ? new Date(deliverBy * 1000).toISOString() : null, ...(due && until && { finish_by: new Date(until * 1000).toISOString() }), minutes_left: left,
       run_code: `${RUN_ONLY_THERE} Give it job ${row.job} and command. There data.folder is /job: a command starts in /job/work, what came with the job is in /job/in, and files for the buyer go into /job/out. ${NOT_OUTSIDE}`,
       folder, files, ...(offer && { service: { name: offer.name, summary: offer.summary, gives: offer.terms?.outputs ?? [] } }),
       ...others({ title: row.title, text: brief.request, checks, ...(row.note && { changes: row.note }) }) } };

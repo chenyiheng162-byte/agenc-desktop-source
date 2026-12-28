@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { WalletClientError, type WalletClient } from "../../../../vendor/agenc-wallet/socket-client.js";
@@ -11,13 +11,18 @@ import { ownerSecret, saltOf } from "../owner/secret.js";
 import { releasePage } from "../package/package.fixture.js";
 import { botPaths, prepareFolders } from "../paths.js";
 import { base58 } from "../testing/keys.js";
-import { makeOwnerKey } from "../store/key.js";
+import { makeKey, makeOwnerKey } from "../store/key.js";
 import { status } from "../status/module.js";
 import { WITH_BUYER } from "../words.js";
 import { writeWhole } from "../store/lines.js";
 import { allowed, type Caller } from "../channel/server.js";
-import { openBackground, type Background, type BackgroundDeps } from "./run.js";
+import { machineKey, openBackground, type Background, type BackgroundDeps } from "./run.js";
 import type { OpenWallet } from "./wallet.js";
+
+vi.mock("node:fs", async original => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, linkSync: vi.fn(fs.linkSync) };
+});
 
 const SECRET = Buffer.alloc(32, 7).toString("base64");
 const OWNER = "Main11111111111111111111111111111111111111", BOT = "Bot111111111111111111111111111111111111111";
@@ -85,6 +90,54 @@ beforeEach(() => {
   now = Date.now();
 });
 afterEach(async () => { await background?.stop(); background = null; rmSync(paths.home, { recursive: true, force: true }); });
+
+it.each(["config", "ownerKey"] as const)("does not create a replacement key when only %s survives", field => {
+  writeWhole(paths[field], "existing");
+  expect(() => machineKey(paths)).toThrow("Restore the backup");
+  expect(existsSync(paths.machineKey)).toBe(false);
+  expect(readFileSync(paths[field], "utf8")).toBe("existing");
+});
+
+it("keeps the first machine key if a second setup tries to publish another", () => {
+  const first = machineKey(paths);
+  expect(() => makeKey(paths.machineKey)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+  expect(machineKey(paths) === first).toBe(true);
+});
+
+it.each(["EPERM", "ENOTSUP", "ENOSYS", "EXDEV", "EMLINK"])("publishes a whole private machine key without hard links (%s)", code => {
+  const blocked = () => { throw Object.assign(new Error(code), { code }); };
+  vi.mocked(linkSync).mockImplementationOnce((from, to) => {
+    expect(existsSync(to)).toBe(false);
+    expect(statSync(from).size).toBe(45);
+    return blocked();
+  });
+  const first = machineKey(paths);
+  expect(statSync(paths.machineKey).mode & 0o777).toBe(0o600);
+  vi.mocked(linkSync).mockImplementationOnce(blocked);
+  expect(() => makeKey(paths.machineKey)).toThrow(expect.objectContaining({ code: "EEXIST" }));
+  expect(machineKey(paths) === first).toBe(true);
+});
+
+it("keeps a key published by another starter during the failed link", () => {
+  let first = "";
+  vi.mocked(linkSync).mockImplementationOnce(() => {
+    first = makeKey(paths.machineKey);
+    throw Object.assign(new Error("unsupported"), { code: "ENOTSUP" });
+  });
+  expect(machineKey(paths) === first).toBe(true);
+  expect(machineKey(paths) === first).toBe(true);
+});
+
+it("never follows a second link in place of the published key", () => {
+  vi.mocked(linkSync).mockImplementationOnce(() => { throw Object.assign(new Error("unsupported"), { code: "EPERM" }); });
+  machineKey(paths);
+  const target = join(dirname(paths.machineKey), readlinkSync(paths.machineKey));
+  rmSync(target);
+  expect(() => machineKey(paths)).toThrow();
+  makeKey(paths.ownerKey);
+  symlinkSync("owner.key", target);
+  expect(() => machineKey(paths)).toThrow();
+});
 
 async function start(modules: BotModule[] = [], more: Partial<BackgroundDeps> = {}): Promise<Background> {
   background = openBackground({ paths, network: "sandbox", version: "1", open: wallet.open, enroll: true, modules, quickMs: 20, slowMs: 200, now: () => now, ...more });

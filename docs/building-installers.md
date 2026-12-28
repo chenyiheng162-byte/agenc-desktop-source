@@ -374,7 +374,7 @@ manual installer command supports both ad-hoc and Developer ID builds explicitly
 - Linux AppImages and `.deb` packages are not signed at all, as usual.
 
 `npm run dist:mac` selects the Developer ID path and starts with
-`release:preflight:mac`. The current invitation DMGs use
+`release:preflight:mac`. The invitation DMGs for 0.1.7 use
 `npm run dist:mac:installer -- --arch arm64` and `--arch x64` instead.
 Ad-hoc seals establish file integrity, not a named publisher or notarization.
 0.1.7 also has a custom macOS bundle updater; it does not require Squirrel
@@ -413,6 +413,14 @@ Electron then also refuses `child_process.fork` in the main process, whatever pr
 channel. A run from the source has the fuse on, so only an installed app shows this (`tests/no-fork.test.ts`).
 
 ## Where the files go
+
+Download the public Mac and Linux releases from
+[agenc.ag/desktop](https://agenc.ag/desktop). The installers work without
+a code. They ignore codes in older commands. Windows downloads are paused.
+
+### Invitation downloads for 0.1.7
+
+The following route and settings applied to that private release.
 
 0.1.7 downloads go through
 `https://agenc.ag/api/desktop/invite/<platform>?code=AGNC-XXXXX-XXXXX-XXXXX-XXXXX&version=0.1.7`.
@@ -479,84 +487,65 @@ stapling or Gatekeeper failure stops packaging. Signed update builds through
 `dist:mac` retain their stricter preflight; configuring a download certificate
 alone does not publish an update or change invitation access.
 
-## Current invitation installation paths
+## Public installers
 
-Each command below fetches a script over HTTPS. The placeholder must be
-replaced with the recipient's code. Give each person one code.
+The Mac and Linux commands fetch a script over HTTPS. Neither needs a code.
+Older commands that pass a code or set `AGENC_INVITE_CODE` still work.
+The scripts ignore the code.
 
-macOS, as the normal user:
-
-```sh
-curl -fsSL https://get.agenc.ag/desktop.sh | sh -s -- AGNC-XXXXX-XXXXX-XXXXX-XXXXX
-```
-
-Windows, normal 64-bit PowerShell 5.1+, never administrator PowerShell:
-
-```powershell
-& ([scriptblock]::Create((irm https://get.agenc.ag/desktop.ps1))) AGNC-XXXXX-XXXXX-XXXXX-XXXXX
-```
-
-The environment form sets the code before evaluation:
-
-```powershell
-$env:AGENC_INVITE_CODE = "AGNC-XXXXX-XXXXX-XXXXX-XXXXX"
-irm https://get.agenc.ag/desktop.ps1 | iex
-```
-
-Ubuntu 24.04+ or Debian 13, with wget first for stock desktops without curl:
+On a Mac with Apple silicon, run this as your normal user.
 
 ```sh
-wget -qO- https://get.agenc.ag/desktop-linux.sh | sh -s -- AGNC-XXXXX-XXXXX-XXXXX-XXXXX
-curl -fsSL https://get.agenc.ag/desktop-linux.sh | sh -s -- AGNC-XXXXX-XXXXX-XXXXX-XXXXX
+curl -fsSL https://get.agenc.ag/desktop.sh | sh
+```
+
+On Ubuntu 24.04 or later or Debian 13, choose wget or curl.
+
+```sh
+wget -qO- https://get.agenc.ag/desktop-linux.sh | sh
+```
+
+Or use curl.
+
+```sh
+curl -fsSL https://get.agenc.ag/desktop-linux.sh | sh
 ```
 
 `curl -fsSL` fails on HTTP errors, hides progress, shows errors and follows
 redirects. `wget -qO-` writes the script quietly to stdout. `|` sends it to
-stdin of the shell. `sh -s -- CODE` reads commands from stdin and passes
-CODE as the first argument. An exported `AGENC_INVITE_CODE` is the fallback;
-an explicit argument wins. In PowerShell, `irm` fetches text,
-`scriptblock::Create` parses it, and `&` invokes it with the code. In the
-environment form, `iex` evaluates the piped text.
+the shell, which runs the script. On Linux, the script installs the `.deb`
+with apt and administrator access. Otherwise it installs the version
+without a window in your home folder.
 
-Linux wraps its install body in a function called on the last line.
-PowerShell wraps its body in a script block. An incomplete body does not
-run. The macOS script currently runs at top level and lacks that cut-off
-download protection. Save and review it after a successful fetch if you
-need to avoid streaming execution. This is a code limitation, not a checksum
-guarantee: checksums cover the downloaded installer, not the script itself.
+Both scripts call `main` at the end. To review a script first, save it
+and wait for the download to finish before running it.
 
-Each script validates format, checks the system, requests the invitation
-route with a pinned version, follows its redirect into a temporary folder,
-and compares the file with a pinned SHA-256 before installing. The curl and
-PowerShell asset downloads enforce HTTPS redirects. The wget fallback does
-not restrict redirect protocols. It still verifies SHA-256 before apt runs.
-Temporary downloads are cleaned after normal completion or handled failures.
+Each script checks the system and downloads the public installer.
+Both require HTTPS for download redirects, even when Linux uses wget.
+Each checks the installer against a pinned SHA-256 before installing.
+The checksum covers the installer file only.
 
 | Platform | Installation and refusals |
 | --- | --- |
-| macOS | Requires 13.5+. Chooses native Apple silicon even under Rosetta, or Intel. Mounts the verified DMG read-only, checks the app seal before and after copying into a sibling staging folder, then moves it without overwriting. Defaults to `~/Applications/AgenC.app`. Refuses sudo, an existing destination, and `/Applications/AgenC.app` with the default destination. `--destination /absolute/folder` after the code selects a writable target and skips the separate `/Applications` check. It refuses quarantine and never strips it or opens the app. |
-| Windows | Requires Windows 10/11 x64 desktop and 64-bit PowerShell 5.1+. Refuses elevation, running AgenC, registered installs in either registry view, and occupied per-user or Program Files paths. An empty ordinary leftover folder is allowed when no install is registered. Verifies SHA-256 and refuses Mark-of-the-Web. Runs NSIS silently with `/S /currentuser /D=...` into `%LOCALAPPDATA%\Programs\AgenC`. Never removes security attributes or launches the app. NSIS failure may leave partial installed state. Sessions also need Git for Windows. |
-| Linux deb | Requires x86_64, amd64 packages, apt and glibc 2.38+. Downloads under `/tmp` with curl or wget. Verifies SHA-256 before `sudo apt-get install -y --no-remove -o DPkg::Lock::Timeout=120` with stdin detached. sudo prompts on the terminal; root skips sudo. Installs under `/opt/AgenC`. The package makes `chrome-sandbox` root-owned mode 4755. Upgrades older packages; leaves 0.1.7 or newer alone without a claim. Adds no repository and does not launch the app. |
-| Linux AppImage | Separate invitation platform. Direct download only, with a manual checksum check and `chmod +x`. Requires glibc 2.38+, FUSE 2 and permitted sandbox support. Default Ubuntu 24.04+ sandbox restrictions block it; use deb there. |
+| macOS | Requires macOS 13.5 or later on Apple silicon. The script checks the app seal before and after copying. It refuses sudo and an existing destination. The default is `~/Applications/AgenC.app`. With that default, an existing `/Applications/AgenC.app` also stops installation. Use `--destination /absolute/folder` to choose another writable folder. |
+| Windows | Downloads are paused. |
+| Linux deb | Requires x86_64, apt and glibc 2.38 or later. The script installs into `/opt/AgenC` and adds no repository. It upgrades an older package and leaves the same or a newer version alone. |
+| Linux AppImage | Download the file directly. Check its SHA-256 and make it executable with `chmod +x`. It needs glibc 2.38 or later and FUSE 2. The system must allow the Chromium sandbox. Use the deb on Ubuntu 24.04 or later. |
 
 For Gatekeeper after a browser download, open the app once, choose Done,
 then System Settings > Privacy & Security > Open Anyway. Authenticate and
-confirm Open. Windows browser downloads may require Keep, then SmartScreen's
-More info > Run anyway. Smart App Control or managed-device policy can
-block the unsigned app without an override. These scripts do not disable
-security policy, remove quarantine or remove Mark-of-the-Web.
+confirm Open.
 
-The public [install guide](https://agenc.ag/docs/desktop/install) has the
-browser URL and all five asset names. The
+The public [install guide](https://agenc.ag/docs/desktop/install) lists
+the current downloads. The
 [error reference](https://agenc.ag/docs/desktop/troubleshooting#installation-errors)
 includes every script message, HTTP status and user action. Those public
 guides contain no maintainer configuration or owner records.
 
-Updating from 0.1.6 is manual because the public feed does not offer 0.1.7.
-Quit first. On Windows uninstall in Settings > Apps. On macOS move the old
-app to the Trash. Then run the corresponding invitation command. Linux deb
-upgrades with the command; AppImage users download the new file. Keep the
-data folder so chats, settings and keys stay.
+For an older copy that needs a manual update, use the public installer
+for your system. Keep your data folder. On a Mac, quit AgenC and move the
+old app to the Trash before reinstalling. On Linux, run the installer
+again to upgrade the deb. For an AppImage, quit and replace the file.
 
 ### Packaged tests over CDP
 

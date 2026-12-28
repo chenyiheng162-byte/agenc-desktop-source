@@ -24,7 +24,9 @@ Every call answers after 40 seconds at the latest, because a chat gives up later
 
 A conversation is known by the number Grok gives it (`gen_ai.conversation.id`), kept as a short digest. A job belongs to the conversation that took it. Another one hears `busy` until five minutes after the first one last asked for it.
 
-A job comes as `{job, title, text, checks, files, changes, folder, deliver_by, minutes_left}`. Title, text, checks and changes are a stranger's words, behind the fixed sentence. The answer tells the bot to do the work in the same turn, because the computer may sleep about a minute after its answer.
+For the first delivery of a service order, `deliver_by` gives the deadline. When present, `finish_by` is the earlier reminder to finish. `minutes_left` counts down to that reminder. This leaves time to send the work or return the job.
+
+The reply names the `job` and its `folder`. Put the requested `files` in `/job/out`. The fixed warning comes before the buyer's words in `title`, `text`, `checks` and `changes`. The answer tells the bot to do the work in the same turn because the computer may sleep about a minute after its answer.
 
 ## Which jobs it takes
 `rules.ts`, a pure function. The wallet service already leaves out what this worker cannot claim and says why (`work.list`, `leftOut`). The rules add what this bot can hand in (.txt, .md, .csv, .json) and the owner's limits. The wallet service checks the limits again before it signs.
@@ -85,7 +87,7 @@ What was handed in and could not be sent goes out by itself only when that can h
 
 ## Time
 - Every time of a job is by the marketplace's clock, which the wallet service gives with its list. A job is given back for its time only after that clock was asked: this computer's clock can be wrong.
-- The first delivery brings the deposit back. So does giving the job back in its first hour. The bot is told to be done ten minutes before that hour ends. What is not handed in by then is given back by itself.
+- The first delivery brings the deposit back. So does giving the job back in its first hour. While both limits apply, finish five minutes before delivery is due or ten minutes before the free return period ends, whichever comes first. If the bot still has the job as the free return period runs out, AgenC tries to give it back.
 - A job that no bot opened within 40 minutes is given back.
 - When the computer slept through the first hour, the deposit comes back only with a delivery. The job then stays with the bot until its own deadline, and a notice says so with the amount and the time.
 - After the deadline the claim is closed at once, because its rent comes back then. A notice says what was lost.

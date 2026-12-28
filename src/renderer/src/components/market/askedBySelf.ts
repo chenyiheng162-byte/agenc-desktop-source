@@ -56,6 +56,7 @@ export function lookedAtAsked(job: Pick<JobView, "id" | "requiredFileNotice">): 
 /** Jobs that no longer wait on a change Market asked for forget it. */
 export function forgetAsked(jobs: readonly Pick<JobView, "id" | "status">[]): void {
   const all = marks();
+  if (!all.size) return;
   let changed = false;
   for (const job of jobs) if (job.status !== "changes_requested" && all.delete(job.id)) changed = true;
   if (changed) save();

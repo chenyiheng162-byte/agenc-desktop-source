@@ -55,12 +55,13 @@ function thenOf({ kind, data }: Ask): string | undefined {
 }
 /** The yes to a service is for everything it takes to sell (sell/asks.ts). The question says each of these that stands above it, so that nothing is asked after it and nothing is made up. */
 const SOLD: Readonly<Record<string, string>> = {
-  Price: "the new price", "Time to deliver": "the time to deliver and that the deposit goes to the buyer after it", Text: "that the words are new", "Buyers pay": "the service and its price", "The bot gets": "what the bot gets of it",
+  Price: "the new price", "Time to deliver": "the time to deliver and that the deposit goes to the buyer after it", Text: "that the words are new", "Buyers pay": "the service and its price", "Minimum service price": "the minimum service price", "The bot gets": "what the bot gets of it",
   "On offer": "whether it stays on offer while you sleep and how often a routine looks then", "While asleep": "what becomes of it while you sleep", Deposit: "the deposit for each order", "Without asking": "how many orders you take without asking",
 };
 const SOLD_BY: readonly AskKind[] = ["offer", "offer_change"];
 /** What belongs into the one question, where that is not simply what it is and what it costs. */
 const SAY: Partial<Record<AskKind, string>> = {
+  hire: "what it is, what it costs and when delivery is due",
   changes: "what the worker is asked to do better, and that the money stays held", turn_down: "that it is refused for good, when the money comes back, and what that costs",
   limits: "what you may do alone: how many jobs, or how many orders when that is in it, the most that can be put down or spent together, and until when", send: "how much goes to which address, the whole of it", stop: "that it is for good and what comes back",
   choose: "which delivery gets how much, and which get nothing",
@@ -90,7 +91,7 @@ export function onCard(call: ToolCall, ask: string, text: string, mark: object, 
 }
 /** What a person hears before they answer. The other figures stand in `data`, for when they ask. A kind that is not here tells all of them. */
 const FIRST: Partial<Record<AskKind, readonly string[]>> = {
-  hire: [], post: ["Contest"], pay: [], choose: ["The others", "What follows"], changes: ["Your words"], turn_down: ["Your words", "What follows"], claim: ["Pays you", "Deposit"], offer: Object.keys(SOLD), offer_change: Object.keys(SOLD),
+  hire: ["Deliver by"], post: ["Contest"], pay: [], choose: ["The others", "What follows"], changes: ["Your words"], turn_down: ["Your words", "What follows"], claim: ["Pays you", "Deposit"], offer: Object.keys(SOLD), offer_change: Object.keys(SOLD),
   limits: ["Work", "Buying", "Until"], send: ["To", "Then left"],
 };
 /** The time to deliver of a service that is there is news only where it changes. */
@@ -175,9 +176,10 @@ export function openChat({ desk, secret, alone, now, file }: ChatDeps) {
     const back = ask.kind === "hire" || ask.kind === "post" ? ours.find(line => line.label === "Deposit")?.value : undefined;
     const lead = [before, mind].filter(Boolean).join(" "), sells = SOLD_BY.includes(ask.kind);
     const says = (total: string) => [`${quote.heading}?`, ...lines, `Together: ${total}${back ? `. Of that ${back.replace(",", "")}` : ""}`, quote.warning].filter(Boolean).join("\n"), tell = shows ? `${again ? HEARD(ask.id) : ""}${TELL_WITH_IT(ask.id, withoutDust(quote.total), data.no_more_changes === true)}` : `${again ? HEARD(ask.id) : ""}${TELL(ask.id, sells ? [...needed.map(line => SOLD[line.label]), "and what it costs once"].join(", ") : SAY[ask.kind])}${sells ? OTHERWISE : ""}`;
+    const guidance = ask.kind === "hire" ? tell + " Do not call hire again or refresh the quote before passing on their answer." : tell;
     const words = [lead, says(withoutDust(quote.total))].filter(Boolean).join("\n");
     return {
-      ok: true, text: `${words}\n${tell}`, ...onCard(call, ask.id, [call.tap && before, says(most.together), mind].filter(Boolean).join("\n"), { ...heard, what: quote.heading }, words, tell, onlyTapped(call, ask.kind)),
+      ok: true, text: `${words}\n${guidance}`, ...onCard(call, ask.id, [call.tap && before, says(most.together), mind].filter(Boolean).join("\n"), { ...heard, what: quote.heading }, words, guidance, onlyTapped(call, ask.kind)),
       data: { ...data, state: "asked", ask: ask.id,
         figures: { what: quote.heading, ...Object.fromEntries(ours.map(line => [line.label, line.value])), together: quote.total, ...(most.together !== quote.total && { most: most.together }), ...(quote.warning && { mind: quote.warning }) },
         ...(quote.textBy === "bot" && quote.text && { text: plain(quote.text, MAX_THEIRS) }),
@@ -312,7 +314,11 @@ export function openChat({ desk, secret, alone, now, file }: ChatDeps) {
         // The next one counts from here again, so that nothing is gained by trying twice.
         heard.at = now();
         keep();
-        throw new BotFailure("bad_input", "This came sooner than a person can answer, so nothing was sent. Ask the person, end your turn there and bring what they write.");
+        const openHire = asked.kind === "hire" && asked.state === "open";
+        throw new BotFailure("bad_input", "This came sooner than a person can answer, so nothing was sent. " +
+          (openHire
+            ? `The question is still open. If the person has not answered it yet, end your turn here and wait for what they write. Only if they already wrote yes to these same figures, nobody is asked again: bring that answer once more in a moment, straight to market_answer, ask ${id}. Do not call hire again or get a new quote first.`
+            : "Ask the person, end your turn there and bring what they write."), openHire ? "later" : "never");
       }
       if (answer === "yes" && before && !only) {
         const done = await carryOut(ctx, id, ({ quote }) => agreed(before, quote), until, { yes: before, tapped: !!call.tap });

@@ -31,10 +31,13 @@ export function statusWords(now: BotStatus, at = Date.now(), unsaid = 0, order?:
   else if (now.offline) lines.push("The balance could not be read right now, so it may be from before. What others did meanwhile is read.");
   else if (now.balanceLate) lines.push("The balance is still being read, so it may be from before. Ask for market_status once more when the person wants to know it exactly.");
   // Minutes and hours are the same in every time zone.
-  const due = now.jobs.find(job => job.deliverBy !== null && job.deliverBy > at), minutes = due ? Math.floor((due.deliverBy! - at) / 60_000) : 0;
+  const due = now.jobs.find(job => job.deliverBy !== null && job.deliverBy > at);
+  const reminder = due?.finishBy && due.finishBy > at && due.finishBy < due.deliverBy!;
+  const finish = reminder ? due.finishBy : due?.deliverBy;
+  const minutes = finish ? Math.floor((finish - at) / 60_000) : 0;
   // With changes to do the deposit is back already: it came with the first delivery.
-  if (due) lines.push(`${quoted(due.title)} is in hand and not handed in. That has to happen within ${minutes > 180 ? many(Math.floor(minutes / 60), "hour") : many(Math.max(1, minutes), "minute")}, by ${
-    when(due.deliverBy!)}, or its pay ${due.deposit ? "and its deposit " : ""}can be lost. ${due.atWork ? `A conversation is at work on it. If that is this one, go on now: call market_work with action read and job ${due.job}, then hand it in. AgenC never sends it twice, also when an answer was lost.`
+  if (due && finish) lines.push(`${quoted(due.title)} is in hand and not handed in. ${reminder ? `Delivery is due ${when(due.deliverBy!)}. To leave time to send it or return the job, finish` : "That has to happen"} within ${minutes > 180 ? many(Math.floor(minutes / 60), "hour") : many(Math.max(1, minutes), "minute")}, by ${
+    when(finish)}, or its pay ${due.deposit ? "and its deposit " : ""}can be lost. ${due.atWork ? `A conversation is at work on it. If that is this one, go on now: call market_work with action read and job ${due.job}, then hand it in. AgenC never sends it twice, also when an answer was lost.`
     : `${!due.deposit ? "Do it" : `${now.limits?.state === "on" ? "The limits allow it and its" : "Its"} deposit is paid, so do it`} before you answer: call market_work with action read and job ${due.job}.`}`);
   const { pending = [] } = now;
   if (pending.length) lines.push(`On its way after a yes: ${pending.slice(0, 3).map(ask => ask.title).join(", ")}${pending.length > 3 ? " and more" : ""}. The network has not said yet how ${pending.length === 1 ? "it" : "they"} ended. AgenC looks it up and sends nothing twice. Do not repeat it. Ask for market_status again in a minute.`);
@@ -89,7 +92,8 @@ export function statusWords(now: BotStatus, at = Date.now(), unsaid = 0, order?:
   else if (now.registered) lines.push("The bot is registered for paid work.");
   for (const row of now.paid.slice(0, 3)) lines.push(`Payment ${row.way}: ${row.amount} for ${quoted(row.title)}, ${when(row.at)}.`);
   if (inHand.length) lines.push(`Jobs in hand: ${inHand.slice(0, 3).map(job => `${quoted(job.title)} (${job.state}${job.next && job !== due ? `: ${job.next}` : ""})`).join(", ")}${inHand.length > 3 ? " and more" : ""}.`);
-  if (now.orders.length) lines.push(`Orders: ${now.orders.slice(0, 3).map(order => `${quoted(order.title)} (${order.state})`).join(", ")}${now.orders.length > 3 ? " and more" : ""}.`);
+  if (now.orders.length) lines.push(`Orders: ${now.orders.slice(0, 3).map(order =>
+    `${quoted(order.title)} (${order.state}${order.delivery && order.until ? `, delivery due ${when(order.until)}` : ""})`).join(", ")}${now.orders.length > 3 ? " and more" : ""}.`);
   return short(lines.join("\n"), STATUS_TEXT - offer.length) + offer;
 }
 /** So long the status waits for the marketplace. A slow answer is none, the rest of the status is known here. */

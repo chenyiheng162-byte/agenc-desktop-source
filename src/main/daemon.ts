@@ -27,6 +27,7 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { app } from "electron";
+import { startTimes } from "./startTimes.js";
 import { waitForAppSignature } from "./macAppSignature.js";
 import { CoreChatPictures } from "./chatPictures.js";
 import { CoreTurnHistory } from "./coreTurnHistory.js";
@@ -1040,6 +1041,7 @@ export class DaemonBridge {
   }
 
   async start(): Promise<void> {
+    startTimes?.mark("coreStart");
     this.#wantConnected = true;
     await this.#tryConnect();
     // A quit during the start: stop() has already torn down.
@@ -1265,7 +1267,13 @@ export class DaemonBridge {
   async #tryConnect(): Promise<void> {
     // After stop(), a reconnect or a scheduled retry that lands late starts
     // nothing; only start() wants the connection again.
-    if (!this.#wantConnected || this.#starting || this.#client !== null) return;
+    if (!this.#wantConnected || this.#client !== null) return;
+    if (this.#starting) {
+      // The socket can close while the old CLI reads are still running.
+      // Keep the retry even if its timer beat the last answer.
+      this.#scheduleReconnect();
+      return;
+    }
     this.#starting = true;
     let settleAttempt!: () => void;
     this.#connectAttempt = new Promise<void>((resolve) => { settleAttempt = resolve; });
@@ -1280,6 +1288,8 @@ export class DaemonBridge {
         await waitForAppSignature();
         if (!this.#wantConnected) return;
       }
+      // Also records a retry or the point where a platform needs no check.
+      startTimes?.mark("signatureDone");
       const pendingPreparations: RoutineSessionPrepareEvent[] = [];
       let preparationClient: AgencClient | null = null;
       const spawnEnv = agencSpawnEnv();
@@ -1373,6 +1383,7 @@ export class DaemonBridge {
         this.#goalRunInstanceId = instanceId;
       }
       const health = await aliasedClient.request(DAEMON_METHOD.healthReady);
+      startTimes?.mark("coreAnswered");
       this.#uptimeMs =
         typeof health.uptimeMs === "number" ? health.uptimeMs : null;
       this.#setStatus("connected", null);
@@ -1383,7 +1394,7 @@ export class DaemonBridge {
         inventory: { ...EMPTY_RUNTIME_INVENTORY, health: true },
       });
       await this.#hydrateRuntime();
-      this.#restoreOrphanedApprovals();
+      if (this.#client === aliasedClient) this.#restoreOrphanedApprovals();
     } catch (error) {
       const failedClient = this.#client;
       this.#client = null;
@@ -1600,6 +1611,9 @@ export class DaemonBridge {
     await this.#connections.disconnect();
     const client = this.#client;
     this.#client = null;
+    // The plugin answer includes the connected Core's capabilities. Neither
+    // CLI answer from this hydration may count towards the next connection.
+    this.#cliReads.invalidate(["providers", "plugins"]);
     this.#routineObserver?.();
     this.#routineObserver = null;
     await this.#routines.disconnect();
@@ -1735,20 +1749,28 @@ export class DaemonBridge {
   async #hydrateRuntimeOnce(client: AgencClient): Promise<boolean> {
     try {
       await this.#loadProviderConfig();
-      await this.providerStatus();
-      if (this.#client !== client) throw new Error("Core reconnected during setup");
-      this.#markRuntimeInventory({ providers: true });
+      if (this.#client !== client) return false;
 
-      if (!(await this.refresh())) {
-        throw new Error("Core session inventory is unavailable");
-      }
-      if (this.#client !== client) throw new Error("Core reconnected during setup");
-      this.#markRuntimeInventory({ sessions: true });
-
-      // What is installed, read from this computer: setup and every start
-      // fetch no plugin catalog, logo or update (product decision, 2026-11-22).
-      const plugins = await this.pluginStatus();
-      if (this.#client !== client) throw new Error("Core reconnected during setup");
+      // refresh publishes the settings above. The two CLI reads need neither
+      // its rows nor each other. Drain all three even on failure so a retry
+      // cannot race the previous refresh or its single-flight guard.
+      const [providers, sessions, local] = await Promise.allSettled([
+        this.providerStatus().then(() => {
+          if (this.#client === client) this.#markRuntimeInventory({ providers: true });
+        }),
+        this.refresh().then(listed => {
+          if (!listed) throw new Error("Core session inventory is unavailable");
+          if (this.#client === client) this.#markRuntimeInventory({ sessions: true });
+        }),
+        // What is installed, read from this computer: setup and every start
+        // fetch no plugin catalog, logo or update (product decision, 2026-11-22).
+        this.pluginStatus(),
+      ]);
+      if (this.#client !== client) return false;
+      if (providers.status === "rejected") throw providers.reason;
+      if (sessions.status === "rejected") throw sessions.reason;
+      if (local.status === "rejected") throw local.reason;
+      const plugins = local.value;
       const pluginFailure = plugins.errors.find((message) =>
         /Installed plugins unavailable/i.test(message),
       );
@@ -1765,6 +1787,7 @@ export class DaemonBridge {
         throw new Error("Local runtime inventory hydration is incomplete");
       }
       this.#setRuntimeReadiness({ phase: "ready", detail: null, inventory });
+      startTimes?.mark("ready");
       return true;
     } catch (error) {
       if (this.#client === client) {

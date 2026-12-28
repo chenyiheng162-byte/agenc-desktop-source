@@ -263,6 +263,7 @@ export type ToolAnswer = (
   | { ok: true; text: string; data?: Record<string, unknown> }
   | { ok: false; error: ErrorWord; message: string; again: Again; data?: Record<string, unknown> }
 ) & { notices?: Notice[]; /** For the connector alone, as `over`: the questions of `standing` that are answered or gone. */ card?: Card; over?: string[];
+  /** For the connector alone: the terms shown by an exact search in the wallet. */ look?: SeenService;
   /** What a look at something says when the question that came with it cannot be put. It never leaves the background part. */ unasked?: ToolAnswer };
 
 /** A question on a card in the chat (cards.ts). The person sees `text`, and no model ever sees `mark`. */
@@ -362,9 +363,9 @@ export interface BotStatus {
    * `atWork`: a conversation asked for it in the last five minutes, so it is no job for another one.
    * `task`: its address on the marketplace. `deposit`: for as long as it is out, so not after a first delivery.
    */
-  jobs: { job: string; task?: string; title: string; state: string; next?: string; busy?: boolean; atWork?: boolean; deliverBy: number | null; pay: string; deposit?: string }[];
+  jobs: { job: string; task?: string; title: string; state: string; next?: string; busy?: boolean; atWork?: boolean; deliverBy: number | null; finishBy?: number | null; pay: string; deposit?: string }[];
   /** out: the next step is somebody else's. task: its address on the marketplace, once it has one. link: its public page, for a posted job. */
-  orders: { order: string; title: string; state: string; price: string; until: number | null; out?: boolean; task?: string; link?: string; worker?: string }[];
+  orders: { order: string; title: string; state: string; price: string; until: number | null; delivery?: boolean; out?: boolean; task?: string; link?: string; worker?: string }[];
   /** waits: it is on offer, or would be, as long as a bot waits for orders. stays: it is there also during a sleep, and a routine looks for its orders. busy: it is off offer for the job in hand only. look: an order can have come that nobody has seen, during a sleep or in the last seconds before it went off offer. */
   services: { service: string; name: string; state: string; price: string; text: string; waits: boolean; stays?: boolean; busy?: boolean; look?: boolean }[];
   asks: { id: string; kind: AskKind; title: string; until: number }[];

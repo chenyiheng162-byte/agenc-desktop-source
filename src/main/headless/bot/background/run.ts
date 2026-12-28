@@ -6,7 +6,7 @@
  * A wallet that is looked after in the chat has a passphrase that AgenC made and keeps (store/key.ts). The first tool of a
  * chat makes such a wallet, so nobody has to open this computer. Then the person's own answer opens it (chat.ts).
  */
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SeenService, WalletEvent, WalletMethod } from "../../../../vendor/agenc-wallet/protocol.js";
 import { WalletClientError, type WalletClient } from "../../../../vendor/agenc-wallet/socket-client.js";
@@ -125,9 +125,24 @@ const text = (value: unknown, what: string, max = 8_192): string => {
 export function machineKey(paths: BotPaths): string {
   const saved = readKey(paths.machineKey);
   if (saved !== null) return saved;
-  if (existsSync(paths.wallet) && readdirSync(paths.wallet, { recursive: true }).some(file => String(file).endsWith("vault.json")))
+  const present = (file: string) => {
+    try { lstatSync(file); return true; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw new BotFailure("failed", "Cannot check the bot's wallet storage. Check access and try again.");
+    }
+  };
+  if (present(paths.config) || present(paths.ownerKey) ||
+      (present(paths.wallet) && readdirSync(paths.wallet, { recursive: true }).some(file => String(file).endsWith("vault.json"))))
     throw new BotFailure("failed", "The key file of the bot's wallet is missing. Restore the backup.");
-  return makeKey(paths.machineKey);
+  try { return makeKey(paths.machineKey); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      const winner = readKey(paths.machineKey);
+      if (winner !== null) return winner;
+    }
+    throw error;
+  }
 }
 
 export function openBackground(deps: BackgroundDeps): Background {

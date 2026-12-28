@@ -95,6 +95,7 @@ describe("the app's own handlers", () => {
     const electron = macElectron(profile, new MacKeychain());
     vi.stubEnv("HOME", join(profile, "home"));
     vi.stubEnv("SHELL", "/bin/sh");
+    vi.stubEnv("AGENC_START_TIMES", "1");
     // Nothing of this computer's can be started, should a handler run after all.
     vi.stubEnv("PATH", join(profile, "no-programs"));
     vi.stubEnv("AGENC_BIN", join(profile, "no-programs", "agenc"));
@@ -115,12 +116,26 @@ describe("the app's own handlers", () => {
         "webContents"].map((name) => [name, anything])),
       ...electron.module, BrowserWindow: anything, ipcMain: ipc,
     }));
+    const { FirstRunStore } = await import("./firstRun.js");
+    const read = vi.spyOn(FirstRunStore.prototype, "state");
+    const app = electron.module.app as Electron.App;
+    const lock = vi.spyOn(app, "requestSingleInstanceLock");
     await import("./index.js");
+    // Only the lock holder reads the marker, alongside Electron startup.
+    expect(read).toHaveBeenCalledOnce();
+    expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(lock.mock.invocationCallOrder[0]);
     await electron.ready();
+    await read.mock.results[0].value;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(read).toHaveBeenCalledOnce();
+    // The test window reports itself destroyed. Reopening must read again.
+    app.emit("second-instance", {} as Electron.Event, [], "", {});
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await read.mock.results[1].value;
     await vi.waitFor(() => expect(handlers.size).toBeGreaterThan(250), 20_000);
     const names = [...handlers.keys()];
     // One of each file that registers requests, so a part that stopped registering here is noticed.
-    expect(names).toEqual(expect.arrayContaining(["agenc:setMenuShortcuts", "agenc:mcpAdd", "agenc:openExternal", "agenc:permissionRespond",
+    expect(names).toEqual(expect.arrayContaining(["agenc:startTime", "agenc:setMenuShortcuts", "agenc:mcpAdd", "agenc:openExternal", "agenc:permissionRespond",
       "agenc:trustWorkspace", "agenc:savePicture", "agenc:terminalStart", "agenc:market:call", "agenc:gitWorkflowGet", "agenc:desktopControlResponse",
       "agenc:openLegalNotice", "agenc:installAppUpdate", "agenc:localModels:scan", "agenc:whisper:status", "agenc:telegramStatus", "agenc:sshList",
       "agenc:outsideAgents", "agenc:marketConnect"]));

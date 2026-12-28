@@ -189,3 +189,11 @@ test('untrusted names, URLs, control characters, instructions and mark-up are ne
   assert.equal(show('market_status',{jobs:[null]}),null);
   assert.equal(show('market_status',{jobs:[]},{network:'devnet'}),null);
 });
+
+test('order cards use the earlier of the brief and escrow times',()=>{
+  const row={...job,status:'working',terms:{deadline:Date.parse(work.deliver_by)/1000},marketplace_deadline:'2026-04-05T10:05:05.000Z'};
+  const card=show('market_status',{jobs:[row]});
+  assert.match(card,/Due 2026-04-05 10:00:00 UTC/);
+  assert.doesNotMatch(card,/10:05/);
+  assert.match(show('market_status',{job:{...job,status:'working',deliver_by:work.deliver_by}}),/Due 2026-04-05 10:00:00 UTC/);
+});

@@ -15,34 +15,63 @@ export interface DeliveryManifestProps {
   onRead: (file: DeliveryFile) => Promise<void>;
 }
 export function DeliveryManifest({ text, literal = false, files, previews, repairs, verified, reviewEndsAt, onRetry, onRead }: DeliveryManifestProps) {
-  const [failed, setFailed] = useState(false);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (reviewEndsAt === null) return;
-    setNow(Date.now());
-    const timer = setInterval(() => {
-      const time = Date.now();
-      setNow(time);
-      if (time >= reviewEndsAt) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [reviewEndsAt]);
   return <section aria-label="Delivery manifest" className="market-sheet">
     <h4>Delivered work</h4>
-    {reviewEndsAt !== null && <p>Review by {whenWords(reviewEndsAt)}. {reviewEndsAt > now ? Math.ceil((reviewEndsAt - now) / 60000) + " min remaining." : "The review window has ended."} The job can pay automatically after that time.</p>}
-    {(!verified || failed) && <p role="status">Payment approval is pending. The current delivery could not be verified. <button type="button" className="market-link" onClick={() => { setFailed(false); onRetry(); }}>Retry</button></p>}
+    {reviewEndsAt !== null && <ReviewDeadline key={reviewEndsAt} endsAt={reviewEndsAt} />}
+    {!verified && <p role="status">Payment approval is pending. The current delivery could not be verified. <button type="button" className="market-link" onClick={onRetry}>Retry</button></p>}
     {repairs.length > 0 && <><h4>Files to repair</h4><ul>{repairs.map((r, i) => <li key={i}>{r}</li>)}</ul></>}
     {verified && text !== null && <DeliveryText text={text} literal={literal} className="market-request" showWordCount />}
-    {verified && files.length > 0 && <ul className="market-files">{files.map(file => {
-      const preview = previews?.get(file.name);
-      return <li key={file.name} className="market-file">
-        <div className="market-file-line">
-          <button type="button" className="market-link market-file-name" onClick={() => void onRead(file).catch(() => setFailed(true))}>{file.name}</button>
-          <span>{file.bytes.toLocaleString()} bytes · {file.type}</span>
-          <small className="market-delivery-address">{file.sha256}</small>
-        </div>
-        {preview?.trim() && <DeliveryText text={preview} />}
-      </li>;
-    })}</ul>}
+    {verified && files.length > 0 && <ul className="market-files">{files.map(file => (
+      <ManifestFile key={JSON.stringify([file.name, file.sha256])} file={file} preview={previews?.get(file.name)} onRead={onRead} />
+    ))}</ul>}
   </section>;
+}
+
+/** The visible number changes at minute boundaries measured from the deadline.
+ * Keep the timer local so it never redraws the delivery or its previews. */
+function ReviewDeadline({ endsAt }: { endsAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const time = Date.now();
+      setNow(time);
+      const remaining = endsAt - time;
+      if (remaining > 0) timer = setTimeout(tick, remaining % 60_000 || 60_000);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [endsAt]);
+  return <p>Review by {whenWords(endsAt)}. {endsAt > now ? Math.ceil((endsAt - now) / 60_000) + " min remaining." : "The review window has ended."} The job can pay automatically after that time.</p>;
+}
+
+/** A failed manual read belongs to this file. Keep the verified text and the other previews in place. */
+function ManifestFile({ file, preview, onRead }: {
+  file: DeliveryFile;
+  preview: string | undefined;
+  onRead: DeliveryManifestProps["onRead"];
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const read = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onRead(file);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <li className="market-file">
+    <div className="market-file-line">
+      <button type="button" className="market-link market-file-name" disabled={busy} onClick={read}>{file.name}</button>
+      <span>{file.bytes.toLocaleString()} bytes · {file.type}</span>
+      <small className="market-delivery-address">{file.sha256}</small>
+    </div>
+    {failed && <p role="status">Could not verify {file.name}. <button type="button" className="market-link" disabled={busy} onClick={read}>Retry</button></p>}
+    {preview?.trim() && <DeliveryText text={preview} />}
+  </li>;
 }

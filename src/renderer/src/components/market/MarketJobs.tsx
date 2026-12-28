@@ -247,7 +247,11 @@ export function WholeJobNote({ state, onRetry }: { readonly state: WholeJobState
 /** The checks the delivery has to pass, as the buyer wrote them: plain lines, never instructions. */
 export function JobAcceptance({ job }: { readonly job: JobView }) {
   const checks = askedChecks(job.acceptance);
-  const terms = job.terms && <><TermsSummary terms={job.terms} acceptance={job.acceptance} marketplaceDeadline={job.marketplaceDeadline} reviewClosesAt={job.autoApproveAt} /><InquiryTermsRows terms={job.terms} /></>;
+  const revised = job.status === "changes_requested" || (job.round ?? 0) > 0;
+  const terms = job.terms && <>
+    <TermsSummary terms={job.terms} acceptance={job.acceptance} marketplaceDeadline={job.marketplaceDeadline} revised={revised} reviewClosesAt={job.autoApproveAt} />
+    <InquiryTermsRows terms={job.terms} />
+  </>;
   if (checks.length === 0) return terms ?? null;
   return (
     <>
@@ -806,6 +810,19 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, on
   const replacement = quote?.textAsFile === true && quote.deliveryHash === hash;
   const privateDelivery = hasPrivateDelivery(whole, features);
   const deliveryKey = useDeliveryKey(whole, changed ?? quote);
+  // Only a successful read of the same part in this round clears its hold.
+  const [checks, setChecks] = useState({ key: deliveryKey, parts: new Map<string, symbol>() });
+  const unverified = checks.key === deliveryKey && checks.parts.size > 0;
+  const checking = (part: string) => {
+    const id = Symbol();
+    setChecks(old => ({ key: deliveryKey, parts: new Map(old.key === deliveryKey ? old.parts : []).set(part, id) }));
+    return () => setChecks(old => {
+      if (old.parts.get(part) !== id) return old;
+      const parts = new Map(old.parts);
+      parts.delete(part);
+      return { ...old, parts };
+    });
+  };
   const [delivery, setDelivery] = useState<{ key: string; result?: JobResult; failed?: string } | null>(null);
   // Before the quote arrives, readWholeDelivery also checks the bytes of plain text.
   // A caption with files or empty text cannot stand in for a verified replacement.
@@ -831,8 +848,9 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, on
   const missingFile = !replacement && missingFromDelivery(whole.acceptance, shown?.files ?? []).length > 0;
   const needsPrivate = privateDelivery && whole.status === "delivered" && !current?.result;
   const cut = !!shown?.textTruncated || needsPrivate;
-  const blocked = approveBlocked(complete, record, shown?.verified ? shown.hash : null, !!current?.result, missingFile, cut);
-  const holdText = (cut || !shown?.verified || quote?.textAsFile === true || missingFile) && blocked !== null;
+  const blocked = unverified ? { text: "Verify the delivery again before paying.", reread: false }
+    : approveBlocked(complete, record, shown?.verified ? shown.hash : null, !!current?.result, missingFile, cut);
+  const holdText = (unverified || cut || !shown?.verified || quote?.textAsFile === true || missingFile) && blocked !== null;
   const buying = job.role === "buying";
   const request = isRequest(job);
   // Once the network has a decision, its buttons and terms give way to one line. Another one waits for the answer.
@@ -1177,7 +1195,7 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, on
           <JobPartiesView job={whole}/>
           {features.includes("private-job-inputs") && whole.task && <>
             <ExchangeThread job={whole} features={features} refresh={refresh}/>
-            {whole.role === "buying" && whole.status === "delivered" && <BuyerEvidence key={deliveryKey} job={whole} literal={replacement || missingFile} refresh={refresh}/>}
+            {whole.role === "buying" && whole.status === "delivered" && <BuyerEvidence key={deliveryKey} job={whole} checking={checking} literal={replacement || missingFile} refresh={refresh}/>}
             {whole.role === "buying" && privateDelivery && (whole.status === "delivered" || whole.status === "paid") &&
               <CollectedDelivery key={"collect-" + deliveryKey} job={whole} refresh={refresh}
                 onRead={result => setDelivery({ key: deliveryKey, result })}/>}
@@ -1278,7 +1296,7 @@ function JobRow({ scope, job, stale, features, agentName, focused, onFocused, on
                 picked={picked} onPick={(score) => setPick({ key: pickFor, score })}
                 onChange={(quote) => { const reviewed = record.quote!.id; setStars(quote && { reviewQuoteId: reviewed, quote }); }} />}
             {/* Nothing is paid for a delivery the person cannot read here (`DeliveryUnread` says why). */}
-            {job.canApprove && plain && shown !== null && (paying || (!paymentBlocked && (!record?.termsAvailable || record.quote?.canPay === true || checkingFiles))) && (
+            {job.canApprove && plain && shown?.verified && !unverified && (paying || (!paymentBlocked && (!record?.termsAvailable || record.quote?.canPay === true || checkingFiles))) && (
               <button key={review} ref={focusOnLoss(heading)} type="button" className={declined ? "market-button" : "market-button market-button-primary"} disabled={paying || action.busy || !complete || record === undefined || checkingFiles || holdText}
                 onClick={pay} {...(paying || action.busy ? { children: "Paying…" } : payButton)} />
             )}

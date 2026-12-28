@@ -62,6 +62,18 @@ async function untilOrdered(bot: RunningBot, limitMs = 90_000) {
 }
 
 describe.skipIf(worldMissing)("a service of the bot", () => {
+  it("uses the local market minimum and refuses one micro-USDC less before asking the owner", async () => {
+    const { bot, buyer } = await start();
+    const refusal = await bot.tool("market_sell", { action: "offer", ...TEA, price_usdc: "0.999999" });
+    expect(refusal).toMatchObject({ ok: false, error: "bad_input",
+      message: "The minimum service price is 1.00 USDC. Raise the price by 0.000001 USDC." });
+    expect((await bot.ask("asks.list", {}) as { asks: unknown[] }).asks).toEqual([]);
+    const { data } = await sells(bot, { action: "offer", ...TEA, price_usdc: "1.00" });
+    const { quote } = await bot.ask("asks.quote", { id: data.ask }) as { quote: Quote };
+    expect(quote.lines).toContainEqual({ label: "Minimum service price", value: "1.00 USDC" });
+    expect(await found(buyer)).toBeUndefined();
+  }, 120_000);
+
   it("is ordered while the bot waits, done, paid once, and on offer again", async () => {
     const { bot, home, buyer } = await start([sell, work]);
     const before = await world.market.usdc(home.config.bot);

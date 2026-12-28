@@ -253,11 +253,10 @@ export function shortApprovalCard(given: ApprovalView, movesNow?: Money): ShortC
   const request = approval.service === null;
   const price = moneyText(approval.price);
   const deliverySecs = approval.service?.deliverySecs ?? null;
-  // A posted request has no service's delivery time: its card names the deadline the person asked for
-  // (QA 0.1.21: "Due in 2 days" was only in the agent's words, never on the card it approved).
-  const deadline = request && typeof approval.terms?.deadline === "number" && approval.terms.deadline > 0
-    ? `by ${whenWords(approval.terms.deadline * 1000)}` : null;
-  const delivery = typeof deliverySecs === "number" && deliverySecs > 0 ? durationWords(deliverySecs) : deadline;
+  // The service period starts at funding. The signed brief can require delivery sooner.
+  const delivery = approval.terms?.deadline && approval.terms.deadline > 0
+    ? `by ${whenWords(approval.terms.deadline * 1000)}`
+    : typeof deliverySecs === "number" && deliverySecs > 0 ? durationWords(deliverySecs) : null;
   const totalMoney = movesNow ?? approval.total ?? (approval.price.mint ? approval.deposits : sum([approval.price, approval.deposits]));
   const totalText = marketDollars(totalMoney);
   const fromMain = nonZero(approval.fromMain);

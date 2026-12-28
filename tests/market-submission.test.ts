@@ -36,6 +36,8 @@ it("lets go only for the matching acknowledgement, then shows a later failure in
   if ("run" in notice.action) notice.action.run();
   expect(onLook).toHaveBeenCalledWith(job);
   expect(listeners.size).toBe(0);
+  const { forgetSubmission } = await import("../src/renderer/src/marketSubmissions.js");
+  forgetSubmission(job.id);
 });
 
 it("keeps waiting for the ordinary answer from an older wallet", async () => {
@@ -101,6 +103,34 @@ it("keeps a second payment independent and follows an uncertain first answer eve
   expect(notices.find(row => row.key === "check:first-pay")?.note).toMatch(/confirm/i);
   forgetSubmission(a.job.id);
   expect(receive.size).toBe(0);
+});
+
+it("matches a batch of failed confirmations in one pass and keeps the latest job state", async () => {
+  const { failedSubmissions, forgetSubmission, untilSubmitted } = await import("../src/renderer/src/marketSubmissions.js");
+  let receive!: (event: unknown) => void;
+  vi.stubGlobal("window", { agenc: { onMarketEvent: (fn: typeof receive) => { receive = fn; return () => {}; } } });
+  const jobs = Array.from({ length: 32 }, (_, i) => ({ id: "batch-" + i, status: "delivered" } as JobView));
+  try {
+    for (const job of jobs) {
+      const result = Promise.withResolvers<{ job: JobView }>();
+      const early = untilSubmitted("jobs.approve", { jobId: job.id, quoteId: job.id }, () => result.promise, vi.fn());
+      receive({ type: "job", jobId: job.id, submitted: { job, id: job.id, action: "approve" } });
+      await early;
+      result.resolve({ job });
+      await result.promise;
+    }
+    let reads = 0;
+    const other = Array.from({ length: 1000 }, (_, i) => ({ get id() { reads++; return "ordinary-" + i; } } as JobView));
+    const paid = { ...jobs[0]!, status: "paid" as const };
+    const updated = { ...jobs[1]!, title: "Updated" };
+    const asWorker = { ...jobs[2]!, title: "Working" };
+    const failures = failedSubmissions([...other, paid, updated], [jobs[0]!, jobs[1]!, asWorker])
+      .map(row => row.job).filter(job => job.id.startsWith("batch-"));
+    expect(failures).toEqual([updated, asWorker, ...jobs.slice(3)]);
+    expect(reads).toBeLessThanOrEqual(other.length);
+  } finally {
+    for (const job of jobs) forgetSubmission(job.id);
+  }
 });
 
 it.each([true, false])("ends unacknowledged waits after two minutes with a listener present (%s)", async listening => {

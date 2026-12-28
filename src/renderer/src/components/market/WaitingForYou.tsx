@@ -60,16 +60,46 @@ export function readyTitle(job: JobView): string {
   return job.kind === "request" ? `Delivered: ${jobTitle(job.title)}` : `${jobTitle(job.title)} is ready`;
 }
 
-/** What tells a delivery apart from another of the same service: its request's first words, else when it was hired. */
+function requestWords(entry: JobView): string {
+  const line = (entry.request ?? "").replace(/\s+/g, " ").trim();
+  return line.length > 40 ? line.slice(0, 40).replace(/\s+\S*$/, "") + "..." : line;
+}
+
+/** Compare what will actually be shown. Index each delivery once, including when many share a title. */
+function deliveryGroups(jobs: readonly JobView[]) {
+  const groups = new Map<string, Set<JobView>>();
+  for (const job of jobs) {
+    const title = readyTitle(job);
+    let group = groups.get(title);
+    if (!group) {
+      group = new Set();
+      groups.set(title, group);
+    }
+    group.add(job);
+  }
+  return groups;
+}
+
+function requestCounts(group: Iterable<JobView>) {
+  const counts = new Map<string, number>();
+  for (const job of group) {
+    const words = requestWords(job);
+    counts.set(words, (counts.get(words) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** A request's first words, or the time when even those words would look the same. */
+function requestHint(job: JobView, counts: ReadonlyMap<string, number>): string {
+  const mine = requestWords(job);
+  if (mine && counts.get(mine) === 1) return "Asked for: " + mine;
+  return (job.kind === "request" ? "Posted " : "Hired ") + whenWords(job.createdAt);
+}
+
 export function apartWords(job: JobView, others: readonly JobView[]): string {
-  const words = (entry: JobView): string => {
-    const line = (entry.request ?? "").replace(/\s+/g, " ").trim();
-    return line.length > 40 ? line.slice(0, 40).replace(/\s+\S*$/, "") + "..." : line;
-  };
-  const mine = words(job);
-  const unique = mine !== "" && !others.some((other) => other !== job && readyTitle(other) === readyTitle(job) && words(other) === mine);
-  // rt17-b 4: the person's own posted request was never hired: it reads "Posted".
-  return unique ? `Asked for: ${mine}` : `${job.kind === "request" ? "Posted" : "Hired"} ${whenWords(job.createdAt)}`;
+  const title = readyTitle(job);
+  const group = new Set(others.filter(other => readyTitle(other) === title));
+  return requestHint(job, requestCounts(group.add(job)));
 }
 
 const WORK_TITLES = { claim: "Take a job", submit: "Submit finished work", release: "Give a job back" } as const;
@@ -215,12 +245,21 @@ export function waitingInbox(
   working: readonly JobView[],
   now: number,
 ): JobAction[] {
-  const byId = new Map<string, JobView>();
-  for (const job of buying) byId.set(`buying:${job.id}`, job);
-  for (const job of working) byId.set(`working:${job.id}`, job);
+  if (inbox.length === 0) return [];
+  // Keep only jobs named by a reminder. Buyer and worker lists can
+  // contain the same ID, and the last matching row wins within a list.
+  const buyers = new Map<string, JobView | undefined>();
+  const workers = new Map<string, JobView | undefined>();
+  for (const row of inbox) (row.role === "buying" ? buyers : workers).set(row.jobId, undefined);
+  if (buyers.size) {
+    for (const job of buying) if (buyers.has(job.id)) buyers.set(job.id, job);
+  }
+  if (workers.size) {
+    for (const job of working) if (workers.has(job.id)) workers.set(job.id, job);
+  }
   const seen = new Set<string>();
   return inbox.filter((row) => {
-    const job = byId.get(`${row.role}:${row.jobId}`);
+    const job = (row.role === "buying" ? buyers : workers).get(row.jobId);
     const once = `${row.role}:${row.jobId}:${row.event}`;
     if (seen.has(once)) return false;
     seen.add(once);
@@ -239,11 +278,43 @@ function actionableCount(rows: readonly WaitingRow[], now: number): number {
 
 export type WaitingData = Pick<MarketData, "approvals" | "buying" | "working" | "inbox" | "recovery" | "workerSetup" | "workAsks" | "offerAsks" | "earnsNotBack">;
 
+/** The tab badge is read on every App render, even outside Market. Select once
+ * by the same rules as the list, without building cards, labels or callbacks. */
+function waitingItems(data: WaitingData, now: number) {
+  const disputes: { job: JobView; text: string }[] = [];
+  for (const job of data.working) {
+    if (submission(job)) continue;
+    const text = disputeNeed(job, now);
+    if (text !== null) disputes.push({ job, text });
+  }
+  // Changes requested by Market are shown once, until the person looks at the job.
+  forgetAsked(data.buying);
+  const notices: { job: JobView; notice: string }[] = [];
+  const delivered: JobView[] = [];
+  for (const job of data.buying) {
+    if (job.status === "delivered" && !submission(job)) delivered.push(job);
+    const notice = askedBySelf(job);
+    if (notice !== null) notices.push({ job, notice });
+  }
+  return {
+    failures: operations().filter(op => op.failure),
+    recovery: data.recovery?.requiresConsent ? [data.recovery] : [],
+    setup: data.workerSetup ?? [],
+    approvals: data.approvals,
+    offers: (data.offerAsks ?? []).filter(ask => ask.underWay !== true),
+    work: data.workAsks ?? [],
+    earns: data.earnsNotBack ?? [],
+    failedJobs: failedSubmissions(data.buying, data.working),
+    delivered, disputes, notices,
+    inbox: waitingInbox(data.inbox ?? [], data.buying, data.working, now),
+  };
+}
+
 export function waitingCount(data: WaitingData, now: number): number {
-  return actionableCount(waitingRows({
-    data, names: new Map(), now, onDecide: async () => {}, onDecideOffer: async () => {},
-    onLook: () => {}, open: () => {}, refresh: () => {}, onNotice: () => {},
-  }), now);
+  // Each selected item has one row. Only a work card can be dismiss-only.
+  const { work, ...groups } = waitingItems(data, now);
+  const count = Object.values(groups).reduce((sum, group) => sum + group.length, 0);
+  return count + work.filter(quote => workNeedsAnswer(quote, now)).length;
 }
 
 /** Everything that waits, in the order it is shown: money first, then what to look at, then reminders. */
@@ -261,45 +332,50 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
   readonly onHome?: () => void;
 }): WaitingRow[] {
   const rows: WaitingRow[] = [];
-  for (const op of operations()) if (op.failure) rows.push({
-    key: op.key, title: op.title, meta: [], note: op.failure,
+  const items = waitingItems(data, now);
+  for (const op of items.failures) rows.push({
+    key: op.key, title: op.title, meta: [], note: op.failure ?? null,
     action: { label: "Check on Home", run: () => { onHome(); refresh(); } },
   });
-  if (data.recovery?.requiresConsent) rows.push(recoveryRow(data.recovery, open, refresh));
-  for (const card of data.workerSetup ?? []) rows.push(setupRow(card, refresh));
-  for (const approval of data.approvals) rows.push(approvalRow(approval, (approve) => onDecide(approval.id, approve)));
+  for (const state of items.recovery) rows.push(recoveryRow(state, open, refresh));
+  for (const card of items.setup) rows.push(setupRow(card, refresh));
+  for (const approval of items.approvals) rows.push(approvalRow(approval, (approve) => onDecide(approval.id, approve)));
   // A change Market is still working on waits for nobody: it is not a row to answer.
-  for (const ask of (data.offerAsks ?? []).filter((entry) => entry.underWay !== true)) rows.push(offerRow(ask, (approve) => onDecideOffer(ask.id, approve, ask.quote?.quoteId)));
-  for (const quote of data.workAsks ?? []) rows.push(workRow(quote, names.get(quote.agentId) ?? quote.agentId, refresh, onNotice));
-  for (const row of data.earnsNotBack ?? []) rows.push(earnsRow(row, onHome, refresh));
-  for (const { job, failure } of failedSubmissions([...data.buying, ...data.working])) {
+  for (const ask of items.offers) rows.push(offerRow(ask, (approve) => onDecideOffer(ask.id, approve, ask.quote?.quoteId)));
+  for (const quote of items.work) rows.push(workRow(quote, names.get(quote.agentId) ?? quote.agentId, refresh, onNotice));
+  for (const row of items.earns) rows.push(earnsRow(row, onHome, refresh));
+  for (const { job, failure } of items.failedJobs) {
     rows.push({
       key: `check:${job.id}`, title: jobTitle(job.title), meta: [], note: failure,
       action: { label: "Check job", run: () => onLook(job) },
     });
   }
-  const delivered = data.buying.filter((entry) => entry.status === "delivered" && !submission(entry));
+  const { delivered } = items;
+  const hints = new Map<string, Map<string, number>>();
+  for (const [title, group] of deliveryGroups(delivered)) {
+    if (group.size > 1) hints.set(title, requestCounts(group));
+  }
+  // Previously each urgent row was prepended. Reverse them once to preserve that order.
+  const urgentRows: WaitingRow[] = [];
   // rt14-c: the wallet names the main balance "", so what the person ordered is not "for your agent".
   const whose = (job: JobView) => job.agentId === "" ? "For you" : `For ${names.get(job.agentId) ?? "your agent"}`;
   for (const job of delivered) {
     const price = marketDollars(job.price);
     // rt12-a 3: two jobs of one service read the same; the request (or the time) tells them apart.
-    const twin = delivered.some((other) => other !== job && readyTitle(other) === readyTitle(job));
+    const title = readyTitle(job);
+    const counts = hints.get(title);
     const wait = !job.terms?.contest && job.autoApproveAt !== null ? `Paid by itself ${formatWait(job.autoApproveAt, now)} if nobody looks` : null;
     const urgent = "finalMissingFile" in job && job.finalMissingFile && job.autoApproveAt !== null;
     const choice = urgent ? `${missingFileWords(job)} Review before you pay or turn it down. Review ends ${formatWait(job.autoApproveAt!, now)}.` : null;
-    rows[urgent ? "unshift" : "push"]({
+    (urgent ? urgentRows : rows).push({
       key: `delivery:${job.id}`,
-      title: readyTitle(job),
-      meta: [versionWords(job), twin ? apartWords(job, delivered) : null, whose(job), job.canApprove && price !== null ? `${price} to pay` : null],
+      title,
+      meta: [versionWords(job), counts ? requestHint(job, counts) : null, whose(job), job.canApprove && price !== null ? `${price} to pay` : null],
       note: choice ?? deliveryReadWarning(job) ?? (job.canApprove ? wait : jobStatusText(job)),
       action: { label: "Look at it", run: () => onLook(job) },
     });
   }
-  for (const job of data.working) {
-    if (submission(job)) continue;
-    const text = disputeNeed(job, now);
-    if (text === null) continue;
+  for (const { job, text } of items.disputes) {
     rows.push({
       key: `turned-down:${job.id}`,
       title: `A buyer turned down ${names.get(job.agentId) ?? "your agent"}'s work`,
@@ -308,12 +384,7 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
       action: { label: "Look at it", run: () => onLook(job) },
     });
   }
-  // Changes Market asked for by itself (a missing required file, or nothing to read near the end of a review), told
-  // once, until the person looks at the job (`askedBySelf.ts`).
-  forgetAsked(data.buying);
-  for (const job of data.buying) {
-    const notice = askedBySelf(job);
-    if (notice === null) continue;
+  for (const { job, notice } of items.notices) {
     rows.push({
       key: `asked:${job.id}`,
       title: `Asked for changes: ${jobTitle(job.title)}`,
@@ -322,8 +393,8 @@ export function waitingRows({ data, names, now, onDecide, onDecideOffer, onLook,
       action: { label: "Look at it", run: () => { lookedAtAsked(job); onLook(job); } },
     });
   }
-  for (const row of waitingInbox(data.inbox ?? [], data.buying, data.working, now)) rows.push(inboxRow(row, open, refresh));
-  return rows;
+  for (const row of items.inbox) rows.push(inboxRow(row, open, refresh));
+  return urgentRows.length ? urgentRows.reverse().concat(rows) : rows;
 }
 
 // A wallet event can remove the row before or after the reply. Only the row

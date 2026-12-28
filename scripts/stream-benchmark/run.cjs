@@ -2,9 +2,12 @@
 // STREAM_RESULTS writes JSON. STREAM_CAPTURES saves the finished views.
 // STREAM_VERIFY=1 also checks code preview, wrapped diffs and long histories.
 // STREAM_HISTORY=1 measures opening a 300-turn chat and streaming turn 301.
+// STREAM_PRODUCTION=1 measures with React's production build, as the published app runs. It counts no commits.
 const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const production = process.env.STREAM_PRODUCTION === "1";
+if (production) process.env.NODE_ENV = "production";
 const directory = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "agenc-stream-"));
 app.setPath("userData", path.join(directory, "profile"));
 app.disableHardwareAcceleration();
@@ -78,7 +81,7 @@ async function main() {
         Object.assign(result, opening, { finished: await memory() });
         await js('if (!document.querySelector(".tl-fold.open") || document.querySelectorAll(".transcript table").length !== 300 || document.querySelectorAll(".msg-user-wrap").length !== 301) throw Error("Lost history or expanded work during the stream");');
       }
-      if (result.paints < 2 || result.commits < 2) throw Error("Missing paint or commit samples " + JSON.stringify(result));
+      if (result.paints < 2 || (!production && result.commits < 2)) throw Error("Missing paint or commit samples " + JSON.stringify(result));
       results.push(result);
       console.log(JSON.stringify(result));
       if (process.env.STREAM_CAPTURES) {

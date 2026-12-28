@@ -4,8 +4,10 @@ import {
   emptyOutbox,
   EXPORT_COMMAND,
   EXPORT_SECS,
+  hasWork,
   leaveInOutbox,
   readExport,
+  replacementText,
   leftBehind,
   logLeftBehind,
   OUTBOX_RULE,
@@ -89,7 +91,7 @@ export async function runRoomAgent(
     room = await openJobRoom(host, assets, options.roomDir);
     if (options.outboxDir) await emptyOutbox(options.outboxDir);
     const limits = {
-      large, log: options.log,
+      large, wanted, log: options.log,
       requiresFile: !!wanted || !!options.outputAgreement && (!options.outputAgreement.allowTextOnly || options.outputAgreement.requiredFiles.length > 0),
       firstPrompt: request, deadline, recordUsage, meter: recordUsage.meter, current: options.roomAgent?.current, onLoginRefused: options.roomAgent?.onLoginRefused,
       ...(choice && { choice }), ...(isPlanModel(choice?.model.id) && { model: choice.model.id }),
@@ -164,17 +166,20 @@ export async function runRoomAgent(
       const why = (proxy as { problem?: () => string | null }).problem?.() ?? null;
       return refuse(modelRequestFailure(why));
     }
-    if (result.failure || result.exitCode !== 0) return refuse("The agent stopped before returning its answer.");
-    if (result.truncated) return refuse("The agent's answer exceeded the room output limit.");
+    // The output limit can stop the room before it reports its exit code.
+    if (result.failure || (result.exitCode !== 0 && !(result.truncated && result.exitCode === null))) return refuse("The agent stopped before returning its answer.");
+    if (result.truncated && !wanted) return refuse("The agent's answer exceeded the room output limit.");
     await closeChannel();
     closeChannel = undefined;
-    const answer: unknown = session ? session.answer() : JSON.parse(result.output)?.answer;
+    const cutOff = "The closing answer was cut off. The draft is attached.";
+    const answer: unknown = session ? session.answer() : result.truncated ? cutOff : JSON.parse(result.output)?.answer;
     if (session) commands = session.commands();
     if (typeof answer !== "string" || (acp && !acp.matchesAnswer(answer)) || !answer.trim() || Buffer.byteLength(answer) > MAX_DELIVERY_FILE_BYTES)
       return refuse("The job ended without a usable answer.");
     const costUsd = proxy.costUsd();
     // The export boots without the model device. Keep the deadline for the export too.
     let files: Awaited<ReturnType<typeof leaveInOutbox>> = [], behind: readonly string[] = [], savedDelivery: string | undefined;
+    let text = answer;
     if (options.outboxDir && options.filesPrefix) {
       const out = await runInRoom(
         room,
@@ -186,24 +191,31 @@ export async function runRoomAgent(
       );
       const parsed = out.failure || out.timedOut || stop.signal.aborted || out.truncated || out.exitCode !== 0 ? null : readExport(out.output);
       if (!parsed) return refuse("The room could not verify the promised files.");
-      const saved = wanted && proxy.isFileAnswer(answer) ? answerFile(wanted, answer, parsed, options.filesPrefix) : null;
-      if (saved) {
-        parsed.files.push(saved.file);
-        savedDelivery = saved.delivery;
+      if (result.truncated && wanted) {
+        const draft = parsed.files.find(file => file.name === wanted);
+        if (!draft || !hasWork(draft.bytes.toString()) || parsed.skipped.some(line => line.toLowerCase().startsWith(wanted.toLowerCase() + ": ")))
+          return refuse("The room could not verify the promised files.");
+        text = cutOff;
       }
+      const closing = !result.truncated && wanted && proxy.isFileAnswer(answer);
+      const saved = closing ? answerFile(wanted, answer, parsed, options.filesPrefix) : null;
+      const exported = saved?.files ?? parsed.files;
+      savedDelivery = saved?.delivery;
+      // A line without a text below it is still the answer: a delivery never goes out empty.
+      if (closing && !saved) text = replacementText(wanted, answer)?.trim() || answer;
       // Every promised file has to be there. What else the agent left and no delivery carries is named to the buyer instead.
-      if (options.outputAgreement && outputRepairs({ files: parsed.files, skipped: [] }, options.outputAgreement).length)
+      if (options.outputAgreement && outputRepairs({ files: exported, skipped: [] }, options.outputAgreement).length)
         return refuse("The room could not verify the promised files.");
       behind = parsed.skipped;
       logLeftBehind(behind, options.log);
-      files = await leaveInOutbox(options.outboxDir, parsed.files);
+      files = await leaveInOutbox(options.outboxDir, exported);
     } else if (
       options.outputAgreement &&
       (!options.outputAgreement.allowTextOnly || options.outputAgreement.requiredFiles.length)
     ) {
       return refuse("This job needs file delivery.");
     }
-    const delivery = savedDelivery ?? withFiles(answer.trim() + leftBehind(behind), files, options.filesPrefix ?? "");
+    const delivery = savedDelivery ?? withFiles(text.trim() + leftBehind(behind), files, options.filesPrefix ?? "");
     if (stop.signal.aborted || Buffer.byteLength(delivery) > MAX_DELIVERY_FILE_BYTES)
       return refuse("The job could not deliver its answer.");
     return { ok: true, answer: delivery, costUsd, files: files.length, commands, pictures: 0 };

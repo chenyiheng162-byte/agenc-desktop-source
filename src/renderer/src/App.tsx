@@ -594,6 +594,7 @@ export function App({
    * it was meant for died before answering.
    */
   const [browserContext, setBrowserContext] = useState<{
+    readonly owner?: string | null;
     readonly text?: string;
     readonly image?: string;
     readonly replace?: boolean;
@@ -1179,7 +1180,8 @@ export function App({
   const composerNonceRef = useRef(0);
   const pushToComposer = useCallback((payload: { readonly text?: string; readonly image?: string; readonly replace?: boolean }): void => {
     composerNonceRef.current += 1;
-    setBrowserContext({ ...payload, nonce: composerNonceRef.current });
+    setBrowserContext({ ...payload, nonce: composerNonceRef.current,
+      ...(payload.image !== undefined && { owner: stateRef.current.activeSessionId }) });
   }, []);
 
   /**
@@ -4212,7 +4214,7 @@ export function App({
       if (guard && !guard.current()) return null;
       if (created !== null) {
         // What was typed in the shell while Core made the chat.
-        moveChatDraft(tempId, created);
+        moveChatDraft(tempId, created, "created");
         // The level went to that conversation; the next one starts Balanced.
         if (welcomeVerbosityRef.current === startVerbosity) pickWelcomeVerbosity(null);
         // A conversation stance follows the welcome handoff. Swarm and
@@ -6443,7 +6445,7 @@ export function App({
                 )}
                 modes={homeModes}
                 onModesChange={setHomeModes}
-                {...(browserContext !== null ? { inject: browserContext } : {})}
+                {...(browserContext !== null && browserContext.owner == null ? { inject: browserContext } : {})}
                 onInjectConsumed={() => setBrowserContext(null)}
                 workspace={workspaceConfig}
                 {...(settings.defaultProjectMode === "project" && !selectedProjectCwd
@@ -6690,7 +6692,7 @@ export function App({
                 composerRuntimeModes: composerRuntimeModeKeys,
                 onComposerModesChange: setComposerModeKeys,
               } : {})}
-              {...(browserContext !== null ? { compose: browserContext } : {})}
+              {...(browserContext !== null && (browserContext.owner === undefined || browserContext.owner === activeSession.sessionId) ? { compose: browserContext } : {})}
               onComposeConsumed={() => setBrowserContext(null)}
               {...(visibleSessionNotice !== null
                 ? { notice: visibleSessionNotice, onDismissNotice: () => setSessionNotice(null) }

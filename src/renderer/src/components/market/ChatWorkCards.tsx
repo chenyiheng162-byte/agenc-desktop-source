@@ -1,3 +1,4 @@
+import { workDeadline } from "../../../../shared/marketJobs.js";
 /**
  * The worker cards inside the chat that asked for them (real test 4, tester
  * A): set up to take work, take a job, submit the room's result, give a job
@@ -78,7 +79,8 @@ export function shortWorkCard(quote: WorkerQuote): { readonly lines: readonly Sh
     if (!flowLabels.has("network fee") && !flowLabels.has("estimated network fee")) add("Estimated network fee", job.networkFee);
     add("It may still spend today", quote.dailyRemaining);
   }
-  if (job.deadline > 0) details.push({ label: "Deliver by", value: whenWords(job.deadline * 1000) });
+  const deadline = workDeadline(job);
+  if (deadline > 0) details.push({ label: "Deliver by", value: whenWords(deadline * 1000) });
   if (job.selectionDeadline) details.push({ label: "Winner selection ends", value: whenWords(job.selectionDeadline * 1000) });
   if (!job.direct && job.reviewSeconds > 0) details.push({ label: "Buyer review window", value: durationWords(job.reviewSeconds) });
   if (job.releaseBy !== null) details.push({ label: "Deposit return window ends", value: whenWords(job.releaseBy * 1000) });

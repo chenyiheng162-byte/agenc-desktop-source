@@ -70,3 +70,36 @@ describe("the plugin catalog while Core is still starting", () => {
     expect(pluginStatusIpc).toHaveBeenCalledTimes(2);
   });
 });
+
+it("keeps the catalog refresh out of Core startup without delaying the Market host", async () => {
+  vi.useFakeTimers();
+  try {
+    let ready = false;
+    const catalog = vi.fn(async () => true);
+    const marketWarm = vi.fn(async () => ({ status: "off", network: "mainnet" }));
+    const hire = vi.fn(async () => true);
+    vi.doMock("../src/renderer/src/components/plugins/PluginsSurface.js", () => ({ warmPluginCatalog: catalog }));
+    vi.doMock("../src/renderer/src/components/market/useServices.js", () => ({ recallServices: vi.fn(), warmServices: hire }));
+    vi.doMock("../src/renderer/src/market.js", () => ({ warmMarketPanel: vi.fn() }));
+    vi.stubGlobal("window", { agenc: {
+      marketWarm, runtimeReadiness: async () => ({ phase: ready ? "ready" : "hydrating" }),
+    } });
+    vi.stubGlobal("navigator", { onLine: true });
+    vi.stubGlobal("requestAnimationFrame", (fn: () => void) => setTimeout(fn, 16));
+    const { startWarmUp } = await import("../src/renderer/src/warmStartApp.js");
+    startWarmUp();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(marketWarm).toHaveBeenCalledOnce();
+    expect(hire).toHaveBeenCalledOnce();
+    expect(catalog).not.toHaveBeenCalled();
+    ready = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(catalog).toHaveBeenCalledOnce();
+    expect(marketWarm).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+    vi.doUnmock("../src/renderer/src/components/plugins/PluginsSurface.js");
+    vi.doUnmock("../src/renderer/src/components/market/useServices.js");
+    vi.doUnmock("../src/renderer/src/market.js");
+  }
+});

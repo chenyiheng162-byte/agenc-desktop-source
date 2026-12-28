@@ -76,7 +76,7 @@ const PROBE_SENTENCES: ReadonlySet<string> = new Set(["The job room did not star
  * report was dropped, every end read "did not finish" and the log had nothing (issue 56).
  */
 export function selfTestFailure(error: unknown): { readonly said: string; readonly why: string } {
-  const { killed, code, stdout } = (error ?? {}) as { killed?: unknown; code?: unknown; stdout?: unknown };
+  const { killed, code, stdout, stderr } = (error ?? {}) as { killed?: unknown; code?: unknown; stdout?: unknown; stderr?: unknown };
   if (killed === true) return { said: SELF_TEST_UNFINISHED, why: "it took too long and was stopped" };
   type Report = { readonly failure?: unknown; readonly checks?: unknown } | null;
   const report = ((): Report => {
@@ -90,5 +90,15 @@ export function selfTestFailure(error: unknown): { readonly said: string; readon
   }
   const checks = Array.isArray(report?.checks) ? report.checks as readonly { readonly id?: unknown; readonly ok?: unknown }[] : [];
   const wrong = checks.filter((check) => check?.ok === false).map((check) => String(check.id));
+  if (!report && (typeof stderr === "string" || Buffer.isBuffer(stderr))) {
+    // A launcher may exit before writing JSON. Never forward stderr, paths or provider output.
+    for (const line of String(stderr).slice(-4096).trim().split("\n").reverse()) {
+      const text = line.trim();
+      if (PROBE_SENTENCES.has(text)) return { said: text, why: text };
+      if (ROOM_SENTENCES.has(text)) return { said: text, why: text };
+      const reason = /^(?:Error: )?(EACCES|ENOENT|ENOMEM|ENOSPC|EPERM|EMFILE)(?:$|: )/.exec(text)?.[1];
+      if (reason) return { said: SELF_TEST_FAILED, why: "the job room could not start (" + reason + ")" };
+    }
+  }
   return { said: SELF_TEST_FAILED, why: wrong.length > 0 ? cleanFailureLine(`these checks were not as expected: ${wrong.join(", ")}`) : `it ended with ${String(code)} and no report` };
 }

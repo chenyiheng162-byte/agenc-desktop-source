@@ -7,7 +7,7 @@ import { appendFileSync, existsSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { closeBrowse, lastLook } from "./browse/module.js";
+import { closeBrowse, lastLook, rememberLook, serviceId } from "./browse/module.js";
 import { Cards, type CardTimes } from "./cards.js";
 import { CANNOT_APPROVE, TOOL_MS, type BotConfig, type BotModule, type BotPaths, type Card, type ChannelMethods, type ToolAnswer } from "./contract.js";
 import { answerOf } from "./answers.js";
@@ -144,7 +144,9 @@ export async function serveConnector({ paths, version, modules = MODULES, input 
   server.server.oninitialized = () => log(`${server.server.getClientVersion()?.name}, cards: ${JSON.stringify(server.server.getClientCapabilities()?.elicitation ?? null)}`);
   async function pass(params: Omit<ChannelMethods["tool.call"]["params"], "standing" | "cards" | "told">, signal?: AbortSignal): Promise<ToolAnswer> {
     const live = await background(), told = params.name === "market_answer" ? cards.told(params.args.ask) : undefined;
-    const { over, ...answer } = await live.call("tool.call", { ...params, ...(cards.shows && { cards: cards.shows }), ...(cards.standing.length > 0 && { standing: cards.standing }), ...(told !== undefined && { told }) }, { ...(signal && { signal }), timeoutMs: TOOL_MS + 5_000 });
+    const { over, look, ...answer } = await live.call("tool.call", { ...params, ...(cards.shows && { cards: cards.shows }), ...(cards.standing.length > 0 && { standing: cards.standing }), ...(told !== undefined && { told }) }, { ...(signal && { signal }), timeoutMs: TOOL_MS + 5_000 });
+    const id = params.name === "market_find" && serviceId(params.args.query);
+    if (id && look && answer.ok) rememberLook(params.session, id, look);
     cards.end(over);
     return answer;
   }
@@ -181,7 +183,9 @@ export async function serveConnector({ paths, version, modules = MODULES, input 
       const call = `${own}:${requestId}`;
       let answer: ToolAnswer;
       try {
-        if (tool.local) {
+        // Before setup even an exact search stays public. Never create a wallet just to browse.
+        const exact = tool.name === "market_find" && serviceId((args as { query?: string }).query) && existsSync(paths.config);
+        if (tool.local && !exact) {
           const news = meanwhile();
           answer = await tool.local(args as never, { session, call, signal }).catch(answerOf);
           strangers.note(answer);
@@ -191,7 +195,7 @@ export async function serveConnector({ paths, version, modules = MODULES, input 
         } else {
           const seen = tool.name === "market_buy" ? lastLook(session, (args as { service?: unknown }).service) : undefined;
           const ask = () => pass({ name: tool.name, args: args as Record<string, unknown>, call, session, ...(seen && { seen }) }, signal);
-          const again = tool.readOnly || LOOKS.has(String((args as { action?: unknown }).action));
+          const again = (!exact && tool.readOnly) || LOOKS.has(String((args as { action?: unknown }).action));
           answer = await ask().catch(error => again && (error as Error).message === STOPPED && !signal.aborted && performance.now() - begun < SOON_MS ? ask() : Promise.reject(error));
           // A yes in words that a card came back for is none here. Perhaps the person sees no card.
           const wrote = answer.card?.only && tool.name === "market_answer" && (args as { answer?: unknown }).answer === "yes" ? cards.wrote(answer.card.ask) : undefined;

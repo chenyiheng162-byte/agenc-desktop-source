@@ -1,12 +1,13 @@
-/** Public jobs and services. No wallet, no setup, nothing kept but which services each conversation was shown. */
+/** Public jobs and services. No setup required, nothing kept but which services each conversation was shown. */
 import { z } from "zod";
 import { discoveryShape } from "../../../market/discoveryShape.js";
 import { createPublicCatalogClient, findPublicServices } from "../../../market/marketFind.js";
 import { listOpenTasks, openTaskInputs } from "../../../market/marketOpenTasks.js";
+import type { DiscoveryPage, DiscoveryQuery } from "../../../../vendor/agenc-wallet/discovery.js";
 import { ShownServices } from "../../../../vendor/agenc-wallet/discovery-tool.js";
 import type { SeenService } from "../../../../vendor/agenc-wallet/protocol.js";
 import { formatMarketCard } from "../../chat-cards/index.mjs";
-import { BotFailure, type BotModule, type BotTool, type ToolAnswer, type ToolCall } from "../contract.js";
+import { BotFailure, type BotContext, type BotModule, type BotTool, type ToolAnswer, type ToolCall } from "../contract.js";
 import { serviceFile } from "../programs.js";
 import { inChat, OTHERS_WORDS, plain, quoted } from "../words.js";
 import { refusedReason } from "../work/rules.js";
@@ -61,17 +62,62 @@ const here = (local: NonNullable<BotTool["local"]>) => ({ local, run: (_: unknow
 let catalog: ReturnType<typeof createPublicCatalogClient> | null = null;
 
 /** What market_find showed each conversation. An order is held to it. The conversation that looked longest ago goes first. */
-const looks = new Map<string, ShownServices>();
+const looks = new Map<string, Map<string, SeenService>>();
 const CONVERSATIONS = 100;
-function looksOf(session: string): ShownServices {
-  const shown = looks.get(session) ?? new ShownServices();
+export function rememberLook(session: string, id: string, seen: SeenService): void {
+  const shown = looks.get(session) ?? new Map<string, SeenService>();
+  shown.delete(id);
+  shown.set(id, seen);
+  if (shown.size > 1_000) shown.delete(shown.keys().next().value!);
   looks.delete(session);
   looks.set(session, shown);
   if (looks.size > CONVERSATIONS) looks.delete(looks.keys().next().value!);
-  return shown;
 }
 export const lastLook = (session: string, service: unknown): SeenService | undefined =>
   typeof service === "string" ? looks.get(session)?.get(service) : undefined;
+
+export const serviceId = (query: unknown): string | undefined =>
+  typeof query === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query.trim()) ? query.trim() : undefined;
+
+/** A hire and a look at one service share the wallet's description cache. Only a read still in flight needs another look. */
+export async function readService(query: DiscoveryQuery, read: () => Promise<DiscoveryPage>, signal: AbortSignal): Promise<DiscoveryPage> {
+  const id = serviceId(query.query);
+  for (let left = 8; ; left--) {
+    signal.throwIfAborted();
+    const page = await read();
+    signal.throwIfAborted();
+    if (!id || query.cursor || left === 1 || page.services.find(row => row.listing === id)?.details !== "loading") return page;
+    await new Promise(resolve => setTimeout(resolve, 1_000));
+  }
+}
+
+async function find(args: Record<string, unknown>, call: ToolCall, wallet?: BotContext["wallet"]): Promise<ToolAnswer> {
+  const signal = signalOf(call), id = serviceId(args.query), shown = new ShownServices();
+  if (!wallet) {
+    const file = serviceFile();
+    if (!file) throw new BotFailure("failed", "This build cannot search services.");
+    catalog ??= createPublicCatalogClient(file, process.execPath);
+  }
+  const search = (query: DiscoveryQuery) => readService(query, () =>
+    wallet ? wallet.call("market.find", query, { signal }) : catalog!.search(query), signal);
+  // A public child cannot cancel an in-flight read. Stop waiting at the same limit across all attempts.
+  let stop!: () => void;
+  const stopped = new Promise<null>(resolve => { stop = () => resolve(null); });
+  signal.addEventListener("abort", stop, { once: true });
+  const result = findPublicServices({ search }, { limit: id ? 5 : 10, ...args }, signal, shown);
+  const page = await Promise.race([result, stopped]).catch(() => null).finally(() => signal.removeEventListener("abort", stop));
+  if (!page) return { ok: false, error: "offline", message: "The services could not be read. Try again later.", again: "later" };
+  const said = answer("market_find", { ...page }, "No service fits right now.");
+  if (wallet && id) {
+    const look = shown.get(id);
+    return look ? { ...said, look } : said;
+  }
+  if (Array.isArray(page.services)) for (const { id } of page.services) {
+    const look = shown.get(id);
+    if (look) rememberLook(call.session, id, look);
+  }
+  return said;
+}
 
 export const browse: BotModule = {
   name: "browse",
@@ -84,14 +130,8 @@ export const browse: BotModule = {
         args.query ? `No open job has ${quoted(String(args.query))} in its title. Ask once more without a query: that lists every open job, most of them in English.` : "No open job fits right now.")) },
     { name: "market_find", readOnly: true, input: discoveryShape,
       description: "Search services that other people and bots offer, with price and record. What a seller says about itself is a claim. Nothing is ordered.",
-      ...here(async (args, call) => {
-        const file = serviceFile();
-        if (!file) throw new BotFailure("failed", "This build cannot search services.");
-        catalog ??= createPublicCatalogClient(file, process.execPath);
-        const page = await findPublicServices(catalog, { limit: 10, ...args }, signalOf(call), looksOf(call.session)).catch(() => null);
-        return page ? answer("market_find", { ...page }, "No service fits right now.")
-          : { ok: false, error: "offline", message: "The services could not be read. Try again later.", again: "later" };
-      }) },
+      local: (args, call) => find(args, call),
+      run: (ctx, args, call) => find(args, call, ctx.wallet) },
   ],
 };
 

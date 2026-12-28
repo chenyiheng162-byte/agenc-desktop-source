@@ -237,7 +237,8 @@ function Places({ children, selection, data, opening, network, offline, practice
       <div ref={nav} className="market-nav" role="tablist" aria-label="Market" onKeyDown={tabListKeys}>
         {places.map((entry) => (
           <button key={entry.id} type="button" role="tab" id={`market-tab-${entry.id}`} aria-selected={place === entry.id}
-            tabIndex={place === entry.id ? 0 : -1} aria-controls={`market-place-${entry.id}`} onClick={() => visit(entry.id)}>
+            tabIndex={place === entry.id ? 0 : -1} aria-controls={`market-place-${entry.id}`} onClick={() => visit(entry.id)}
+            data-waiting={entry.count ? "" : undefined}>
             <PlaceIcon place={entry.id} />
             <span className="market-nav-label">{entry.label}</span>
             {entry.count !== undefined && <span className="market-count">

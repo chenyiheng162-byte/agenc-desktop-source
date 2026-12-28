@@ -21,7 +21,7 @@ const NEARLY_OVER = "this job has little time or money left";
 const OUTPUT = "const total = items.reduce((sum, item) => sum + item.price, 0);\n".repeat(94);
 
 interface Proxy { finished(): boolean; problem(): string | null; costUsd(): number; isFileAnswer(text: string): boolean }
-interface Limits { readonly cents: number; readonly effort?: "most"; readonly deadline?: number; readonly now?: () => number; readonly log?: (line: string) => void }
+interface Limits { readonly wanted?: string; readonly cents: number; readonly effort?: "most"; readonly deadline?: number; readonly now?: () => number; readonly log?: (line: string) => void }
 type Case = readonly [name: string, stand: (script: Script) => StandIn, run: (send: typeof fetch, limits: Limits, ran: () => string) => { proxy: Proxy; job: Promise<Pick<RoomRun, "answer" | "seen">> }];
 const agent = (id: ModelRoomAgent, model: string, key: string, stand: (script: Script) => StandIn): Case => [id, stand, (send, { cents, effort, ...limits }, ran) => {
   const proxy = roomModelProxy(id, key, cents, signal, send, { choice: at(model, effort), ...limits });
@@ -63,10 +63,14 @@ const cases: Case[] = [
 
 /** A model that reads one file after another until it is told to come to an end. `each` runs with every command. */
 async function review([, stand, start]: Case, limits: Limits, each = () => {}) {
-  let told = false, commands = 0;
-  const script = new Proxy([], { get: (_, turn) => told ? "The review of what I read." : [`cat src/file-${String(turn)}.ts`] }) as unknown as Script;
+  let notice = "", commands = 0;
+  const script = new Proxy([], { get: (_, turn) => notice ? "The review of what I read." : [`cat src/file-${String(turn)}.ts`] }) as unknown as Script;
   const provider = stand(script);
-  const { proxy, job } = start((url, init) => { told ||= String(init?.body).includes(NEARLY_OVER); return provider.send(url, init); }, limits, () => { commands++; each(); return OUTPUT; });
+  const { proxy, job } = start((url, init) => {
+    const body = String(init?.body), at = body.indexOf(NEARLY_OVER);
+    if (at >= 0) notice = body.slice(at, at + 500);
+    return provider.send(url, init);
+  }, limits, () => { commands++; each(); return OUTPUT; });
   const { answer, seen } = await job;
   expect(provider.refusals).toEqual([]);
   expect(proxy.problem()).toBeNull();
@@ -78,6 +82,10 @@ async function review([, stand, start]: Case, limits: Limits, each = () => {}) {
   expect(proxy.costUsd()).toBeCloseTo(provider.billed(), 9);
   expect(proxy.costUsd()).toBeLessThanOrEqual(limits.cents / 100);
   expect(seen).not.toContain(NEARLY_OVER);
+  if (limits.wanted) {
+    expect(notice).toContain("save it again now");
+    expect(notice).toContain("Replace " + limits.wanted);
+  } else expect(notice).not.toContain("Replace ");
   return commands;
 }
 
@@ -85,7 +93,7 @@ describe("a job that comes to the end of its limits", () => {
   it.each(cases.map(row => [row[0], row] as const))("%s: the model hears of its time while it can still answer", async (_name, row) => {
     let clock = 0;
     // 13 minutes at low effort, and every command takes one.
-    const commands = await review(row, { cents: 10_000, deadline: 13 * MINUTE, now: () => clock }, () => { clock += MINUTE; });
+    const commands = await review(row, { wanted: "Notes_v2.TXT", cents: 10_000, deadline: 13 * MINUTE, now: () => clock }, () => { clock += MINUTE; });
     expect(commands).toBe(11);
   });
 

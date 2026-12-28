@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { jobTitle } from "../../../../shared/jobTitle.js";
-import { resting } from "../../market.js";
+import { resting, whenMarketShown } from "../../market.js";
 import { onWindowShown } from "../../windowVisibility.js";
 import type { PurchaseCheck, SavedForm } from "./marketDraftStore.js";
 import type { QuotePress } from "./panelQuote.js";
@@ -13,8 +13,11 @@ import "./readyToPost.css";
 
 const LOAD_FAILED = "Market could not read the list. Reopen Market to try again.";
 
+// Reopening Hire in this window must not retry a check or pick up a new press.
+const opened = new Set<string>();
+
 export function usePostList(scope: string | null, shown: boolean, journal: { epoch: number; beforePurchase: () => Promise<void>; checksChanged: (next: PurchaseCheck[]) => void } | null,
-  refresh: () => void, moved: (saved?: SavedForm) => void) {
+  refresh: () => void, moved: (saved?: SavedForm) => void, paused: boolean) {
   const [snapshot, setSnapshot] = useState<SavedPosts>({ rows: [] });
   const [ready, setReady] = useState(false);
   const [formVersion, setFormVersion] = useState(0);
@@ -70,18 +73,49 @@ export function usePostList(scope: string | null, shown: boolean, journal: { epo
     if (scope === null) return;
     try {
       const { list, posted, sent } = await takePosted(scope);
-      if (!posted) return;
+      if (!posted) return list;
       publish(list);
       if (sent) setSent(true);
       setTaken(count => count + posted);
+      return list;
     } catch { /* Another window posts, or nothing could be saved. The rows are hidden, and go the next time. */ }
   };
   useEffect(() => {
     if (!shown) return;
     setTaken(0);
     setSent(false);
-    if (!running.current) void clear();
+    if (!running.current && scope && (paused || opened.has(scope))) void clear();
   }, [scope, shown]);
+
+  useEffect(() => {
+    if (!shown || paused || scope === null || opened.has(scope) || running.current) return;
+    const active = generation.current;
+    let live = true;
+    const recover = async () => {
+      let list = await clear();
+      if (!live || !list || active !== generation.current || opened.has(scope) || running.current) return;
+      opened.add(scope);
+      if (!list.pending) return;
+      running.current = true;
+      setBusy(true);
+      try {
+        // Up to three saved receipts. An unknown one stays locked in place.
+        let index = 0;
+        while (list.pending && index <= (list.pending.more?.length ?? 0) && live && !resting()) {
+          try {
+            list = (await checkPost(scope, list, publish, index)).list;
+            publish(list);
+          } catch { index++; }
+        }
+        if (active === generation.current) await clear();
+      } finally {
+        running.current = false;
+        setBusy(false);
+      }
+    };
+    const cancel = whenMarketShown(() => void recover());
+    return () => { live = false; cancel(); };
+  }, [scope, shown, paused]);
   if (scope === null || !journal) return null;
   // `posts`: this may have posted something. Otherwise nothing is waited for after the work: the next request's form has just
   // opened, and its text can take the focus only when the list is no longer busy.

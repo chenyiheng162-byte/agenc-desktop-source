@@ -123,7 +123,7 @@ export const PANEL_METHODS: ReadonlySet<string> = new Set<WalletMethod>([
   "approvals.get",
   "approvals.outcome",
   "approvals.refresh",
-  "wallet.prepareHire" as WalletMethod,
+  "wallet.prepareHire",
   "wallet.quoteHire",
   "wallet.quotePost",
   "jobs.contestPage", "jobs.contestReceipts", "jobs.contestQuote",

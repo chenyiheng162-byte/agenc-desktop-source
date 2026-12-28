@@ -45,3 +45,20 @@ export async function listAllJobs<Job extends { readonly id: string }>(
   }
   return all;
 }
+
+/** Delivery is due at the first limit. The escrow clock still governs refunds and releases. Unix seconds, 0 for none. */
+export function deliveryDeadline(brief?: number, escrow?: number): number {
+  const valid = (at?: number): at is number => at !== undefined && Number.isSafeInteger(at) && at > 0 && at <= 8_640_000_000_000;
+  return valid(brief) ? valid(escrow) ? Math.min(brief, escrow) : brief : valid(escrow) ? escrow : 0;
+}
+
+/** Before a claim the wallet supplies the verified brief as JSON. Read only the wallet's delivery clause, never the request. */
+export function workDeadline(job: { listing?: string | null; brief: string; deadline: number }): number {
+  if (job.listing && job.brief) try {
+    const spec = JSON.parse(job.brief);
+    const line = spec?.deliverable ?? (Array.isArray(spec?.deliverables) ? spec.deliverables[0] : undefined);
+    const match = typeof line === "string" && /^Put the complete result in your submission\. The buyer reads exactly what you submit\. Deliver by (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z)\. The buyer has \d+ seconds to review the submission\.(?: Workers need reputation of at least \d+ and capability mask \d+\.)?(?: The escrow deadline is \d+ seconds after funding\.)?$/.exec(line);
+    if (match && new Date(match[1]!).toISOString() === match[1]) return deliveryDeadline(Date.parse(match[1]!) / 1000, job.deadline);
+  } catch { /* Older or shortened briefs may have no readable terms. */ }
+  return job.deadline;
+}

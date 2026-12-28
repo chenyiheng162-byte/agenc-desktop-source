@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { machine, release, type as osType } from "node:os";
 import { startingModels, TICKS_PER_DOLLAR, usedTicks, type PaidModelChoice, type PaidUsage } from "../../../../../shared/paidModels.js";
-import { CLAIM_CALLS, CLAIM_TOKENS, connectionOf, holdCall, laterAnswer, laterChoice, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, patiently, silenceMs, waited, type JobSend } from "../../modelCall.js";
+import { CLAIM_CALLS, CLAIM_TOKENS, connectionOf, holdCall, laterAnswer, laterChoice, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, patiently, replacementNote, silenceMs, waited, type JobSend } from "../../modelCall.js";
 import { NEARLY_FULL, nearlyFull } from "../../roomFull.js";
 import { jobBearerFilter, type ReflectionLedger } from "../bearer.js";
 import { deadlineSignal, monotonicMs } from "../../claimClock.js";
@@ -62,6 +62,7 @@ const refuse = (status: number): RoomReply => ({
 });
 
 interface Limits {
+  wanted?: string | null;
   /** The seller's model and effort. Without one the agent goes by what it starts with. */
   choice?: PaidModelChoice | undefined;
   /** The plan's model, as the check before the claim found it in the plan's catalog. A plan's job runs only on that one. */
@@ -480,7 +481,7 @@ export function createCodexProxy(
         if (ran === undefined) return data;
         closing = nearlyOver(mode, choice, Buffer.byteLength(JSON.stringify(data)), budget - spent, lastCall, (limits.deadline ?? Infinity) - now());
         if (!closing) return data;
-        record.words.set(ran, NEARLY_OVER);
+        record.words.set(ran, NEARLY_OVER + replacementNote(limits.wanted));
         return inference(v.body, plan, model, record, at.effort);
       };
       let data: ProviderRequest;

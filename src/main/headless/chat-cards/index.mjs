@@ -92,7 +92,10 @@ function jobLine(j){
   const price=j.currency==='USDC'&&is(usdc,j.price)?j.price:
     j.currency==='SOL'&&!is(usdc,j.price)?amount(j.price):null;
   const time=when(j.review_closes_at);
-  const due=['waiting','working','changes_requested'].includes(j.status)?when(j.marketplace_deadline):null;
+  const at=j.terms?.deadline,escrow=when(j.marketplace_deadline)??when(j.deliver_by);
+  const brief=count(at)&&at>0&&at<=8640000000000?when(new Date(at*1000).toISOString()):null;
+  const due=j.status==='changes_requested'?escrow:
+    ['needs_approval','waiting','working'].includes(j.status)?(brief&&(!escrow||brief<escrow)?brief:escrow):null;
   const risk=j.payment_blocked?'Payment blocked':j.asks_changes_itself?'Automatic changes request possible':
     j.pays_itself?'May pay automatically':Array.isArray(j.payout)&&j.payout.some(p=>p?.deferred)?'Payout deferred':null;
   return join([title(j.service??j.posted_request??j.untrusted_request?.title,'Job'),statuses.get(j.status)??'Status unclear',

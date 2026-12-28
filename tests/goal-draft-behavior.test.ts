@@ -100,10 +100,33 @@ it.each([['chat', true], ['classic', false]] as const)('empties the Goal chat bo
         result.plainChat=await js('return '+box);
         // A draft stays with its own chat.
         await type('Notes for the parser chat');
+        // Keep one approved file on A. Let the second validation finish after leaving A.
+        const files = 'Array.from(document.querySelectorAll(".composer-attachment"),f=>f.title)';
+        await js("window.agenc.pathForFile=f=>'/mock/repo/'+f.name;"+
+          "window.agenc.fileInfo=async path=>{if(path.endsWith('later.txt')) await new Promise(resolve=>{window.fixture.finishFile=resolve});return {exists:true,size:12,approvedPath:path}};"+
+          "window.fixture.drop=name=>{const dataTransfer=new DataTransfer();dataTransfer.items.add(new File(['draft'],name,{type:'text/plain'}));"+
+          "document.querySelector('textarea[aria-label=Message]').dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true,cancelable:true}))};window.fixture.drop('private.txt')");
+        await until(files+'.length===1');
+        await js('window.fixture.drop("later.txt")');
+        await until('!!window.fixture.finishFile');
         await open(goal);
+        result.filesBeforeValidation=await js('return '+files);
+        await js('window.fixture.finishFile()');
+        await sleep(70);
+        result.filesAfterValidation=await js('return '+files);
         result.goalChatWhilePlainHasDraft=await js('return '+box);
         await open(plain);
         result.plainChatDraft=await js('return '+box);
+        result.restoredFiles=await js('return '+files);
+        // A second late check returns after A -> B -> A. Matching session IDs alone must not revive it.
+        await js('window.fixture.finishFile=null;window.fixture.drop("later.txt")');
+        await until('!!window.fixture.finishFile');
+        await open(goal);
+        await open(plain);
+        await js('window.fixture.finishFile()');
+        await sleep(70);
+        result.filesAfterReturn=await js('return '+files);
+        await js('document.querySelectorAll(".composer-attachment-x").forEach(button=>button.click())');
         // A second Goal, sent from inside the Goal chat. The user moves to the
         // other chat before run.start answers: the clear must not land there.
         await open(goal);
@@ -144,7 +167,7 @@ it.each([['chat', true], ['classic', false]] as const)('empties the Goal chat bo
       }catch(e){result.error=String(e.message||e).slice(0,400);}finally{console.log('RESULT:'+JSON.stringify(result));win?.destroy();app.exit(0)}});
     `);
     const output=await new Promise<string>((done,fail)=>{
-      const child=spawn(electron,['--no-sandbox',join(dir,'main.cjs')],{env:{PATH:process.env.PATH,DISPLAY:process.env.DISPLAY,XAUTHORITY:process.env.XAUTHORITY,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS,HOME:join(dir,'home.noindex'),AGENC_HOME:join(dir,'agenc.noindex'),ELECTRON_RUN_AS_NODE:''},stdio:['ignore','pipe','pipe']});
+      const child=spawn(electron,[...(process.platform==='linux'?['--no-sandbox']:[]),join(dir,'main.cjs')],{env:{PATH:process.env.PATH,DISPLAY:process.env.DISPLAY,XAUTHORITY:process.env.XAUTHORITY,XDG_RUNTIME_DIR:process.env.XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS:process.env.DBUS_SESSION_BUS_ADDRESS,HOME:join(dir,'home.noindex'),AGENC_HOME:join(dir,'agenc.noindex'),ELECTRON_RUN_AS_NODE:''},stdio:['ignore','pipe','pipe']});
       let text='';const timer=setTimeout(()=>child.kill('SIGKILL'),45000);
       child.stdout.on('data',x=>text+=x);child.stderr.on('data',x=>text+=x);
       child.on('error',fail);child.on('close',code=>{clearTimeout(timer);code===0?done(text):fail(Error(text));});
@@ -156,6 +179,8 @@ it.each([['chat', true], ['classic', false]] as const)('empties the Goal chat bo
       plainChat: '',
       goalChatWhilePlainHasDraft: '',
       plainChatDraft: 'Notes for the parser chat',
+      filesBeforeValidation: [], filesAfterValidation: [], restoredFiles: ['/mock/repo/private.txt'],
+      filesAfterReturn: ['/mock/repo/private.txt'],
       goalChatWhileStarting: 'Add div(a, b) to src/math.js',
       plainChatAfterSecondStart: 'Notes for the parser chat',
       goalChatAfterSecondStart: '',

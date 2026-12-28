@@ -16,14 +16,15 @@ import { waitsSince } from "../owner/restored.js";
 import { keysHere } from "../store/key.js";
 import { asked, inChat, moneyComesIn, NOT_OUTSIDE, openScreen, others, OTHERS_WORDS, PAID_SOON, plain, quoted, RUN_ONLY_THERE, STOPPED, when, WITH_BUYER } from "../words.js";
 import { notThere, registered, stoppedForGood, TAKE_JOBS, workAsks, type RegisterAsk } from "./asks.js";
-import { briefOf, rememberBrief, type Row } from "./journal.js";
+import { briefOf, finishWorkBy, orderDeadline, rememberBrief, type Row } from "./journal.js";
 import { AT_WORK_MS, faster, Keeper, lastScan, needsOwner, noMoney, PAID, PLEA_MAX, ranOut, READ_ON_MS, takenElsewhere, unlanded, unused, walletJob, type Look } from "./keeper.js";
 import { taskOf } from "./link.js";
 import { jobPlace } from "./room.js";
 import { forDelivery, isDelivery, tidyRooms } from "./rooms.js";
 import { betterFacts, factReasons, reasonsAgainst, refusedReason, rewardWords, sortOpenJobs, type LeftOutCode, type LeftOutJob, type LeftOutReason, type OpenJob, type RefusedJob } from "./rules.js";
 import { answerLimit, lengthReminder, sha256, type WorkResult } from "./result.js";
-import { finishBy, returnIsFree } from "./times.js";
+import { workDeadline } from "../../../../shared/marketJobs.js";
+import { returnIsFree } from "./times.js";
 
 /** After this long a call answers with what is under way, so that the answer is written before a chat gives up. */
 const ANSWER_MS = 40_000;
@@ -161,13 +162,18 @@ function nextStep(ctx: BotContext, row: Row): string {
     case "ended": return "";
   }
 }
-/** When the bot has to be done, by this computer's clock (ms). */
-function dueHere(ctx: BotContext, row: Row): number | null {
-  const keeper = keeperOf(ctx), until = row.step === "held" && row.times && finishBy(row.times, keeper.clock(ctx));
-  return until ? keeper.here(until) : null;
+/** Keep the agreed UTC time apart from the reminder on this computer's clock. */
+function statusTimes(ctx: BotContext, row: Row) {
+  if (row.step !== "held") return { deliverBy: null };
+  const keeper = keeperOf(ctx), due = orderDeadline(row), until = finishWorkBy(row, keeper.clock(ctx));
+  const finishBy = until ? keeper.here(until) : null;
+  return due ? { deliverBy: due * 1000, finishBy } : { deliverBy: finishBy };
 }
-const rowData = (row: Row) => ({ job: row.job, task: row.task, title: plain(row.title, 120), state: stateWords(row), pay: row.pay ? words(row.pay) : null,
-  deliver_by: row.step === "held" && deadlineOf(row) ? new Date(deadlineOf(row)!).toISOString() : null });
+function rowData(row: Row) {
+  const due = row.step === "held" && (orderDeadline(row) || row.times?.deadline);
+  return { job: row.job, task: row.task, title: plain(row.title, 120), state: stateWords(row), pay: row.pay ? words(row.pay) : null,
+    deliver_by: due ? new Date(due * 1000).toISOString() : null };
+}
 /** One job in an answer. Its title is the buyer's. */
 const jobData = (row: Row) => ({ about: OTHERS_WORDS, ...rowData(row) });
 
@@ -624,7 +630,7 @@ async function afterThis(ctx: BotContext, call: ToolCall, row: Row, end: number)
 
 /** The work as the job wants it, or what is missing, in plain words for the bot. `cut`: a command for the job was stopped for this. */
 function checked(ctx: BotContext, row: Row, text: string | undefined, files: string[] | undefined, cut = false): WorkResult {
-  const deadline = deadlineOf(row);
+  const deadline = orderDeadline(row) * 1000 || deadlineOf(row);
   const { result, problems, advice } = keeperOf(ctx).desk.check(row.job, { text: text ?? "", files }, { checks: row.acceptance, pullRequest: row.pullRequest, keys: keysHere(ctx.paths) });
   if (!result) throw new BotFailure("bad_input", `Nothing was sent. ${problems.join(" ")}${cut ? " The command that still ran for it was stopped." : ""}`, "now", { job: row.job, problems, ...(deadline && { minutes_left: Math.floor((deadline / 1000 - keeperOf(ctx).clock(ctx)) / 60) }) });
   if (row.taskInText && !result.text.split(/[^a-zA-Z0-9_]+/).includes(row.task)) {
@@ -778,7 +784,7 @@ async function giveBack(ctx: BotContext, call: ToolCall, name: string | undefine
     if (row.step === "taking" || !row.times) return answer(`${quoted(row.title)} is given back as soon as the network has confirmed that it was taken.`, { ...jobData(row), state: "returning" });
     if (row.times.depositOut && !returnIsFree(row.times, keeper.clock(ctx))) {
       const ask = keeper.askOwner(ctx, "give_back", row, why);
-      return asked(ask, `The first hour is over, so the deposit of ${row.deposit ? words(row.deposit) : "this job"} would go to the buyer.${deadlineOf(row) ? ` It comes back when the work is handed in until ${when(deadlineOf(row)!)}.` : ""}`, jobData(row));
+      return asked(ask, `The first hour is over, so the deposit of ${row.deposit ? words(row.deposit) : "this job"} would go to the buyer.${deadlineOf(row) ? ` It comes back if the escrow receives the work by ${when(deadlineOf(row)!)}.` : ""}`, jobData(row));
     }
     try { await keeper.giveBack(ctx, { ...row, cannot: why }); }
     catch (error) {
@@ -808,10 +814,14 @@ async function list(ctx: BotContext): Promise<ToolAnswer> {
     open && !mayTakeMore(view) ? "The limits allow no new job now." : "",
     open?.leftOut.length ? `${open.leftOut.length} left out, data.left_out says why.` : "", open ? askForOne(open.leftOut) : "", open?.unseen ? `${open.unseen} not looked at yet, ask again.` : ""];
   // The time that the status and the work order name: a deposit can want the work earlier than the job does.
-  const timed = (row: Row) => { const until = row.step === "held" && row.times && finishBy(row.times, keeper.clock(ctx)); return { ...rowData(row), ...(then && { state: stateWords(row) + then }), ...(until && { deliver_by: new Date(until * 1000).toISOString() }) }; };
+  const timed = (row: Row) => {
+    const until = row.step === "held" && finishWorkBy(row, keeper.clock(ctx));
+    return { ...rowData(row), ...(then && { state: stateWords(row) + then }),
+      ...(until && { [orderDeadline(row) ? "finish_by" : "deliver_by"]: new Date(until * 1000).toISOString() }) };
+  };
   return answer(parts.filter(Boolean).join(" "), { about: OTHERS_WORDS, jobs: mine.map(timed), over: over.map(rowData),
     ...(open && { open: open.fits.slice(0, 10).map(job => ({ task: job.task, title: plain(job.title, 120), pays: words(amountOf(job.payout)), deposit: words(amountOf(job.deposit)),
-      due: job.deadline > 0 ? new Date(job.deadline * 1000).toISOString() : null })), left_out: leftOutData(open.leftOut) }) });
+      due: job.deadline > 0 ? new Date(workDeadline(job) * 1000).toISOString() : null })), left_out: leftOutData(open.leftOut) }) });
 }
 
 const input = {
@@ -904,6 +914,6 @@ export const module: BotModule = {
     return { deposits, ...(known !== undefined && { registered: known }), jobs: [...rows, ...soon].map(row => ({ job: row.job, task: row.task, title: plain(row.title, 120), pay: row.pay ? words(row.pay) : "",
       // What became of it since the backup is not known, so nothing is said to be due and nobody is sent to do it a second time.
       ...(then && row.step !== "ended" ? { state: stateWords(row) + then, next: "market_work with action next asks about the old computer, then AgenC looks up what became of it", busy: false, deliverBy: null }
-        : { state: row.step === "ended" ? PAID_SOON : stateWords(row), next: nextStep(ctx, row), busy: !["delivered", "turned_down", "ended"].includes(row.step), deliverBy: dueHere(ctx, row), ...(out(row) && { deposit: words(out(row)!) }), atWork: atWork(ctx, row) }) })) };
+        : { state: row.step === "ended" ? PAID_SOON : stateWords(row), next: nextStep(ctx, row), busy: !["delivered", "turned_down", "ended"].includes(row.step), ...statusTimes(ctx, row), ...(out(row) && { deposit: words(out(row)!) }), atWork: atWork(ctx, row) }) })) };
   },
 };

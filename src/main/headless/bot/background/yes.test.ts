@@ -18,9 +18,10 @@ describe("one question", () => {
   let dir: string, now: number, figures: { fingerprint: string; costs: Amount[] }, sent: number, fails: Error[], slow: Promise<void> | null;
   let ask: string, book: AskFile, chat: ReturnType<typeof openChat>, notices: string[], reads: Promise<void> | null;
   const ctx = { now: () => now, paths: { home: "" }, events: { has: () => false, add: () => {} }, notices: { add: ({ text }: { text: string }) => notices.push(text) } } as unknown as BotContext, signal = new AbortController().signal;
+  let delivery: Quote["lines"] = [];
   const handler: AskHandler = {
     kind: "hire",
-    quote: async () => { await reads; return { quoteId: `q-${Math.random()}`, expiresAt: now + 60_000, heading: "Hire", lines: [], total: sumWords(figures.costs), paidBy: "bot", ...figures } satisfies Quote; },
+    quote: async () => { await reads; return { quoteId: `q-${Math.random()}`, expiresAt: now + 60_000, heading: "Hire", lines: delivery, total: sumWords(figures.costs), paidBy: "bot", ...figures } satisfies Quote; },
     async approve(_ctx, _ask, _quote, run) {
       await slow;
       const failed = fails.shift();
@@ -32,6 +33,7 @@ describe("one question", () => {
   };
   const says = (answer: "yes" | "no" | "show", session = "chat-1", more: Partial<ToolCall> = {}) => chat.answer(ctx, { ask, answer }, { session, call: "", signal, ...more });
   beforeEach(async () => {
+    delivery = [];
     dir = mkdtempSync(join(tmpdir(), "bot-yes-"));
     [now, figures, sent, fails, slow, notices, reads] = [Date.now(), { fingerprint: "a", costs: [usdc(1_000_000n), sol(5_000n)] }, 0, [], null, [], null];
     book = openAsks(join(dir, "asks.json"), () => {}, () => now);
@@ -43,6 +45,31 @@ describe("one question", () => {
     now += SOON_MS + 1;
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("keeps the hire open after a repeat and directs the answer to that same question", async () => {
+    const repeated = await chat.follow(ctx, { ok: true, text: "Hire?", data: { state: "asked", ask } },
+      { session: "chat-1", call: "repeat", signal }, performance.now() + 10_000, async () => { throw new Error("unexpected retry"); });
+    await expect(says("yes")).rejects.toMatchObject({ error: "bad_input", again: "later", message: expect.stringContaining(`market_answer, ask ${ask}`) });
+    expect(book.get(ask)?.state).toBe("open");
+    now += 4_999;
+    await expect(says("yes")).rejects.toMatchObject({ message: expect.stringMatching(/not answered it yet, end your turn here.*already wrote yes to these same figures, nobody is asked again/i) });
+    expect(sent).toBe(0);
+    now += 5_000;
+    expect(await says("yes")).toMatchObject({ data: { state: "done", ask } });
+    expect(sent).toBe(1);
+    expect(wordsOf(repeated)).toContain("Do not call hire again");
+    for (const name of ["market_answer", "market_buy"]) {
+      const tool = MODULES.flatMap(m => m.tools).find(t => t.name === name)!;
+      expect(tool.description).toMatch(/market_answer.*without.*quote/i);
+    }
+  });
+
+  it("shows the delivery deadline in the hire question and on its card", async () => {
+    delivery = [{ label: "Deliver by", value: "Dec 29, 10:00 UTC" }];
+    const reply = await says("show", "chat-1", { cards: "shown" });
+    expect(wordsOf(reply)).toContain("when delivery is due");
+    for (const text of [wordsOf(reply), reply.card?.text]) expect(text).toContain("Deliver by: Dec 29, 10:00 UTC");
+  });
 
   const MOVED: [string, () => void, boolean][] = [
     ["nothing moved", () => {}, true],

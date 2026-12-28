@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { guardConsole, hideCredentials, redactForLog } from "../src/main/logRedaction.js";
 import { safeTurnFailureMessage } from "../src/main/turn-notification.js";
 
+const INVENTED = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4";
+
 describe("redactForLog", () => {
   it("keeps stack frames readable", () => {
     const error = new Error("relay closed the socket");
@@ -23,12 +25,19 @@ describe("redactForLog", () => {
     expect(redactForLog("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig_value_here")).toBe("jwt [redacted]");
     expect(redactForLog("session 0123456789abcdef0123456789abcdef01 lost")).toBe("session [redacted] lost");
   });
+  it.each(["csk-", "nvapi-", "r8_"])("uses the console credential policy for %s diagnostics", prefix => {
+    const diagnostic = "Provider refused " + prefix + INVENTED;
+    expect(redactForLog(diagnostic)).toBe("Provider refused [redacted]");
+    expect(redactForLog(diagnostic)).toBe(hideCredentials(diagnostic));
+  });
+  it("masks a provider diagnostic before clipping the line", () => {
+    const prefix = "ok.\n".repeat(1020);
+    expect(redactForLog(prefix + "csk-" + INVENTED)).toBe(prefix + "[redacted]");
+  });
   it("bounds the logged length", () => {
     expect(redactForLog("x ".repeat(10_000)).length).toBeLessThanOrEqual(4096);
   });
 });
-
-const INVENTED = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4";
 
 describe("hideCredentials", () => {
   it.each([

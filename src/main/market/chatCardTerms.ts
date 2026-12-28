@@ -1,3 +1,5 @@
+import { deliveryDeadline } from "../../shared/marketJobs.js";
+
 /**
  * Only a card mapped to the displayed Desktop session can also appear inline
  * (chatCardIds). A tool cannot see that transcript. Give the place that works
@@ -41,12 +43,24 @@ function askedJobWords<T>(value: T): T {
 const WRITTEN: ReadonlySet<string> = new Set(["untrusted_content", "untrusted_request", "request", "acceptance", "service", "posted_request", "name",
   "what_you_get", "asks_for", "hands_back", "terms", "other_services", "text", "body", "reason", "review_record"]);
 
-/** A wallet tool's answer, its words said the same way (message and every note inside it). Nothing else changes. */
-export function inChatCardAnswer<T>(value: T): T {
-  return askedJobWords(inChatCardValue(value));
+/** Only the top-level job views go to the chat this way. Leave review evidence and other people's words alone. */
+function deliveryForChat(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !("job_id" in value) || !("terms" in value) || !("marketplace_deadline" in value)) return value;
+  const { marketplace_deadline, terms, ...job } = value;
+  if (typeof marketplace_deadline !== "string" || !terms || typeof terms !== "object" || !("deadline" in terms)) return value;
+  const { deadline, ...otherTerms } = terms;
+  if (typeof deadline !== "number") return value;
+  const revised = "status" in job && job.status === "changes_requested";
+  const due = deliveryDeadline(revised ? undefined : deadline, Date.parse(marketplace_deadline) / 1000);
+  if (!due) return value;
+  return { ...job, terms: deadline === due ? terms : otherTerms, deliver_by: new Date(due * 1000).toISOString() };
 }
 
-function inChatCardValue<T>(value: T): T {
+export function inChatCardAnswer<T>(value: T): T {
+  return askedJobWords(inChatCardValue(value, true));
+}
+
+function inChatCardValue<T>(value: T, root = false): T {
   if (typeof value === "string") return inChatCardWords(value) as T;
   if (Array.isArray(value)) {
     let changed = false;
@@ -57,7 +71,9 @@ function inChatCardValue<T>(value: T): T {
     let changed = false;
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const said = WRITTEN.has(key) ? item : inChatCardValue(item);
+      const view = root && key === "job" ? deliveryForChat(item)
+        : root && key === "jobs" && Array.isArray(item) ? item.map(deliveryForChat) : item;
+      const said = WRITTEN.has(key) ? item : inChatCardValue(view);
       if (said !== item) changed = true;
       out[key] = said;
     }

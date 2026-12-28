@@ -34,7 +34,7 @@ export const module: BotModule = {
 - `low_money` says how much is missing, the registry adds where the money comes in: in the chat the bot's own address, else the AgenC screen. It cuts every other address out of a sentence that asks for money, and `bot.tool()` in tests fails when it had to. Only a tool with `addresses: true` is left alone, and none that brings words of others may have it.
 - Before money goes to an address, ask `ctx.strange(address)`. True: it stood in the words of others, and nothing is sent.
 - The bot's own wallet among the agents of a wallet is the one named in `config.agentId` (`ctx.agentId`), made with the scope `grok-bot`. Never take the first agent.
-- `owner.enroll` of the channel works in tests only (`openBackground({ enroll: true })`). For people the first tool of a chat makes the wallet, or they make one with a passphrase on the AgenC screen.
+- `owner.enroll` of the channel works in tests only (`openBackground({ enroll: true })`). AgenC sets up the bot's balance the first time a tool needs it. Browsing alone skips setup. The owner can also set up a passphrase on the AgenC screen before using a tool that needs the balance.
 
 ## Testing against the genuine wallet service
 `B/testing/world.ts` starts one local chain in its own process and as many wallets as you need, each a process with the genuine wallet service code. It needs a built agenc-protocol checkout beside this repository (or `AGENC_PROTOCOL_DIR`) with `packages/sdk-ts/testing-assets/agenc_coordination.so` (copy `shared/program-a6ac0bc2-v0.so`) and `npm run build` in protocol, marketplace-sdk, agenc-worker and agenc-wallet. Without it the tests skip and say what is missing.

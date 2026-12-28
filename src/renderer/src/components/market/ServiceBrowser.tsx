@@ -69,7 +69,7 @@ export function ServiceBrowser({ shown = true, offline, rpcBusy, usdcEnabled, wa
   const list = usePostList(walletScope, shown && !journal?.pending, journal, refresh, saved => {
     journal?.postMoved(saved);
     setPosting("");
-  });
+  }, !!offline || !!rpcBusy);
   const hasPost = journal?.hasPost || list?.rows.some(row => !row.posted) || !!list?.pending;
   useEffect(() => {
     // A search can prefill the form once. After a decision only the saved

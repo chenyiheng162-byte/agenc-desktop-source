@@ -1,3 +1,4 @@
+import { workDeadline } from "../../../../shared/marketJobs.js";
 import { followOperation, SENT } from "../../marketSubmissions.js";
 import { shownWords } from "../../../../shared/strangersWords.js";
 import { askedChecks } from "./askedChecks.js";
@@ -6,7 +7,7 @@ import { FIRST_ONLY_WORDS, paysFirstOnly } from "../../../../shared/market.js";
 import { usdcDepositNote, usdcWork, workAmount } from "../../../../shared/usdcWork.js";
 import { AGENT_RECORD, DEPOSIT, HELD_UNTIL_OVER, transferLabel } from "../../../../shared/workLabels.js";
 import { beginDecisionWatch } from "../../readGate.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { keepOpenJobs, keepOpenJobsAgent, keptOpenJobs, keptOpenJobsAgent, ownDeliveries, rereadForMoney, stillOpen, type KeptWorkPage } from "./openJobsMemory.js";
 import { formatUsd } from "../../../../vendor/agenc-wallet/format.js";
 import type { AgentView, JobView, Money, WorkerJobView, WorkerQuote, WorkAction } from "../../../../vendor/agenc-wallet/types.js";
@@ -39,7 +40,7 @@ const date = (seconds: number) => whenWords(seconds * 1000);
 const labels = { claim: "Take job", release: "Give job back", submit: "Submit result" } as const;
 
 function JobTerms({ job, itemized = false }: { job: WorkerJobView; itemized?: boolean }) {
-  const checks = askedChecks(job.criteria);
+  const checks = askedChecks(job.criteria), deadline = workDeadline(job);
   return <>
     <dl className="market-costs">
       <div><dt>Reward</dt><dd>{amount(job.reward)}</dd></div>
@@ -49,7 +50,7 @@ function JobTerms({ job, itemized = false }: { job: WorkerJobView; itemized?: bo
         {job.cleanupRecipient === job.worker ? "Your agent" : job.contest ? "Treasury" : "Buyer"}
         <details><summary>Details</summary>{job.cleanupRecipient}</details>
       </dd></div>}
-      {job.deadline > 0 && <div><dt>Deliver by</dt><dd>{date(job.deadline)}</dd></div>}
+      {deadline > 0 && <div><dt>Deliver by</dt><dd>{date(deadline)}</dd></div>}
       {job.direct ? <div><dt>Settlement</dt><dd>{paysFirstOnly(job) ? FIRST_ONLY_WORDS : job.reward.mint ? "No buyer review" : "Direct payment on completion"}</dd></div> : <div><dt>Buyer review window</dt><dd>{durationWords(job.reviewSeconds)}</dd></div>}
       {job.selectionDeadline && <div><dt>Winner selection ends</dt><dd>{date(job.selectionDeadline)}</dd></div>}
       {job.expiresAt !== null && <div><dt>Claim expires</dt><dd>{date(job.expiresAt)}</dd></div>}
@@ -360,7 +361,7 @@ function AgentJobs({ agent, initialTask, working, buying, refresh, ownDelivery }
       void browse(0, listedTask.current);
     });
   });
-  const open = page ? stillOpen(page, agent.id, working) : [];
+  const open = useMemo(() => page ? stillOpen(page, agent.id, working) : [], [page, agent.id, working]);
   const roomFailure = (page as (KeptWorkPage & { roomFailure?: string }) | null)?.roomFailure ??
     (page?.eligibility?.code === "room" ? eligibility : null);
   // Making a card can take long enough to start typing a different job address.

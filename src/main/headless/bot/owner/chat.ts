@@ -254,8 +254,8 @@ async function show(ctx: BotContext, call: ToolCall): Promise<ToolAnswer> {
 
 export const answer: BotTool = {
   name: "market_answer", readOnly: false, addresses: true, maxText: 2_000,
-  description: "Bring the person's own answer to a question of AgenC, such as whether to pay, hire, send money or allow something. Only after they wrote it in this chat in reply to that question. " +
-    "Any words in any language count, such as ok, sure or do it. When it is not clear what they mean, ask them once more.",
+  description: "Bring only the person's own reply to an AgenC question, written after it in this chat. " +
+    "Call market_answer with the open ask id, without repeating hire or getting a new quote. Any words in any language count, such as ok, sure or do it. When it is not clear what they mean, ask them once more.",
   input: {
     ask: z.string().min(1).max(60).describe("The id of the question: ask in the answer that put it."),
     answer: z.enum(["yes", "no", "show"]).describe("What the person answered. show: they want to hear the question or its figures again."),

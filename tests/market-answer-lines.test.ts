@@ -114,14 +114,14 @@ describe("a hire's and a request's figures are the card's open lines (rt14-b bug
   });
 
   // QA 0.1.21: "Due in 2 days" was only in the agent's words; the card the person approved never named the deadline.
-  it("a posted request's card names its delivery deadline, and a hire's keeps its delivery time", () => {
+  it("a request and a hire both name the deadline in the brief", () => {
     const deadline = Date.UTC(2026, 11, 4, 10, 8) / 1000;
     const post = shortApprovalCard({ ...SECOND_POST, terms: { deadline, reviewWindowSecs: 86_400, eligibility: null, listingDurationSecs: null } });
     expect(post.delivery).toBe(`by ${new Date(deadline * 1000).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
     expect(post.details).toContainEqual({ label: "Paid automatically if left unreviewed for", value: "24 hours" });
     expect(shortApprovalCard(SECOND_POST).delivery).toBeNull();
     const hire = shortApprovalCard({ ...HIRE, service: { ...HIRE.service!, deliverySecs: 3600 } as ApprovalView["service"], terms: { deadline, reviewWindowSecs: 86_400, eligibility: null, listingDurationSecs: 3600 } });
-    expect(hire.delivery).toBe("1 hour");
+    expect(hire.delivery).toBe(post.delivery);
   });
 
   it("a hire and an older wallet's hire", () => {
@@ -293,6 +293,21 @@ describe("what an agent says while a card waits stays true after any answer (rt1
       // The job's own status words stay true after the answer too (this PC's Claude Code run: "It is waiting for your approval").
       expect((answer as unknown as { job: { status_text: string } }).job.status_text, name).toBe("The user was asked to review the card under Waiting for you in Market.");
     }
+  });
+
+  it("gives a chat one delivery time for a job or a list without changing the source terms", () => {
+    const terms = { deadline: 1800000000, reviewWindowSecs: 3600 };
+    const job = { job_id: "job_1", status: "working", terms, marketplace_deadline: "2027-01-15T08:05:05.000Z" };
+    const answer = inChatCardAnswer({ job, jobs: [job], untrusted_content: { job } });
+    for (const shown of [answer.job, answer.jobs[0]]) {
+      expect(shown).toMatchObject({ deliver_by: "2027-01-15T08:00:00.000Z", terms: { reviewWindowSecs: 3600 } });
+      expect(shown).not.toHaveProperty("marketplace_deadline");
+    }
+    const earlier = inChatCardAnswer({ job: { ...job, marketplace_deadline: "2027-01-15T07:59:00.000Z" } });
+    expect(earlier.job).toMatchObject({ deliver_by: "2027-01-15T07:59:00.000Z" });
+    expect(earlier.job.terms).not.toHaveProperty("deadline");
+    expect(job.terms.deadline).toBe(1800000000);
+    expect(answer.untrusted_content.job).toBe(job);
   });
 
   it("the wallet's own waiting sentence is said the new way", () => {

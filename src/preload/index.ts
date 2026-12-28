@@ -130,6 +130,11 @@ ipcRenderer.on("agenc:windowVisibilityChanged", (_event, visible: boolean) => {
 });
 
 const api = {
+  ...(process.argv.includes("--agenc-start-times") ? {
+    reportStartTime: (name: "firstPaint" | "textUsable", timestamp: number): void => {
+      void ipcRenderer.invoke("agenc:startTime", name, timestamp).catch(() => {});
+    },
+  } : {}),
   onDesktopControl: (listener: (request: DesktopUiRequest) => void): (() => void) => {
     const wrapped = (_event: unknown, request: DesktopUiRequest): void => listener(request);
     ipcRenderer.on("agenc:desktopControl", wrapped);

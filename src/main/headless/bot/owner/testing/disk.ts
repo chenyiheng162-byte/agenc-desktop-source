@@ -69,6 +69,12 @@ export function recorded(real: typeof fs): typeof fs {
       for (const folder of fresh) note({ kind: "folder", path: under(folder)! });
       return answer;
     }) as typeof fs.mkdirSync,
+    linkSync: (from, to) => {
+      real.linkSync(from, to);
+      // Two directory entries, one already flushed file. A power cut can
+      // leave both names until the temporary one has been unlinked.
+      if (under(from) !== null) note({ kind: "file", path: under(to)!, id: idOf(under(from)!) });
+    },
     renameSync: (from, to) => {
       real.renameSync(from, to);
       if (under(from) !== null) note({ kind: "move", path: under(from)!, to: under(to)! });
@@ -141,8 +147,14 @@ export function record(root: string, work: () => void, before: readonly Change[]
 export function settled(changes: readonly Change[]): readonly Change[] {
   const names = replay(changes);
   const words = textOf(changes, changes.length, false);
+  const written = new Set<number>();
+  function contents(id: number): Change[] {
+    if (written.has(id)) return [];
+    written.add(id);
+    return [{ kind: "words", id, text: words.get(id) ?? Buffer.alloc(0) }, { kind: "flush", id }];
+  }
   return [...[...names].sort(([a], [b]) => a < b ? -1 : 1).flatMap(([path, id]): Change[] => id === null ? [{ kind: "folder", path }]
-    : [{ kind: "file", path, id }, { kind: "words", id, text: words.get(id) ?? Buffer.alloc(0) }, { kind: "flush", id }]),
+    : [{ kind: "file", path, id }, ...contents(id)]),
   ...["", ...[...names].filter(([, id]) => id === null).map(([path]) => path)].map((path): Change => ({ kind: "flushFolder", path }))];
 }
 

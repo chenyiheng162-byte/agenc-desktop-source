@@ -94,7 +94,7 @@ export function wantedTextFile(request: string, required: readonly string[]): st
  * The host asked for just the contents. An attachment would hide a refusal from the worker's onlyDeclines check.
  * Veto even possible refusals in its three languages, questions, receipts and reports of failure.
  */
-function hasWork(answer: string): boolean {
+export function hasWork(answer: string): boolean {
   const original = answer.trim().replace(/[’‘]/g, "'");
   if (/\n---\nFiles with this delivery:/.test(original)) return false;
   // Judge the work apart from a note about saving it or running tests. Never change the bytes sent to the buyer.
@@ -118,19 +118,33 @@ function hasWork(answer: string): boolean {
   return !/\b(?:job|task|request|review|report|file) (?:has (?:been )?|is |was )?(?:failed|complete|attached|saved|cannot be completed)\b/i.test(prose);
 }
 
-/** Leave the agent's own files alone, even one the room could not carry. */
-export function answerFile(name: string, answer: string, out: RoomExport, prefix: string): { file: ExportedFile; delivery: string } | null {
+/** Only the exact first line of the verified closing answer can ask to replace a file. */
+export function replacementText(name: string, answer: string): string | null {
+  const line = "Replace " + name;
+  if (answer === line) return "";
+  if (answer.startsWith(line + "\n")) return answer.slice(line.length + 1);
+  if (answer.startsWith(line + "\r\n")) return answer.slice(line.length + 2);
+  return null;
+}
+
+/** Leave the agent's own files alone unless it supplies a complete replacement. */
+export function answerFile(name: string, answer: string, out: RoomExport, prefix: string) {
   const lower = name.toLowerCase();
-  if (out.files.length >= MAX_DELIVERY_FILES || out.files.some(file => file.name.toLowerCase() === lower) ||
-      out.skipped.some(line => line.toLowerCase().startsWith(lower + ": "))) return null;
-  if (!hasWork(answer)) return null;
-  const bytes = Buffer.from(answer);
-  if (bytes.toString() !== answer || deliveryFileProblem(name, bytes) !== null) return null;
+  const old = out.files.find(file => file.name.toLowerCase() === lower);
+  const replacement = replacementText(name, answer);
+  if (old && (old.name !== name || replacement === null)) return null;
+  if (out.files.length + (old ? 0 : 1) > MAX_DELIVERY_FILES) return null;
+  if (out.skipped.some(line => line.toLowerCase().startsWith(lower + ": "))) return null;
+  const text = replacement ?? answer;
+  if (!hasWork(text)) return null;
+  const bytes = Buffer.from(text);
+  if (old && bytes.length * 2 < old.bytes.length) return null;
+  if (bytes.toString() !== text || deliveryFileProblem(name, bytes) !== null) return null;
   const file = { name, bytes }, notice = "\n\nAgenC saved this answer as " + name + ".";
-  // The list counts against the delivery limit too. Never lose a text delivery to an optional attachment.
-  const listed = [...out.files, file].map(item => fileEntry(item)!);
-  const delivery = withFiles(answer.trim() + notice + leftBehind(out.skipped), listed, prefix);
-  return Buffer.byteLength(delivery) <= MAX_DELIVERY_FILE_BYTES ? { file, delivery } : null;
+  // Check the same list that will go to the outbox. A replacement keeps its place.
+  const files = old ? out.files.map(item => item === old ? file : item) : [...out.files, file];
+  const delivery = withFiles(text.trim() + notice + leftBehind(out.skipped), files.map(item => fileEntry(item)!), prefix);
+  return Buffer.byteLength(delivery) <= MAX_DELIVERY_FILE_BYTES ? { file, files, delivery } : null;
 }
 
 const HEADER = "JOBROOM-EXPORT 1";

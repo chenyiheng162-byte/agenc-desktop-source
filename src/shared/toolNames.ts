@@ -164,5 +164,5 @@ export function withPlainToolName(text: string, toolName: string | undefined): s
   const name = toolDisplayName(id);
   if (name === id) return text;
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`(?<![\\w.])${escaped}(?![\\w.])`, "g"), name);
+  return text.replace(new RegExp(`(?<![\\w.])${escaped}(?![\\w.])`, "g"), () => name);
 }

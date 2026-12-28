@@ -83,6 +83,22 @@ it("never quotes an exact USDC shortage from an old or unread balance", async ()
   }
 });
 
+it("reports the earlier delivery time and leaves expiry to the wallet", () => {
+  const { desk: d, see, clock } = desk(), deadline = END / 1000;
+  const initial = d.order("order-1");
+  d.book.save({ ...initial, wish: { ...initial.wish, kind: "hire", service: "s", specHash: "a".repeat(64) } });
+  const terms = { deadline, reviewWindowSecs: 86_400, listingDurationSecs: 86_400, eligibility: null };
+  const working = (marketplaceDeadline: number, withBrief = true) => see(job("working", null, { kind: "hire", marketplaceDeadline, ...(withBrief && { terms }) }));
+  expect(d.data(working(deadline + 305, false)).deliver_by).toBe(new Date(END + 305_000).toISOString());
+  const order = working(deadline + 305);
+  expect(d.data(order).deliver_by).toBe(new Date(END).toISOString());
+  clock.now = END + 1;
+  expect(working(deadline + 305, false).due).toBe(END);
+  expect(d.say(d.order(order.id))).toContain("Somebody works");
+  expect(working(deadline - 60).due).toBe(END - MINUTE);
+  expect(see(job("changes_requested", null, { terms, round: 1, marketplaceDeadline: deadline + 3600 })).due).toBe(END + 3_600_000);
+});
+
 describe("the files of a delivery", () => {
   const body = "Smoke\nAsh\n", sha256 = createHash("sha256").update(body).digest("hex");
   const delivered = () => desk(async (_desk, method) => method === "jobs.get" ? { job: job("delivered", END) }

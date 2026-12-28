@@ -17,6 +17,7 @@ const need = <T>(value: T | null | undefined): T => {
 export interface Figures {
   /** The deposit for one order, back with the delivery. */
   deposit: Amount;
+  minimum?: Amount;
   /** Paid with this yes and never coming back: the place on the marketplace, the safety check of the text, the network. */
   cost: Amount;
   /** Locked with this yes as the marketplace's deposit for taking jobs at all. */
@@ -34,7 +35,16 @@ export function figuresOf(quote: EarnFundingQuote): Figures {
   const seller = need(quote.sellerFunding);
   const deposits = units(need(seller.usdcDeposits)), has = units(need(seller.usdcAvailable));
   // Each offered service holds one order, and the wallet service sums them all. This service's own part is at most this.
-  const price = units(need(quote.offerPrice));
+  const quoted = need(quote.offerPrice);
+  const price = units(quoted);
+  const minimum = quote.serviceAdmission?.minimumPriceLamports;
+  if (quote.serviceAdmission !== undefined) {
+    if (amountOf(quoted).asset !== "USDC" || typeof minimum !== "string" || !/^[1-9]\d{0,19}$/.test(minimum))
+      throw new BotFailure("failed", "The wallet service gave an invalid service minimum. Nothing was asked.");
+    if (price < BigInt(minimum))
+      throw new BotFailure("bad_input", "The minimum service price is " + words(usdc(minimum)) +
+        ". Raise the price by " + words(usdc(BigInt(minimum) - price)) + ".", "now");
+  }
   const floor = deposits < 300_000n ? deposits : 300_000n;
   const deposit = price / 10n > floor ? price / 10n : floor;
   const cost = [seller.listingRent, seller.moderationRent, seller.setupFees, seller.registrationRent, seller.usdcAccountRent]
@@ -42,6 +52,7 @@ export function figuresOf(quote: EarnFundingQuote): Figures {
   const locked = units(seller.lockedStake);
   const short = units(quote.requiredBalance) - units(quote.agentBalance);
   return {
+    ...(minimum && { minimum: usdc(minimum) }),
     deposit: usdc(deposit), cost: sol(cost), locked: sol(locked),
     ready: sol(units(quote.requiredBalance) - cost - locked),
     missing: sum([usdc(deposits > has ? deposits - has : 0n), sol(short > 0n ? short : 0n)]),
@@ -90,6 +101,7 @@ export function serviceQuote(step: Step, quote: EarnFundingQuote, terms: Service
   const lines: Quote["lines"] = [
     ...changed,
     { label: "Buyers pay", value: `${words(priceOf(terms))} for each order` },
+    ...(f.minimum ? [{ label: "Minimum service price", value: words(f.minimum) }] : []),
     ...(f.keeps && f.share ? [{ label: "The bot gets", value: `${words(f.keeps)}, after ${words(f.share)} for the marketplace` }] : []),
     // Public like the text below it. The yes to a new service is the only one that decides it.
     ...(before ? [] : [{ label: "Category", value: `${terms.category}, cannot change later` }]),

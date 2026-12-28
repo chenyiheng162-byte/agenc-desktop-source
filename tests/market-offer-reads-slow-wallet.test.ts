@@ -29,7 +29,7 @@ const UNDER_WAY = ask({ underWay: true, underWaySince: Date.now(), progress: "St
 const DONE = "It is not on offer, so nobody can see or hire it yet. Off offer while taking jobs is switched off.";
 
 /** A pretend main process: the request list, the events it sends, and a wallet that answers, hangs or refuses. */
-function host() {
+function host(override?: (method: string, params: Record<string, string>) => unknown) {
   let asks: MarketOfferAsk[] = [PUBLISHING];
   let wallet: "answers" | "hangs" | "refuses" = "answers";
   const outcomes = new Map<string, { ok: boolean; words: string }>();
@@ -52,10 +52,10 @@ function host() {
     marketOfferAsks: async () => asks,
     marketChatCards: async () => ({}),
     marketOfferOutcome: async (id: string) => outcomes.get(id) ?? null,
-    marketCall: (method: string) => {
+    marketCall: (method: string, params: Record<string, string>) => {
       if (wallet === "hangs") return new Promise(() => {});
       if (wallet === "refuses" && method === "activity.list") return Promise.resolve({ ok: false, error: { code: "NETWORK", message: "Market did not answer." } });
-      return Promise.resolve({ ok: true, result: answer(method) });
+      return Promise.resolve({ ok: true, result: override?.(method, params) ?? answer(method) });
     },
   };
   return {
@@ -88,6 +88,37 @@ afterEach(async () => {
   const mounted = roots.splice(0);
   await act(async () => { for (const root of mounted) root.unmount(); });
   vi.unstubAllGlobals();
+});
+
+it("checks a batch of outstanding approvals against one job snapshot in linear work", async () => {
+  let reads = 0;
+  const older = Array.from({ length: 500 }, (_, i) => ({
+    role: "buying", status: "waiting", get id() { reads++; return "old-" + i; },
+  }));
+  const entries = Array.from({ length: 24 }, (_, i) => ({ id: "hire-" + i }));
+  host((method, params) => {
+    if (method === "approvals.page") return { entries };
+    if (method === "approvals.get") return { status: "pending", approval: {
+      id: params.approvalId, jobId: params.approvalId, agentId: "agent_1",
+    } };
+    if (method === "jobs.list" && params.role === "buying") return { jobs: [
+      ...older,
+      { id: "hire-0", status: "paid" }, { id: "hire-1", status: "declined" },
+      { id: "hire-2", status: "refunded" }, { id: "hire-3", status: "waiting", publicationVerified: true },
+      { id: "hire-4", status: "waiting", publicationVerified: false },
+    ], next: null };
+  });
+  const { useMarketPanel, forgetMarketPanel } = await import("../src/renderer/src/market.js");
+  forgetMarketPanel();
+  let pending: string[] = [];
+  await render(() => {
+    const panel = useMarketPanel();
+    pending = (panel.data?.approvals ?? []).map(approval => approval.id);
+    return null;
+  });
+  await settle();
+  expect(pending).toEqual(entries.slice(4).map(entry => entry.id));
+  expect(reads).toBeLessThan(older.length * 10);
 });
 
 describe("the service card after a slow publish (0.1.19 D2)", () => {

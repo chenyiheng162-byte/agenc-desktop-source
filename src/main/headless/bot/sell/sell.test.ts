@@ -36,6 +36,7 @@ function fakeWallet() {
     limits: { id: "lim-1", setAt: 1, until: 9e15, networkLamports: "5000000", buy: null, work: { kinds, jobs: 5, perJobCents: 100, totalCents: 500, minPayCents: 50, ...work } as never },
     left: { ms: 1e9, networkLamports: "5000000", jobs: 5, riskCents: 500, orders: 0, spendCents: 0, ...left } });
   const state = {
+    quotedMinimum: undefined as string | undefined,
     enrolled: null as string | null, fees: 115_000, agents: [] as object[], offers: [] as Offer[], limits: on(), usdc: "5000000", usdcRead: false, follows: true, found: true, jobs: [] as { listing: string; status: string }[], sol: "40000000", needs: "20000000",
     earn: { state: "watching" as string, heldChosenJob: false }, said: [] as { seconds: number; offers?: string[] }[], calls: [] as string[], quotes: new Map<string, object>(),
     done: {} as Record<string, { state: string; offerId: string }>, lose: false, refuse: null as WalletClientError | null, on, kill: (_: string) => {}, changed: () => {},
@@ -106,10 +107,12 @@ function fakeWallet() {
         }
         case "earn.quote": {
           const units = (p.offer.price as { units: string }).units;
-          if (BigInt(units) < 1_000_000n) no("BAD_REQUEST", "The USDC price is below the marketplace minimum.");
+          if (BigInt(units) < 1_000_000n) no("BAD_REQUEST", "The minimum service price is 1.00 USDC. Raise the price by 0.50 USDC.");
           const quoteId = `fund-${++next}`, tenth = BigInt(units) / 10n, isNew = !p.offerId;
           state.quotes.set(quoteId, p.offer);
-          return { quoteId, agentId: "agent-1", expiresAt: now() + 300_000, offerPrice: token(units), agentBalance: sol(state.sol), requiredBalance: sol(state.needs),
+          return { quoteId, agentId: "agent-1",
+            ...(state.quotedMinimum !== undefined && { serviceAdmission: { minimumPriceLamports: state.quotedMinimum, modelBudgetCents: 1, capabilities: "1" } }),
+            expiresAt: now() + 300_000, offerPrice: token(units), agentBalance: sol(state.sol), requiredBalance: sol(state.needs),
             proceeds: { sellerNet: token(String(BigInt(units) * 95n / 100n)), marketFee: token(String(BigInt(units) * 5n / 100n)), operatorFee: token("0") },
             sellerFunding: { usdcDeposits: token(String(tenth > 300_000n ? tenth : 300_000n)), usdcAvailable: token(state.usdc), usdcAccountRent: sol("0"),
               listingRent: sol(isNew ? "2124375" : "0"), moderationRent: sol("932150"), setupFees: sol(String(state.fees)), registrationRent: sol("0"), lockedStake: sol("0") } };
@@ -242,7 +245,7 @@ describe("offering a service", () => {
     [{ summary: "x".repeat(281) }, "Use a shorter summary: up to 280 letters."],
     [{ price_usdc: "free" }, "Give a positive USDC price with up to six decimal places."],
     [{ price_usdc: undefined }, "Give the price per order in USDC, for example \"2.00\"."],
-    [{ price_usdc: "0.50" }, "The USDC price is below the marketplace minimum."],
+    [{ price_usdc: "0.50" }, "The minimum service price is 1.00 USDC. Raise the price by 0.50 USDC."],
     [{ delivery_hours: 25 }, "Set the time to deliver to 1 to 24 full hours."],
     [{ needs: [] }, "Say what the buyer has to send (needs) and what the buyer gets (gives), one short line each."],
     [{ gives: ["x".repeat(161)] }, "Use up to eight inputs and eight outputs, each one line of up to 160 characters."],
@@ -746,6 +749,21 @@ describe("in the chat, where one wish is one question", () => {
     expect((await tool({}, "market_status")).ok).toBe(true);
   });
 
+  it("names the exact current service minimum in the Grok question before a yes", async () => {
+    wallet.state.quotedMinimum = "1500001";
+    const question = await tool({ action: "offer", ...TEA });
+    expect(question.text).toContain("Minimum service price: 1.500001 USDC");
+    expect(wallet.state.offers).toEqual([]);
+  });
+
+  it.each(["2000001", "-1", "0", "2.00"])("stops an inconsistent minimum %s before a yes", async floor => {
+    wallet.state.quotedMinimum = floor;
+    const result = await tool({ action: "offer", ...TEA });
+    expect(result.ok).toBe(false);
+    if (floor === "2000001") expect(JSON.stringify(result)).toContain("Raise the price by 0.000001 USDC.");
+    expect(wallet.state.offers).toEqual([]);
+  });
+
   it("hears nothing against its yes while that is still being carried out", async () => {
     const id = askId(await sells({ action: "offer", ...TEA })), OPPOSITE = /only while (?:a bot waits|you wait)/;
     // The terms are there and the service is on offer already. That it stays there during a sleep comes last.
@@ -848,7 +866,7 @@ describe("in the chat, where one wish is one question", () => {
 
   it("reads the figures once for the question, and leaves nothing waiting that the marketplace does not take", async () => {
     const reads = () => wallet.state.calls.filter(call => call === "owner earn.quote").length;
-    expect(await tool({ action: "offer", ...TEA, price_usdc: "0.50" })).toMatchObject({ ok: false, error: "bad_input", again: "now", message: "The USDC price is below the marketplace minimum." });
+    expect(await tool({ action: "offer", ...TEA, price_usdc: "0.50" })).toMatchObject({ ok: false, error: "bad_input", again: "now", message: "The minimum service price is 1.00 USDC. Raise the price by 0.50 USDC." });
     expect([await waits(), reads()]).toEqual([[], 1]);
     // What lacks money waits for it, so that nobody has to say the wish again.
     wallet.state.usdc = "100000";

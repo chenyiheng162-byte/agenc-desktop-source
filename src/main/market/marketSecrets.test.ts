@@ -54,6 +54,26 @@ describe("the wallet's unlock secret", () => {
     if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
+  it("recognizes an existing vault while storage is locked or the unlock file is missing", () => {
+    const userDataPath = profile();
+    try {
+      const options = { userDataPath, sealer: sealer() };
+      const first = loadOrCreateUnlockSecret(options);
+      const wallet = makeWallet(userDataPath, first);
+      const unlock = join(userDataPath, "wallet", "unlock.json");
+      const sealed = readFileSync(unlock);
+      const vault = readFileSync(wallet.file);
+      expect(() => loadOrCreateUnlockSecret({ userDataPath, sealer: sealer(false) })).toThrow(MarketSecretsError);
+      expect(readFileSync(unlock).equals(sealed)).toBe(true);
+      expect(loadOrCreateUnlockSecret(options).equals(first)).toBe(true);
+      rmSync(unlock);
+      expect(marketSecretExists(userDataPath)).toBe(true);
+      expect(() => loadOrCreateUnlockSecret(options)).toThrow(MarketSecretsError);
+      expect(existsSync(unlock)).toBe(false);
+      expect(readFileSync(wallet.file).equals(vault)).toBe(true);
+    } finally { rmSync(userDataPath, { recursive: true, force: true }); }
+  });
+
   it("refuses to create a wallet where nothing can keep a secret", () => {
     expect(() => loadOrCreateUnlockSecret({ userDataPath: profile(), sealer: sealer(false) })).toThrowError(
       MarketSecretsError,

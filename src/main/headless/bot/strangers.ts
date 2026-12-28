@@ -52,19 +52,37 @@ function spellAtOnce(signs: string, address: string): boolean {
 /** An address, or a recovery code: that one is read in small letters too, and with the letters that look like its digits. */
 const stands = (signs: string, wanted: string): boolean => wanted.includes("-") ? spell(signs.toUpperCase().replace(/[OIL]/g, ANY), wanted.replaceAll("-", "")) : spell(signs, wanted);
 
-/** The words of others that this answer brings into a chat. */
-function wordsIn(answer: ToolAnswer): string[] {
-  const found: string[] = [];
-  const walk = (value: unknown, name: string, theirs: boolean): void => {
-    if (typeof value === "string") { if (theirs && name !== "about" && !(NAMES.has(name) && NAME.test(value))) found.push(value); }
-    else if (Array.isArray(value)) for (const inner of value) walk(inner, name, theirs);
-    else if (value && typeof value === "object") {
-      const inside = theirs || typeof (value as { about?: unknown }).about === "string";
-      for (const [key, inner] of Object.entries(value)) walk(inner, key, inside);
+/** Stream the words in display order. A deep reply must not exhaust the JS
+ * stack or cause a field at the end of the reply to escape the check. */
+function* wordsIn(answer: ToolAnswer): Generator<string> {
+  const root = answer.data;
+  if (!root || typeof root !== "object") return;
+  const active = new Set<object>();
+  function frame(value: object, name: string, theirs: boolean) {
+    if (active.has(value)) throw new TypeError("Circular bot reply");
+    active.add(value);
+    const array = Array.isArray(value);
+    return {
+      value, name,
+      theirs: theirs || (!array && typeof (value as { about?: unknown }).about === "string"),
+      fields: array ? value.entries() : Object.entries(value).values(),
+    };
+  }
+  const stack = [frame(root, "", false)];
+  while (stack.length) {
+    const parent = stack[stack.length - 1]!;
+    const next = parent.fields.next();
+    if (next.done) {
+      active.delete(parent.value);
+      stack.pop();
+      continue;
     }
-  };
-  walk(answer.data, "", false);
-  return found;
+    const [key, value] = next.value;
+    // Array elements inherit the field name, including the known party fields.
+    const name = typeof key === "number" ? parent.name : key;
+    if (value && typeof value === "object") stack.push(frame(value, name, parent.theirs));
+    else if (typeof value === "string" && parent.theirs && name !== "about" && !(NAMES.has(name) && NAME.test(value))) yield value;
+  }
 }
 
 /** One file for the background part and every connector: each of them adds to it, and whoever is about to send money reads all of it. */
@@ -81,9 +99,11 @@ export class Strangers {
   /** Keeps the words of others in an answer, before a chat has it. */
   note(answer: ToolAnswer): void {
     if (this.#known.size > 10_000) this.#known.clear();
-    for (const signs of wordsIn(answer).map(signsOf)) {
+    for (const word of wordsIn(answer)) {
+      const signs = signsOf(word);
+      if (signs.length < PART) continue;
       const digest = createHash("sha256").update(signs).digest("base64");
-      if (signs.length < PART || this.#known.has(digest)) continue;
+      if (this.#known.has(digest)) continue;
       this.#known.add(digest);
       this.#left = (this.#left + signs + "\n").slice(-MOST);
     }

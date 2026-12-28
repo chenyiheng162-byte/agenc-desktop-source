@@ -10,7 +10,7 @@ import type { RoomReply } from "../connected/provider.js";
 import { providerFetch } from "../connected/upstream.js";
 import { roomPermission } from "../connected/permission.js";
 import { upstreamReason } from "../connected/codex/responses.js";
-import { CLAIM_CALLS, CLAIM_TOKENS, connectionOf, holdCall, laterAnswer, laterChoice, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, patiently, servedModel, silenceMs, waited } from "../modelCall.js";
+import { CLAIM_CALLS, CLAIM_TOKENS, connectionOf, holdCall, laterAnswer, laterChoice, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, patiently, replacementNote, servedModel, silenceMs, waited } from "../modelCall.js";
 import { insteadOf, NEARLY_FULL, nearlyFull, ROOM_REQUEST as LIMIT } from "../roomFull.js";
 import { allowsDescription, chatReply, commandArgs, roomChat } from "./chat.js";
 import { roomGemini } from "./gemini.js";
@@ -45,6 +45,7 @@ class Problem extends Error {}
 class Lost extends Problem {}
 
 interface Limits {
+  wanted?: string | null;
   /** The seller's model and effort. Without one the agent goes by what it starts with. */
   choice?: PaidModelChoice | undefined;
   requiresFile?: boolean;
@@ -179,7 +180,7 @@ export function roomModelProxy(
     const ran = turns.at(-1)?.result;
     const closing = ran !== undefined && nearlyOver(id, choice, bytes, left(), last, end - now());
     if (closing) {
-      history.tell(ran, NEARLY_OVER);
+      history.tell(ran, NEARLY_OVER + replacementNote(limits.wanted));
       request = api.request(history.write(api, turns), offered);
       bytes = Buffer.byteLength(JSON.stringify(request));
     }

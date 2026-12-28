@@ -7,7 +7,7 @@
 
 import { isWindowVisible, onWindowVisibility } from "../windowVisibility.js";
 import { ModifiedSend, sendsMessage } from "../sendShortcut.js";
-import { setChatDraft, useChatDraft } from "../chatDrafts.js";
+import { onPendingChatCreated, setChatDraft, useChatDraft } from "../chatDrafts.js";
 import { recalledMessage, type Recall } from "../sentHistory.js";
 import { useTypeToComposer } from "../typeToComposer.js";
 import type { LocalModelDetail } from "../../../shared/types.js";
@@ -552,6 +552,15 @@ export function copyComposerDraft(draft: ComposerDraft): ComposerDraft {
   };
 }
 
+type DraftFiles = Pick<ComposerDraft, "attachments" | "attachmentSizes" | "voiceNotes">;
+
+function fileScope(chat: string | undefined, drafts: ReadonlyMap<string, DraftFiles>) {
+  const saved = chat === undefined ? undefined : drafts.get(chat);
+  const paths: readonly string[] = saved?.attachments ?? [];
+  const sizes: Readonly<Record<string, number>> = saved?.attachmentSizes ?? {};
+  return { chat, active: false, paths: { current: paths }, sizes: { current: sizes }, notes: saved?.voiceNotes ?? {} };
+}
+
 export function Composer({
   textDraft,
   projectCwd,
@@ -908,10 +917,21 @@ export function Composer({
     runtimeModes,
   );
   const activeModes = displayedComposerModes(promptModes, runtimeModes);
-  /** What the permission chip said before a mode took it over. */
-  const [attachments, setAttachmentState] = useState<readonly string[]>([]);
-  const attachmentsRef = useRef<readonly string[]>([]);
-  const attachmentSizesRef = useRef<Readonly<Record<string, number>>>({});
+  // Keep approved files in this composer's memory only. The welcome box has its own explicit draft transfer.
+  const [chatFiles] = useState(() => new Map<string, DraftFiles>());
+  useLayoutEffect(() => onPendingChatCreated((from, to) => {
+    const saved = chatFiles.get(from);
+    if (saved && !chatFiles.has(to)) chatFiles.set(to, saved);
+    chatFiles.delete(from);
+  }), [chatFiles]);
+  const [scope, setScope] = useState(() => fileScope(projectSessionId, chatFiles));
+  const [attachments, setAttachmentState] = useState<readonly string[]>(scope.paths.current);
+  const attachmentsRef = scope.paths;
+  const attachmentSizesRef = scope.sizes;
+  useLayoutEffect(() => {
+    scope.active = true;
+    return () => { scope.active = false; };
+  }, [scope]);
   const updateAttachments = (
     update:
       | readonly string[]
@@ -922,10 +942,24 @@ export function Composer({
     attachmentsRef.current = next;
     setAttachmentState(next);
   };
-  const [pendingAttachments, setPendingAttachments] = useState(0);
+  const [pendingAttachments, updatePending] = useState(0);
+  const setPendingAttachments = (next: SetStateAction<number>) => {
+    if (scope.active) updatePending(next);
+  };
   const [voiceNotes, setVoiceNotes] = useState<
     Readonly<Record<string, VoiceNoteState>>
-  >({});
+  >(scope.notes);
+  useLayoutEffect(() => {
+    if (projectSessionId === undefined) return;
+    // A pending transcription cannot complete in the new composer. Never restart it on a chat switch.
+    const ready = attachments.filter(path => voiceNotes[path]?.status !== "transcribing");
+    if (!ready.length) chatFiles.delete(projectSessionId);
+    else chatFiles.set(projectSessionId, {
+      attachments: ready,
+      attachmentSizes: Object.fromEntries(ready.map(path => [path, attachmentSizesRef.current[path] ?? Number.POSITIVE_INFINITY])),
+      voiceNotes: Object.fromEntries(Object.entries(voiceNotes).filter(([path]) => ready.includes(path))),
+    });
+  }, [projectSessionId, attachments, voiceNotes, chatFiles, attachmentSizesRef]);
   const transcriptionGenerationsRef = useRef(
     new VoiceTranscriptionGenerations(),
   );
@@ -973,7 +1007,20 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftTransfer?.id, draftKey, value, attachments, voiceNotes, pendingAttachments]);
   const injectedRef = useRef(0);
-  const [attachHint, setAttachHint] = useState<string | null>(null);
+  const [attachHint, updateHint] = useState<string | null>(null);
+  const setAttachHint = (next: SetStateAction<string | null>) => {
+    if (scope.active) updateHint(next);
+  };
+  // Reset before a different chat commits. Keep the textarea mounted so creating
+  // a session while the user types preserves focus and the current selection.
+  if (scope.chat !== projectSessionId) {
+    const next = fileScope(projectSessionId, chatFiles);
+    setScope(next);
+    setAttachmentState(next.paths.current);
+    setVoiceNotes(next.notes);
+    updatePending(0);
+    updateHint(null);
+  }
   const imagePolicyHintRef = useRef<string | null>(null);
   const [resolutionPending, setResolutionPending] = useState(false);
   // A bare /resolve records the user's own word as evidence; it waits here
@@ -1239,6 +1286,7 @@ export function Composer({
    * thumbnail chip — never a raw path dumped into the message text.
    */
   const addAttachment = async (path: string): Promise<boolean> => {
+    if (!scope.active) return false;
     if (attachDisabled) { setAttachHint(attachDisabled); return false; }
     setAttachHint(null);
     setPendingAttachments((current) => current + 1);
@@ -1248,6 +1296,7 @@ export function Composer({
         return false;
       }
       const info = await window.agenc.fileInfo(path).catch(() => null);
+      if (!scope.active) return false;
       if (info === null || !info.exists) {
         setAttachHint(`File not found: ${attachmentBasename(path)}`);
         return false;
@@ -1326,12 +1375,7 @@ export function Composer({
   useEffect(() => {
     if (inject === undefined || inject.nonce === injectedRef.current) return;
     injectedRef.current = inject.nonce;
-    let cancelled = false;
     void (async () => {
-      if (inject.image !== undefined) {
-        await addAttachment(inject.image);
-      }
-      if (cancelled) return;
       const text = inject.text;
       if (inject.replace === true) {
         setValue(text ?? "");
@@ -1342,11 +1386,10 @@ export function Composer({
           return current.trim().length === 0 ? text : `${current}\n\n${text}`;
         });
       }
+      // Consume the push before validation can outlive this composer.
       onInjectConsumed?.();
+      if (inject.image !== undefined) await addAttachment(inject.image);
     })();
-    return () => {
-      cancelled = true;
-    };
     // The nonce is the injection identity. addAttachment deliberately uses
     // the current render's model/attachment policy for that one delivery.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1550,7 +1593,7 @@ export function Composer({
     // attachDroppedTransfer closes over the latest attachment policy; the
     // listeners are cheap to re-register when the gate flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [disabled, outsideFiles, attachDisabled, modelSeesImages, chips?.providerId]);
+  }, [disabled, outsideFiles, attachDisabled, modelSeesImages, chips?.providerId, scope]);
 
   /**
    * An explicitly attached audio file or restored legacy voice note.
@@ -1572,7 +1615,7 @@ export function Composer({
         preferredProvider: preferredAudioProvider(chips?.providerId),
       });
       if (
-        !transcriptionGenerationsRef.current.isCurrent(
+        !scope.active || !transcriptionGenerationsRef.current.isCurrent(
           path,
           requestGeneration,
         )
@@ -1600,7 +1643,7 @@ export function Composer({
       });
     } catch (error) {
       if (
-        !transcriptionGenerationsRef.current.isCurrent(
+        !scope.active || !transcriptionGenerationsRef.current.isCurrent(
           path,
           requestGeneration,
         )

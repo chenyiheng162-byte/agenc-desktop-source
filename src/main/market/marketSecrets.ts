@@ -212,10 +212,12 @@ function storedSecret(userDataPath: string): string | null {
 /** True when a wallet has been created for this profile before. */
 export function marketSecretExists(userDataPath: string): boolean {
   try {
-    readFileSync(secretPath(userDataPath));
+    lstatSync(secretPath(userDataPath));
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    // Let the guarded open explain an inaccessible profile or a missing unlock file.
+    // Only a confirmed absence of both files means this is a new profile.
+    return (error as NodeJS.ErrnoException).code !== "ENOENT" || walletMade(userDataPath);
   }
 }
 

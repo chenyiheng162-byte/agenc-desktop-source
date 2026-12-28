@@ -15,12 +15,12 @@ export function Availability({ heartbeat, lastReport }: { heartbeat: ListingHear
 
 function SellerStatus({ heartbeat, lastReport, now }: { heartbeat: ListingHeartbeat | null; lastReport?: number | null | undefined; now: number }) {
   const seen = heartbeat?.issued ?? lastReport;
+  if (seen === undefined) return null;
   const ready = availabilityView(heartbeat, now).status === "available";
   return <section className="market-provider-status" aria-label="Seller status">
     {ready ? <OnlineNow>{`Online now, starts within ${formatDuration(heartbeat!.startSeconds)}`}</OnlineNow>
       : sellerOnline(seen, now) ? <OnlineNow />
-      : <span>{seen === undefined ? "It has not said whether it takes jobs now"
-        : seen === null ? "No sign of the seller being online in the last 7 days" : `Last seen online ${timeAgo(seen, now)}`}</span>}
+      : <span>{seen === null ? "No sign of the seller being online in the last 7 days" : `Last seen online ${timeAgo(seen, now)}`}</span>}
   </section>;
 }
 
@@ -79,7 +79,7 @@ function InquiryForm({ identity, client, address, snapshot, lastReport, hireable
   const availability = availabilityView(view?.heartbeat?.message ?? null, now);
   return <section className="market-inquiry" aria-label="Listing inquiries">
     {/* Keep the listing's times while the exchange is unavailable. Only a verified heartbeat can enable questions. */}
-    <SellerStatus heartbeat={view ? view.heartbeat?.message ?? null : snapshot ?? null} lastReport={view ? lastReport ?? null : lastReport} now={now} />
+    {(view || error) && <SellerStatus heartbeat={view ? view.heartbeat?.message ?? null : snapshot ?? null} lastReport={view ? lastReport ?? null : lastReport} now={now} />}
     <div className="market-inline">
       <button type="button" className="market-button" onClick={() => reload(n => n + 1)} disabled={busy}>Refresh provider replies</button>
       {availability.status === "available" && !availability.inquiries &&

@@ -1062,6 +1062,12 @@ export class BrowserPane {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      // User and agent tabs both load remote content. Keep the same isolation
+      // for their workers and child frames, independent of Electron defaults.
+      nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false,
+      webviewTag: false,
+      allowRunningInsecureContent: false,
       backgroundThrottling: true,
       webSecurity: true,
       session: partition,

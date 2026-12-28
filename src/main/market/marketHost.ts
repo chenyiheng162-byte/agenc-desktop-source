@@ -201,7 +201,9 @@ const LEGACY_WALLET_SOCKET_DIGEST = "9bc296b9314117c3d9d35359fbe36bd7f6db1eab6d8
  * A new version takes the first row, and the released pin of the one before it stays below.
  */
 const WALLET_RELEASES = [
-  ["0.1.46", walletPin.bundle.sha256],
+  ["0.1.48", walletPin.bundle.sha256],
+  ["0.1.47", "ce1792c8392cb9410fac547f7ce916dbded43d3dd7041e8c72b6ec5b6c2c46d6"],
+  ["0.1.46", "25e0e335be6102a95ab5f7f0ef1a62adc48c77a9c99a39c6f212d2d9b31d5272"],
   ["0.1.45", "166a8290b816be1ea00bd3b5bf0592d3f4029af0d8fa57dbf40b4c47f827f417"],
   ["0.1.44", "dbfa83456caba34c09007c91668b95ae65d6576d8b4bf6d7e3463fd5d7ba2b28"],
   ["0.1.43", "a64b11311247ffc185d859b14c7f05f0ebe1c1427ee1b361061b4fe05af55fba"],
@@ -1279,6 +1281,9 @@ export class MarketHost {
   #running: Running | null = null;
   #doorOpen = false;
   #starting: Promise<void> | null = null;
+  #checkingBackup = false;
+  // Separate from #starting, which shutdown itself waits for.
+  #restoringBackup: Promise<void> | null = null;
   /** A mainnet child may already have resumed a job before its first overview arrives. */
   #unconnectedChild: { child: ChildProcess; socketPath: string; ownerToken: string; entry: MarketServiceEntry } | null = null;
   #restarts = 0;
@@ -1869,6 +1874,11 @@ export class MarketHost {
 
   /** Start the wallet if it is not running. Never throws; read `state`. */
   ensureStarted(): Promise<void> {
+    if (this.#restoringBackup) return this.#restoringBackup.then(() => this.ensureStarted());
+    return this.#ensureStarted();
+  }
+
+  #ensureStarted(): Promise<void> {
     if (this.#running !== null || this.#stopped || this.#coreClosing) return Promise.resolve();
     // The update stopped the wallet so the new version starts its own (0.1.20 D5): this build starts none.
     if (this.#handedOver || this.#updateHold) {
@@ -2060,7 +2070,7 @@ export class MarketHost {
     legacy = false,
   ): Promise<void> {
     const network = this.#networkOf(base);
-    const read = await this.#ask(owner, "overview", {});
+    const read = await this.#ask(owner, "overview", { fresh: true });
     if (this.#network !== network) { owner.close(); return; }
     if (!read.ok) throw new Error("the wallet did not say what it holds");
     const overview = read.result;
@@ -3877,6 +3887,7 @@ export class MarketHost {
    * deleted), and the wallet starts again.
    */
   async restoreBackup(file: string, password: string): Promise<MarketBackupResult> {
+    if (this.#checkingBackup || this.#restoringBackup) return { ok: false, message: "A backup is already being restored." };
     if (this.#updateHold) return { ok: false, message: this.#updateMessage };
     if (this.#network !== "mainnet") {
       return { ok: false, message: "Switch to real money to restore a backup." };
@@ -3885,23 +3896,22 @@ export class MarketHost {
     if (entry === null) {
       return { ok: false, message: "This build of AgenC does not include Market yet." };
     }
-    // Try the password while everything is still running, so a mistyped one
-    // costs the person nothing: no restart, nothing moved.
-    if (this.#running !== null) {
-      const checked = await this.call("backup.check", { password, file });
-      if (!checked.ok) return { ok: false, message: checked.error.message };
-      if (this.#updateHold) return { ok: false, message: this.#updateMessage };
-    }
     let node: string;
     let unlock: Buffer;
     let made: NewUnlockSecret | null = null;
     let unplaced = false;
+    this.#checkingBackup = true;
     try {
-      if (this.#deps.waitForRuntime) {
-        await this.#deps.waitForRuntime();
+      // Try the password while everything is still running, so a mistyped one
+      // costs the person nothing: no restart, nothing moved.
+      if (this.#running !== null) {
+        const checked = await this.call("backup.check", { password, file });
+        if (!checked.ok) return { ok: false, message: checked.error.message };
         if (this.#updateHold) return { ok: false, message: this.#updateMessage };
-        if (this.#network !== "mainnet" || this.#stopped) return { ok: false, message: "Market is closed." };
       }
+      if (this.#deps.waitForRuntime) await this.#deps.waitForRuntime();
+      if (this.#updateHold) return { ok: false, message: this.#updateMessage };
+      if (this.#network !== "mainnet" || this.#stopped || this.#coreClosing || this.#handedOver) return { ok: false, message: "Market is closed." };
       node = this.#deps.resolveNode();
       try {
         unlock = this.#deps.unlockSecret();
@@ -3914,25 +3924,32 @@ export class MarketHost {
       }
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : plainError(error) };
+    } finally {
+      this.#checkingBackup = false;
     }
-    const wasRunning = this.#running;
-    await this.#shutdown();
-    // The wallet in the background, if any, must be stopped before its folder is replaced.
-    const manager = this.#deps.background?.() ?? null;
-    if (manager !== null) {
-      const dataDir = join(this.#deps.userDataPath, "wallet");
-      const spec =
-        wasRunning?.background?.spec ??
-        this.#backgroundSpec(entry, node, dataDir, marketSocketPath(this.#deps.userDataPath, this.#network));
-      await manager.stop(spec).catch(() => undefined);
-    }
-    // The backup takes that wallet's place: no On of the wallet that was here is on its way any more.
-    this.#onsOnTheirWay.clear();
-    this.#set("starting");
-    const line = JSON.stringify({ unlockSecret: unlock.toString("base64"), password });
-    unlock.fill(0);
+
+    // Restore takes the lock only after unsealing the backup. A screen read
+    // must not start the old service in the meantime.
+    let resume!: () => void;
+    this.#restoringBackup = new Promise<void>(resolve => { resume = resolve; });
     let result: MarketBackupResult;
     try {
+      const wasRunning = this.#running;
+      await this.#shutdown();
+      // The wallet in the background, if any, must be stopped before its folder is replaced.
+      const manager = this.#deps.background?.() ?? null;
+      if (manager !== null) {
+        const dataDir = join(this.#deps.userDataPath, "wallet");
+        const spec =
+          wasRunning?.background?.spec ??
+          this.#backgroundSpec(entry, node, dataDir, marketSocketPath(this.#deps.userDataPath, "mainnet"), "mainnet");
+        await manager.stop(spec).catch(() => undefined);
+      }
+      // The backup takes that wallet's place: no On of the wallet that was here is on its way any more.
+      this.#onsOnTheirWay.clear();
+      this.#set("starting");
+      const line = JSON.stringify({ unlockSecret: unlock.toString("base64"), password });
+      unlock.fill(0);
       result = await new Promise<MarketBackupResult>((resolveResult) => {
         const child = spawn(
           node,
@@ -4014,10 +4031,19 @@ export class MarketHost {
         this.offers=this.#freshOffers();
       }
     } finally {
-      made?.drop();
-      this.#restarts = 0;
-      this.#set("off");
-      await this.ensureStarted();
+      try {
+        unlock.fill(0);
+        made?.drop();
+      } finally {
+        try {
+          this.#restarts = 0;
+          if (!this.#running) this.#set("off");
+          await this.#ensureStarted();
+        } finally {
+          this.#restoringBackup = null;
+          resume();
+        }
+      }
     }
     // That start opens the wallet with a secret that still waits for its place (marketSecrets.ts). Where it does not:
     return result.ok && unplaced && this.#locked !== null ? { ...result, note: RESTORED_KEY_NOT_SAVED } : result;
@@ -4075,7 +4101,8 @@ export class MarketHost {
     await this.#shutdown();
     this.#restarts = 0;
     this.#set("off");
-    await this.ensureStarted();
+    // Restore starts the selected network when it finishes.
+    if (!this.#restoringBackup) await this.ensureStarted();
   }
 
   /** Try again after an error. */

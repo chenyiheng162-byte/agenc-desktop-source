@@ -13,7 +13,7 @@ import type { JobAction } from "../src/vendor/agenc-wallet/business.js";
 import type { AgentView, JobView, Money, WalletOverview, WorkerQuote } from "../src/vendor/agenc-wallet/types.js";
 import { readEarnsNotBack, type MarketData } from "../src/renderer/src/market.js";
 import { NeedsYou } from "../src/renderer/src/components/market/MarketPane.js";
-import { WAITING_SHOWN, WaitingList, waitingCount, waitingRows } from "../src/renderer/src/components/market/WaitingForYou.js";
+import { WAITING_SHOWN, WaitingList, waitingCount, waitingInbox, waitingRows } from "../src/renderer/src/components/market/WaitingForYou.js";
 import { workingJobText } from "../src/renderer/src/components/market/roomResultWords.js";
 
 const usd = (cents: number): Money => ({ lamports: String(cents * 100_000), usdCents: cents });
@@ -55,6 +55,67 @@ const rows = (value: MarketData) => waitingRows({
 });
 
 describe("what waits for the person in Market", () => {
+  it("indexes a thousand deliveries without comparing every pair of titles", () => {
+    let reads = 0;
+    const buying = Array.from({ length: 1000 }, (_, i) => ({
+      ...delivered, id: "delivery_" + i,
+      get title() { reads++; return i < 500 ? "Shared title" : "Service " + i; },
+      request: "Request " + i,
+    }));
+    const all = rows(data({ buying }));
+    expect(all).toHaveLength(1000);
+    expect(all[499]!.meta[1]).toBe("Asked for: Request 499");
+    expect(all[500]!.meta[1]).toBeNull();
+    expect(reads).toBeLessThan(10 * buying.length);
+  });
+
+  it("checks reminders only against the job role they name and keeps the latest matching row", () => {
+    let reads = 0;
+    const workers = Array.from({ length: 1000 }, (_, i) => ({
+      ...delivered, role: "working" as const, get id() { reads++; return "work-" + i; },
+    }));
+    const first = { ...delivered, id: reminder.jobId, status: "waiting" as const };
+    const latest = { ...first, status: "paid" as const };
+    expect(waitingInbox([reminder], [first, latest], workers, 0)).toEqual([]);
+    expect(waitingInbox([reminder, reminder], [latest, first], workers, 0)).toEqual([reminder]);
+    expect(reads).toBe(0);
+    const other = { ...reminder, role: "working" as const };
+    expect(waitingInbox([reminder, other], [latest], [{ ...first, role: "working" }], 0)).toEqual([other]);
+  });
+
+  it("counts a thousand deliveries without building titles or looking at request text", () => {
+    let reads = 0;
+    const buying = Array.from({ length: 1000 }, (_, i) => ({
+      ...delivered, id: "delivery_" + i,
+      get title() { reads++; return "Report"; },
+      get request() { reads++; return "Batch " + i; },
+    }));
+    expect(waitingCount(data({ buying }), 0)).toBe(1000);
+    expect(reads).toBe(0);
+  });
+
+  it("keeps urgent file reviews first in their original priority order", () => {
+    const missing = { ...delivered, finalMissingFile: true as const, autoApproveAt: 60_000 };
+    const result = rows(data({ buying: [
+      delivered, { ...missing, id: "first" }, { ...delivered, id: "ordinary" }, { ...missing, id: "last" },
+    ] }));
+    expect(result.map(row => row.key)).toEqual(["delivery:last", "delivery:first", "delivery:job_1", "delivery:ordinary"]);
+  });
+
+  it("compares the visible request prefix within each title and keeps each action on its own job", () => {
+    const prefix = "Write a long analysis of the same collection of documents ";
+    const buying = [prefix + "A", prefix + "B", "  Unique   request ", "Unique request"].map((request, i) => ({
+      ...delivered, id: "delivery_" + i, request, createdAt: 1234, title: i === 3 ? "Other" : "Shared",
+    }));
+    const onLook = vi.fn();
+    const all = waitingRows({ data: data({ buying }), names: new Map(), now: 0, onDecide: noop,
+      onDecideOffer: noop, onLook, open: noop, refresh: noop, onNotice: noop });
+    expect(all.map(row => row.meta[1])).toEqual([expect.stringMatching(/^Hired /), expect.stringMatching(/^Hired /),
+      "Asked for: Unique request", null]);
+    for (const row of all) if ("run" in row.action) row.action.run();
+    expect(onLook.mock.calls.map(([job]) => job.id)).toEqual(buying.map(job => job.id));
+  });
+
   it("shows nothing when nothing waits", () => {
     expect(renderToStaticMarkup(createElement(NeedsYou, { data: data(), onDecide: noop, onDecideOffer: noop, onLook: () => {} }))).toBe("");
   });
@@ -106,6 +167,15 @@ describe("what waits for the person in Market", () => {
     expect(line({ round: 1 })).toContain("A haiku about a garden is ready Second version · For My assistant · $0.20 to pay");
     expect(line({ round: 2 })).toContain("Third version · For My assistant");
     expect(line({ round: 1, kind: "request", agentId: "" })).toContain("Delivered: A haiku about a garden Second version · For you · $0.20 to pay");
+  });
+
+  it("checks deadlines on every badge read with the same data object", () => {
+    const quote = { id: "work_submit", agentId: "agent_1", action: "submit", expiresAt: 10,
+      job: { title: "Work", reward: usd(10), proposal: true } } as unknown as WorkerQuote;
+    const value = data({ workAsks: [quote], buying: [delivered],
+      offerAsks: [ask(1), { ...ask(2), underWay: true }] });
+    expect(waitingCount(value, 9)).toBe(rows(value).length);
+    expect(waitingCount(value, 10)).toBe(2);
   });
 
   it("counts renewable lapses but excludes dismiss-only cards from both badges", () => {

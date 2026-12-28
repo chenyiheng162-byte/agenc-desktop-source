@@ -13,7 +13,7 @@ import { callTicks, leastAnswer, TICKS_PER_DOLLAR, usedTicks, type PaidModelChoi
 import { boundedText } from "../../boundedText.js";
 import { deadlineSignal, monotonicMs } from "../claimClock.js";
 import {
-  CLAIM_CALLS, connectionOf, LAST_ANSWER, LAST_ROUND, laterAnswer, laterChoice, longestTalk, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, roomBeforeLast,
+  CLAIM_CALLS, connectionOf, LAST_ANSWER, LAST_ROUND, laterAnswer, laterChoice, longestTalk, NEARLY_OVER, nearlyOver, NEW_CONNECTION_MS, NO_CALL, replacementNote, roomBeforeLast,
   servedModel, silenceMs, stepRoom, stepTicks,
 } from "../modelCall.js";
 import type { ReflectionLedger } from "./bearer.js";
@@ -33,6 +33,7 @@ export interface Answer {
 
 /** What every proxy of a job's model is told about the job. */
 export interface ProxyLimits {
+  readonly wanted?: string | null;
   readonly choice?: PaidModelChoice;
   readonly requiresFile?: boolean;
   readonly deadline?: number;
@@ -267,6 +268,10 @@ function shortened(messages: readonly Message[], from: number, share: number): {
 
 export function messagesModel({ agent, choice, name, url, headers, counts }: MessagesRoute, cents: number, signal: AbortSignal, send: typeof fetch, limits: ProxyLimits) {
   const { model, effort } = choice;
+  const note = replacementNote(limits.wanted);
+  const lastRound = LAST_ROUND.trimStart(), nearly = NEARLY_OVER.trimStart() + note, lastAnswer = LAST_ANSWER.trimStart() + note;
+  // A long thought can use up the very step that carries the warning. For a file, warn while two steps may still fit.
+  const warnAt = limits.requiresFile ? laterAnswer(choice) : stepRoom(choice);
   const now = limits.now ?? monotonicMs, end = limits.deadline ?? Infinity;
   // Claude sends an event at least every 30 seconds while it thinks, so there a longer silence is a lost connection.
   const silence = limits.silenceMs ?? (counts ? 5 * 60_000 : silenceMs(choice)), patience = quietFor(silence);
@@ -486,7 +491,10 @@ export function messagesModel({ agent, choice, name, url, headers, counts }: Mes
             ({ input, most, read } = await price(sent, body, earlier, tries));
           }
           const left = budget - spent, kept: number = sent.kept && sent.kept.effort === at.effort && now() - sent.kept.at < WARM_MS ? sent.kept.tokens : 0;
-          const longest = longestTalk(agent, choice, left, kept) - LAST_ROUND.length;
+          const talk = longestTalk(agent, choice, left, kept);
+          const warning = () => answers === 0 ? "" : growth(input, kept) < warnAt ? lastRound
+            : nearlyOver(agent, choice, input, Infinity, lastCall, end - now()) ? nearly : "";
+          let words = warning(), longest = talk - words.length;
           // Commands that print a whole folder would end the job here. The agent gets as much of it as lets the job go on.
           const { messages } = sent;
           let less: ReturnType<typeof shortened> = null;
@@ -499,19 +507,18 @@ export function messagesModel({ agent, choice, name, url, headers, counts }: Mes
             less = next;
             sent = { ...sent, messages: less.messages };
             ({ input, most, read } = await price(sent, body, earlier, tries));
+            words = warning();
+            longest = talk - words.length;
           }
           if (less) limits.log?.(`the agent's commands printed ${less.before} characters at once, and the model read ${less.after} of them: the job's money does not pay for more`);
           /** Whether the money pays for an answer after this one, and whether this is the last one. */
           const more = input <= longest, last = answers > 0 && !more;
-          // A long thought can use up the very step that carries the warning. For a file, warn while two steps may still fit.
-          const warnAt = limits.requiresFile ? laterAnswer(choice) : stepRoom(choice);
-          const words = last ? LAST_ANSWER : answers === 0 ? "" : growth(input, kept) < warnAt ? LAST_ROUND
-            : nearlyOver(agent, choice, input, Infinity, lastCall, end - now()) ? NEARLY_OVER : "";
+          if (last) words = lastAnswer;
           if (words && words !== told) {
             // Behind the output of its commands. The room does not hear of it, and the conversation goes on from what was sent.
             told = words;
             const asked: Message = sent.messages.at(-1)!;
-            sent = { ...sent, messages: [...sent.messages.slice(0, -1), { ...asked, content: [...asked.content, { type: "text", text: words.trimStart() }] }] };
+            sent = { ...sent, messages: [...sent.messages.slice(0, -1), { ...asked, content: [...asked.content, { type: "text", text: words }] }] };
             input += words.length;
             most = Math.min(most, room(input));
           }
